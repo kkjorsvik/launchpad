@@ -36,3 +36,10 @@ jobs:
         run: terraform -chdir=infra/modules/ecr validate
       - name: Test with mocked AWS provider
         run: terraform -chdir=infra/modules/ecr test
+
+      - name: Initialize development configuration without backend
+        run: terraform -chdir=infra/environments/dev init -backend=false -input=false -lockfile=readonly
+      - name: Validate development configuration
+        run: terraform -chdir=infra/environments/dev validate
+      - name: Test development configuration with mocked AWS
+        run: terraform -chdir=infra/environments/dev test

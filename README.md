@@ -37,3 +37,6 @@ Validation and mocked tests run without AWS credentials or cloud deployment.
 4. Keep infrastructure reproducible.
 5. Measure improvements rather than assuming them.
 6. Document architectural decisions.
+
+The [development configuration](infra/environments/dev/README.md) composes the ECR
+module with account checks and a partial remote-state backend. Deployment is deferred.

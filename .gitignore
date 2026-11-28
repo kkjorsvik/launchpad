@@ -34,3 +34,6 @@ override.tf.json
 .idea/
 .vscode/
 .DS_Store
+
+# Local Terraform backend settings
+backend.local.hcl
