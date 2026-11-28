@@ -72,3 +72,17 @@ def test_module_help_runs():
     with pytest.raises(SystemExit) as exit_info:
         cli.main(["--help"])
     assert exit_info.value.code == 0
+
+
+def test_expect_plan_flag_reaches_the_config(monkeypatch, tmp_path):
+    seen = []
+
+    def fake_deploy(config, log):
+        seen.append(config.expect_plan)
+        raise ValueError("stop here")
+
+    monkeypatch.setattr(cli, "deploy", fake_deploy)
+    base = ["deploy", "--env-dir", "e", "--digest", DIGEST, "--commit", COMMIT]
+    cli.main(base)
+    cli.main([*base, "--expect-plan", "No changes."])
+    assert seen == [None, "No changes."]

@@ -35,6 +35,10 @@ def _parser() -> argparse.ArgumentParser:
         action="store_true",
         help="actually change infrastructure (default: plan only)",
     )
+    run.add_argument(
+        "--expect-plan",
+        help='refuse to continue unless the plan summary equals this, e.g. "Plan: 1 to add, 1 to change, 1 to destroy."',
+    )
     run.add_argument("--plan-timeout", type=float, default=300)
     run.add_argument("--apply-timeout", type=float, default=1500)
     run.add_argument("--verify-timeout", type=float, default=180)
@@ -73,6 +77,7 @@ def main(argv: list[str] | None = None) -> int:
             verify_timeout_s=args.verify_timeout,
             stable_rounds=args.stable_rounds,
             plan_dir=args.plan_dir,
+            expect_plan=args.expect_plan,
         )
         record, code = deploy(config, log=lambda line: print(line, file=sys.stderr))
         path = write_record(args.record_dir, record)
