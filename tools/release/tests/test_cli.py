@@ -86,3 +86,36 @@ def test_expect_plan_flag_reaches_the_config(monkeypatch, tmp_path):
     cli.main(base)
     cli.main([*base, "--expect-plan", "No changes."])
     assert seen == [None, "No changes."]
+
+
+def test_ecs_deploy_flags_reach_the_config(monkeypatch, tmp_path):
+    seen = {}
+
+    def fake_ecs_deploy(config, log):
+        seen["config"] = config
+        record = ReleaseRecord(
+            environment="dev",
+            commit=COMMIT,
+            image_digest=DIGEST,
+            status="deployed",
+            started_at="2026-11-28T05:00:00Z",
+            finished_at="2026-11-28T05:02:00Z",
+        )
+        return record, 0
+
+    monkeypatch.setattr(cli, "ecs_deploy", fake_ecs_deploy)
+    base = ["ecs-deploy", "--cluster", "c", "--service", "s", "--digest", DIGEST,
+            "--commit", COMMIT]  # fmt: skip
+    assert cli.main([*base, "--record-dir", str(tmp_path / "one")]) == 0
+    assert seen["config"].apply is False and seen["config"].previous_commit is None
+    extra = [
+        "--apply",
+        "--previous-commit",
+        "b" * 40,
+        "--record-dir",
+        str(tmp_path / "two"),
+    ]
+    assert cli.main([*base, *extra]) == 0
+    assert seen["config"].apply is True and seen["config"].previous_commit == "b" * 40
+    assert len(list((tmp_path / "one").glob("release-*-deployed.json"))) == 1
+    assert len(list((tmp_path / "two").glob("release-*-deployed.json"))) == 1

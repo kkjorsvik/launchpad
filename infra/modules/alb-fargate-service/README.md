@@ -5,6 +5,13 @@ costs money while it exists** (the load balancer bills hourly, plus the task and
 its public address); the root that uses it is meant to be created for a working
 session and destroyed afterward.
 
+- **Who deploys what.** Terraform creates and destroys the service, and the first
+  revision uses the digest you give it. After that, the service ignores changes to its
+  task definition (`ignore_changes`): releases are deployed by pointing the service at a
+  new revision (`launchpad-release ecs-deploy`, or the CI deploy job). Changing `image`
+  here later still registers a new revision, but does not roll it out. Revisions
+  registered by CI do not carry the Terraform tags; the service propagates its own tags
+  to tasks.
 - **Image pinned by digest.** `image` must be `repository@sha256:<digest>`; tags are
   rejected, so what runs is exactly what CI published.
 - **Rollback.** The service uses ECS's deployment circuit breaker with rollback,

@@ -16,6 +16,25 @@ uv run --locked launchpad-release deploy \
   --apply
 ```
 
+**`ecs-deploy`** deploys by pointing an existing ECS service at a new task definition
+revision, which is how releases ship once Terraform no longer owns the running image:
+
+```sh
+uv run --locked launchpad-release ecs-deploy --cluster launchpad-dev --service launchpad-dev \
+  --digest sha256:<new> --commit <new commit SHA> --previous-commit <current commit SHA> --apply
+```
+
+It reads the service and its current task definition, registers a new revision that
+differs only in the image digest (same repository), updates the service, waits for the
+rollout within a time limit, and verifies the commit through the load balancer. On any
+failure it points the service back at the previous revision and verifies that, so
+rollback is one API call, not a Terraform apply. It refuses (exit 4, nothing changed) if
+the service is not ACTIVE, is mid-deployment, has no desired tasks, or is not running a
+digest-pinned image. Without `--apply` it only describes. If the digest is already
+running it just verifies. Without `--previous-commit`, a rollback is checked for
+health only. Revisions it registers carry no tags (the deploy role cannot tag); the
+service propagates its own tags to tasks.
+
 `deploy` without `--apply` only plans. Exit codes: 0 verified or planned, 1 verify
 failed (`verify`), 2 release failed but the known-good release is verified again,
 3 failed and manual attention needed, 4 refused (the plan did not match
