@@ -59,4 +59,24 @@ jobs:
           context: ./examples/python-api
           file: ./examples/python-api/Dockerfile
           push: false
+          load: true
           tags: launchpad-example-api:ci
+          build-args: |
+            APP_COMMIT_SHA=${{ github.sha }}
+
+      - name: Smoke test the built image
+        env:
+          EXPECTED_SHA: ${{ github.sha }}
+        run: |
+          set -eu
+          docker run -d --name api -p 8000:8000 launchpad-example-api:ci
+          trap 'docker logs api; docker rm -f api' EXIT
+          for i in $(seq 1 30); do
+            curl -fsS http://127.0.0.1:8000/health >/dev/null 2>&1 && break
+            sleep 1
+          done
+          curl -fsS http://127.0.0.1:8000/health
+          curl -fsS http://127.0.0.1:8000/ready
+          actual=$(curl -fsS http://127.0.0.1:8000/version | python3 -c 'import json,sys; print(json.load(sys.stdin)["commit"])')
+          test "$actual" = "$EXPECTED_SHA" || { echo "commit mismatch: $actual != $EXPECTED_SHA"; exit 1; }
+          echo "image reports commit $actual"
