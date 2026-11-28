@@ -42,7 +42,9 @@ jobs:
       - name: Assume the publish role with short-lived credentials
         uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
         with:
-          role-to-assume: ${{ vars.AWS_PUBLISH_ROLE_ARN }}
+          # A secret, not a variable: GitHub masks secrets in the step header it
+          # prints, so the account ID inside the ARN stays out of public logs.
+          role-to-assume: ${{ secrets.AWS_PUBLISH_ROLE_ARN }}
           aws-region: ${{ env.AWS_REGION }}
           role-session-name: launchpad-publish-${{ github.run_id }}
 
