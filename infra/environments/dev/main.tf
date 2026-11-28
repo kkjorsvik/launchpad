@@ -44,3 +44,30 @@ module "image_publisher" {
     ManagedBy   = "terraform"
   }
 }
+
+# CI deploy identity: may only point the one development service at new revisions of
+# its own task definition, from the approved GitHub Environment, on main.
+module "ecs_deployer" {
+  source = "../../modules/github-ecs-deployer"
+
+  role_name              = "launchpad-dev-deployer"
+  oidc_provider_arn      = aws_iam_openid_connect_provider.github.arn
+  github_owner           = "kkjorsvik"
+  github_owner_id        = var.github_owner_id
+  github_repository      = "launchpad"
+  github_repository_id   = var.github_repository_id
+  github_environment     = "dev"
+  branch                 = "main"
+  account_id             = var.expected_account_id
+  region                 = "us-east-1"
+  cluster_name           = "launchpad-dev"
+  service_name           = "launchpad-dev"
+  task_definition_family = "launchpad-dev"
+  execution_role_arn     = "arn:aws:iam::${var.expected_account_id}:role/launchpad-dev-task-execution"
+
+  tags = {
+    Project     = "launchpad"
+    Environment = "dev"
+    ManagedBy   = "terraform"
+  }
+}

@@ -65,6 +65,13 @@ jobs:
       - name: Test ALB Fargate service module with mocked AWS
         run: terraform -chdir=infra/modules/alb-fargate-service test
 
+      - name: Initialize GitHub ECS deployer module without backend
+        run: terraform -chdir=infra/modules/github-ecs-deployer init -backend=false -input=false -lockfile=readonly
+      - name: Validate GitHub ECS deployer module
+        run: terraform -chdir=infra/modules/github-ecs-deployer validate
+      - name: Test GitHub ECS deployer module with mocked AWS
+        run: terraform -chdir=infra/modules/github-ecs-deployer test
+
       - name: Initialize development configuration without backend
         run: terraform -chdir=infra/environments/dev init -backend=false -input=false -lockfile=readonly
       - name: Validate development configuration
