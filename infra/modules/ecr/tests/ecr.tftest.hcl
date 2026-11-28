@@ -16,6 +16,10 @@ run "secure_defaults" {
     error_message = "Encryption at rest must be explicit."
   }
   assert {
+    condition     = one(aws_ecr_repository.this.image_scanning_configuration).scan_on_push
+    error_message = "The repository must scan images on push; the registry has no default coverage."
+  }
+  assert {
     condition = jsondecode(aws_ecr_lifecycle_policy.this.policy).rules == [{
       rulePriority = 1
       description  = "Expire untagged images after 14 days"
