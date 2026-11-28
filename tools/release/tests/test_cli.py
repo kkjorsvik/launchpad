@@ -1,0 +1,74 @@
+import json
+
+import pytest
+
+from launchpad_release import cli
+from launchpad_release.record import ReleaseRecord
+
+COMMIT = "a" * 40
+DIGEST = "sha256:" + "1" * 64
+
+
+def test_verify_exit_code_follows_result(monkeypatch, capsys):
+    from launchpad_release.verify import VerifyResult
+
+    monkeypatch.setattr(
+        cli, "wait_until_verified", lambda *a, **k: VerifyResult(True, "ok", 1, 0.0)
+    )
+    assert cli.main(["verify", "--url", "http://x", "--commit", COMMIT]) == 0
+    assert json.loads(capsys.readouterr().out)["ok"] is True
+
+    monkeypatch.setattr(
+        cli, "wait_until_verified", lambda *a, **k: VerifyResult(False, "no", 1, 0.0)
+    )
+    assert cli.main(["verify", "--url", "http://x", "--commit", COMMIT]) == 1
+
+
+def test_usage_errors_exit_64(capsys):
+    code = cli.main(["verify", "--url", "ftp://x", "--commit", COMMIT])
+    assert code == 64 and "error:" in capsys.readouterr().err
+
+
+def test_deploy_writes_a_record_and_passes_the_exit_code(monkeypatch, tmp_path, capsys):
+    seen = {}
+
+    def fake_deploy(config, log):
+        seen["apply"] = config.apply
+        record = ReleaseRecord(
+            environment="dev",
+            commit=COMMIT,
+            image_digest=DIGEST,
+            status="rolled_back",
+            started_at="2026-11-28T05:00:00Z",
+            finished_at="2026-11-28T05:02:00Z",
+        )
+        return record, 2
+
+    monkeypatch.setattr(cli, "deploy", fake_deploy)
+    code = cli.main(
+        ["deploy", "--env-dir", "env", "--digest", DIGEST, "--commit", COMMIT,
+         "--record-dir", str(tmp_path)]
+    )  # fmt: skip
+    assert code == 2 and seen["apply"] is False
+    assert len(list(tmp_path.glob("release-*-rolled_back.json"))) == 1
+    assert "rolled_back: record written" in capsys.readouterr().err
+
+
+def test_apply_flag_is_required_to_change_anything(monkeypatch, tmp_path):
+    flags = []
+
+    def fake_deploy(config, log):
+        flags.append(config.apply)
+        raise ValueError("stop here")
+
+    monkeypatch.setattr(cli, "deploy", fake_deploy)
+    base = ["deploy", "--env-dir", "e", "--digest", DIGEST, "--commit", COMMIT]
+    cli.main(base)
+    cli.main([*base, "--apply"])
+    assert flags == [False, True]
+
+
+def test_module_help_runs():
+    with pytest.raises(SystemExit) as exit_info:
+        cli.main(["--help"])
+    assert exit_info.value.code == 0

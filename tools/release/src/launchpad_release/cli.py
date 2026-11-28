@@ -1,0 +1,87 @@
+"""Command-line entry point: `launchpad-release verify|deploy`."""
+
+import argparse
+import json
+import sys
+from pathlib import Path
+
+from .deploy import DeployConfig, deploy
+from .record import write_record
+from .verify import wait_until_verified
+
+
+def _parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog="launchpad-release")
+    commands = parser.add_subparsers(dest="command", required=True)
+
+    verify = commands.add_parser("verify", help="check that a URL serves a commit")
+    verify.add_argument("--url", required=True)
+    verify.add_argument("--commit", required=True, help="full 40-character commit SHA")
+    verify.add_argument("--timeout", type=float, default=180)
+    verify.add_argument("--interval", type=float, default=2)
+    verify.add_argument("--stable-rounds", type=int, default=5)
+
+    run = commands.add_parser("deploy", help="plan, optionally apply, verify, record")
+    run.add_argument("--env-dir", type=Path, required=True)
+    run.add_argument("--environment", default="dev")
+    run.add_argument("--digest", required=True, help="image digest, sha256:<64 hex>")
+    run.add_argument("--commit", required=True, help="commit that built the image")
+    run.add_argument(
+        "--previous-digest", help="known-good digest to restore on failure"
+    )
+    run.add_argument("--previous-commit", help="commit of the known-good digest")
+    run.add_argument(
+        "--apply",
+        action="store_true",
+        help="actually change infrastructure (default: plan only)",
+    )
+    run.add_argument("--plan-timeout", type=float, default=300)
+    run.add_argument("--apply-timeout", type=float, default=1500)
+    run.add_argument("--verify-timeout", type=float, default=180)
+    run.add_argument("--stable-rounds", type=int, default=5)
+    run.add_argument(
+        "--plan-dir", type=Path, help="where to keep the plan (default: temp)"
+    )
+    run.add_argument("--record-dir", type=Path, default=Path("release-records"))
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = _parser().parse_args(argv)
+    try:
+        if args.command == "verify":
+            result = wait_until_verified(
+                args.url,
+                args.commit,
+                timeout_s=args.timeout,
+                interval_s=args.interval,
+                stable_rounds=args.stable_rounds,
+            )
+            print(json.dumps(result.to_dict(), indent=2))
+            return 0 if result.ok else 1
+
+        config = DeployConfig(
+            env_dir=args.env_dir,
+            environment=args.environment,
+            digest=args.digest,
+            commit=args.commit,
+            previous_digest=args.previous_digest,
+            previous_commit=args.previous_commit,
+            apply=args.apply,
+            plan_timeout_s=args.plan_timeout,
+            apply_timeout_s=args.apply_timeout,
+            verify_timeout_s=args.verify_timeout,
+            stable_rounds=args.stable_rounds,
+            plan_dir=args.plan_dir,
+        )
+        record, code = deploy(config, log=lambda line: print(line, file=sys.stderr))
+        path = write_record(args.record_dir, record)
+        print(f"{record.status}: record written to {path}", file=sys.stderr)
+        return code
+    except ValueError as error:
+        print(f"error: {error}", file=sys.stderr)
+        return 64
+
+
+if __name__ == "__main__":
+    sys.exit(main())
