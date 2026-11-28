@@ -40,3 +40,6 @@ Validation and mocked tests run without AWS credentials or cloud deployment.
 
 The [development configuration](infra/environments/dev/README.md) composes the ECR
 module with account checks and a partial remote-state backend. Deployment is deferred.
+
+The [state bootstrap](infra/bootstrap/state/README.md) defines the dedicated private
+state bucket. It is tested with mocked AWS; bucket creation is a separate step.
