@@ -14,13 +14,17 @@ RUN uv sync --frozen --no-dev --no-install-project
 
 FROM python:3.13-slim AS runtime
 
+# Build-time identity of the source commit, reported by the /version endpoint.
+ARG APP_COMMIT_SHA=unknown
+
 WORKDIR /app
 
 COPY --from=builder /app/.venv /app/.venv
 COPY main.py /app/main.py
 
 ENV PATH="/app/.venv/bin:$PATH" \
-    PYTHONUNBUFFERED=1
+    PYTHONUNBUFFERED=1 \
+    APP_COMMIT_SHA=${APP_COMMIT_SHA}
 
 RUN useradd --system --uid 10001 --no-create-home appuser
 
