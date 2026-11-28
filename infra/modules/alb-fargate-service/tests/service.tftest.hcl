@@ -86,6 +86,10 @@ run "service_rolls_back_bad_releases" {
     condition     = aws_ecs_service.this.desired_count == 1 && aws_ecs_service.this.launch_type == "FARGATE"
     error_message = "Defaults: one Fargate task."
   }
+  assert {
+    condition     = aws_ecs_task_definition.this.skip_destroy
+    error_message = "Superseded task definition revisions must stay active so a rollback has a valid target."
+  }
 }
 
 run "health_check_uses_health_endpoint" {
