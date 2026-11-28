@@ -31,3 +31,9 @@ variable "alb_ingress_cidrs" {
   default     = ["0.0.0.0/0"]
   nullable    = false
 }
+
+variable "container_command" {
+  description = "Optional override of the container start command, to rehearse a failing release. Leave null normally."
+  type        = list(string)
+  default     = null
+}

@@ -21,6 +21,8 @@ session and destroyed afterward.
 - **Container.** Read-only root filesystem, non-root user from the image, a
   container health check on `health_check_path`, logs to the supplied log group.
   The task has no application role: the app gets no AWS access.
+- `container_command` (default none) overrides the container's start command. It exists to
+  rehearse failing releases in dev; leave it unset for normal releases.
 - Defaults: 0.25 vCPU, 0.5 GB, x86 (matches the published amd64 image), one task.
 
 The VPC, subnets, cluster, log group, and execution role come from the long-lived

@@ -119,35 +119,39 @@ resource "aws_ecs_task_definition" "this" {
     cpu_architecture        = "X86_64"
   }
 
-  container_definitions = jsonencode([{
-    name      = "app"
-    image     = var.image
-    essential = true
+  container_definitions = jsonencode([merge(
+    # Optional command override, used only to rehearse failures; omitted by default.
+    var.container_command == null ? {} : { command = var.container_command },
+    {
+      name      = "app"
+      image     = var.image
+      essential = true
 
-    portMappings = [{
-      containerPort = var.container_port
-      protocol      = "tcp"
-    }]
+      portMappings = [{
+        containerPort = var.container_port
+        protocol      = "tcp"
+      }]
 
-    readonlyRootFilesystem = true
+      readonlyRootFilesystem = true
 
-    healthCheck = {
-      command     = ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:${var.container_port}${var.health_check_path}', timeout=3)\""]
-      interval    = 15
-      timeout     = 5
-      retries     = 3
-      startPeriod = 10
-    }
-
-    logConfiguration = {
-      logDriver = "awslogs"
-      options = {
-        "awslogs-group"         = var.log_group_name
-        "awslogs-region"        = var.region
-        "awslogs-stream-prefix" = var.name
+      healthCheck = {
+        command     = ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:${var.container_port}${var.health_check_path}', timeout=3)\""]
+        interval    = 15
+        timeout     = 5
+        retries     = 3
+        startPeriod = 10
       }
-    }
-  }])
+
+      logConfiguration = {
+        logDriver = "awslogs"
+        options = {
+          "awslogs-group"         = var.log_group_name
+          "awslogs-region"        = var.region
+          "awslogs-stream-prefix" = var.name
+        }
+      }
+    },
+  )])
 
   tags = var.tags
 }

@@ -144,3 +144,14 @@ variable "tags" {
   default     = {}
   nullable    = false
 }
+
+variable "container_command" {
+  description = "Optional override of the container's start command. Leave null in normal use; set it only to rehearse a failing release."
+  type        = list(string)
+  default     = null
+
+  validation {
+    condition     = var.container_command == null ? true : length(var.container_command) > 0
+    error_message = "Supply at least one command element, or leave it null."
+  }
+}
