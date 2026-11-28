@@ -43,3 +43,10 @@ jobs:
         run: terraform -chdir=infra/environments/dev validate
       - name: Test development configuration with mocked AWS
         run: terraform -chdir=infra/environments/dev test
+
+      - name: Initialize state bootstrap without backend
+        run: terraform -chdir=infra/bootstrap/state init -backend=false -input=false -lockfile=readonly
+      - name: Validate state bootstrap
+        run: terraform -chdir=infra/bootstrap/state validate
+      - name: Test state bootstrap with mocked AWS
+        run: terraform -chdir=infra/bootstrap/state test
