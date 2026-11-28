@@ -1,0 +1,148 @@
+name: Publish Image
+
+# Runs only after a change has been merged to main. Pull requests, forks and
+# other branches never reach AWS: the IAM role trusts this repository's main
+# branch only, and this workflow has no pull_request trigger.
+on:
+  push:
+    branches: [main]
+    paths:
+      - "examples/python-api/**"
+      - ".github/workflows/publish-image.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish-image
+  cancel-in-progress: false
+
+env:
+  AWS_REGION: us-east-1
+  ECR_REPOSITORY: launchpad/dev/example-api
+
+jobs:
+  publish:
+    name: Build and Publish Image
+    # workflow_dispatch from another branch is refused here as well as by AWS.
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write # request a short-lived OIDC token for AWS
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+
+      - name: Assume the publish role with short-lived credentials
+        uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
+        with:
+          role-to-assume: ${{ vars.AWS_PUBLISH_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+          role-session-name: launchpad-publish-${{ github.run_id }}
+
+      - name: Work out the image name
+        id: image
+        run: |
+          set -eu
+          account=$(aws sts get-caller-identity --query Account --output text)
+          # Workflow logs of a public repository are public: hide the account ID.
+          echo "::add-mask::$account"
+          echo "name=${account}.dkr.ecr.${AWS_REGION}.amazonaws.com/${ECR_REPOSITORY}:${GITHUB_SHA}" >> "$GITHUB_OUTPUT"
+
+      - name: Check whether this commit was already published
+        id: existing
+        run: |
+          set -eu
+          digest=$(aws ecr batch-get-image \
+            --repository-name "$ECR_REPOSITORY" \
+            --image-ids "imageTag=${GITHUB_SHA}" \
+            --query 'images[0].imageId.imageDigest' --output text)
+          if [ "$digest" = "None" ] || [ -z "$digest" ]; then
+            echo "published=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "published=true" >> "$GITHUB_OUTPUT"
+            echo "digest=${digest}" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Build image
+        if: steps.existing.outputs.published == 'false'
+        env:
+          IMAGE: ${{ steps.image.outputs.name }}
+        run: |
+          set -eu
+          docker build \
+            --build-arg "APP_COMMIT_SHA=${GITHUB_SHA}" \
+            --tag "$IMAGE" \
+            examples/python-api
+
+      - name: Smoke test the exact image before publishing it
+        if: steps.existing.outputs.published == 'false'
+        env:
+          IMAGE: ${{ steps.image.outputs.name }}
+        run: |
+          set -eu
+          docker run -d --name api -p 8000:8000 "$IMAGE"
+          trap 'docker logs api; docker rm -f api' EXIT
+          for _ in $(seq 1 30); do
+            curl -fsS http://127.0.0.1:8000/health >/dev/null 2>&1 && break
+            sleep 1
+          done
+          curl -fsS http://127.0.0.1:8000/health
+          curl -fsS http://127.0.0.1:8000/ready
+          actual=$(curl -fsS http://127.0.0.1:8000/version | python3 -c 'import json,sys; print(json.load(sys.stdin)["commit"])')
+          test "$actual" = "$GITHUB_SHA" || { echo "commit mismatch: $actual != $GITHUB_SHA"; exit 1; }
+          echo "image reports commit $actual"
+
+      - name: Push image tagged with the commit SHA
+        id: push
+        if: steps.existing.outputs.published == 'false'
+        env:
+          IMAGE: ${{ steps.image.outputs.name }}
+        run: |
+          set -eu
+          aws ecr get-login-password --region "$AWS_REGION" \
+            | docker login --username AWS --password-stdin "${IMAGE%%/*}"
+          docker push "$IMAGE"
+          repo_digest=$(docker inspect --format '{{index .RepoDigests 0}}' "$IMAGE")
+          echo "digest=${repo_digest##*@}" >> "$GITHUB_OUTPUT"
+
+      - name: Confirm the tag points at the pushed digest
+        id: confirm
+        env:
+          PUSHED_DIGEST: ${{ steps.push.outputs.digest }}
+          EXISTING_DIGEST: ${{ steps.existing.outputs.digest }}
+        run: |
+          set -eu
+          expected="${PUSHED_DIGEST:-$EXISTING_DIGEST}"
+          actual=$(aws ecr batch-get-image \
+            --repository-name "$ECR_REPOSITORY" \
+            --image-ids "imageTag=${GITHUB_SHA}" \
+            --query 'images[0].imageId.imageDigest' --output text)
+          if [ -z "$expected" ] || [ "$actual" != "$expected" ]; then
+            echo "digest mismatch: tag has '$actual', expected '$expected'"
+            exit 1
+          fi
+          echo "digest=${actual}" >> "$GITHUB_OUTPUT"
+
+      - name: Record the release
+        env:
+          DIGEST: ${{ steps.confirm.outputs.digest }}
+          ALREADY: ${{ steps.existing.outputs.published }}
+        run: |
+          {
+            echo "### Image published"
+            echo
+            echo "| | |"
+            echo "|---|---|"
+            echo "| Repository | \`${ECR_REPOSITORY}\` |"
+            echo "| Tag (commit SHA) | \`${GITHUB_SHA}\` |"
+            echo "| Digest | \`${DIGEST}\` |"
+            echo "| Workflow run | ${GITHUB_RUN_ID} (attempt ${GITHUB_RUN_ATTEMPT}) |"
+            echo "| Already published before this run | ${ALREADY} |"
+          } >> "$GITHUB_STEP_SUMMARY"
