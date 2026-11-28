@@ -14,9 +14,10 @@ has not been tested.
 - Only untagged images expire, 14 days after push by default. Tagged releases are
   retained for rollback; they still need a deliberate future retention strategy.
   An untagged image can still be used by digest: review this policy before deployment.
-- Scanning belongs to the account/region registry configuration, not this reusable
-  repository module. Before deployment, configure registry-level scan-on-push
-  coverage and decide how findings block releases. This module does not enable it.
+- `scan_on_push = true` enables basic scanning for this repository only. It does not
+  create or change the account/region registry scanning configuration, which may be
+  shared with other repositories and is managed outside this module. Registry-level
+  rules or enhanced scanning are separate decisions, as is how findings block releases.
 - No repository policy, IAM credentials, backend, or provider configuration is
   embedded. A future root module supplies the AWS provider and region.
 
