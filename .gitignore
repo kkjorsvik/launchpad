@@ -37,3 +37,6 @@ override.tf.json
 
 # Local Terraform backend settings
 backend.local.hcl
+
+# Release records
+release-records/
