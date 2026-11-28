@@ -109,6 +109,11 @@ resource "aws_ecs_task_definition" "this" {
   memory                   = var.memory
   execution_role_arn       = var.execution_role_arn
 
+  # Keep superseded revisions ACTIVE. Replacing a revision otherwise deregisters
+  # the old one, and a rollback to the previous release would have to start tasks
+  # from an INACTIVE definition. Old revisions cost nothing.
+  skip_destroy = true
+
   runtime_platform {
     operating_system_family = "LINUX"
     cpu_architecture        = "X86_64"

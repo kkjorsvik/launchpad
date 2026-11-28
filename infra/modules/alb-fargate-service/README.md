@@ -9,7 +9,10 @@ session and destroyed afterward.
   rejected, so what runs is exactly what CI published.
 - **Rollback.** The service uses ECS's deployment circuit breaker with rollback,
   keeps old tasks until new ones are healthy (`minimum healthy 100%`), and `apply`
-  waits for the service to become steady, failing if it never does.
+  waits for the service to become steady, failing if it never does. Superseded
+  task definition revisions are kept active (`skip_destroy`), so a rollback always
+  has a valid previous revision to return to; they cost nothing, but they are not
+  removed when the stack is destroyed.
 - **Exposure.** The load balancer accepts only TCP 80 from `alb_ingress_cidrs` and
   forwards only to the tasks' security group. Tasks accept the app port only from the
   load balancer's security group and may make only outbound HTTPS (to pull the image
