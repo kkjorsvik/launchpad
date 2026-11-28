@@ -48,6 +48,7 @@ module "service" {
   log_group_name     = "/launchpad/dev/example-api"
   image              = "${local.registry}/launchpad/dev/example-api@${var.image_digest}"
   desired_count      = var.desired_count
+  container_command  = var.container_command
   alb_ingress_cidrs  = var.alb_ingress_cidrs
   tags               = local.tags
 }

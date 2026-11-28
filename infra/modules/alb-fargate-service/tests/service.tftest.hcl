@@ -92,6 +92,35 @@ run "service_rolls_back_bad_releases" {
   }
 }
 
+run "command_is_not_overridden_by_default" {
+  command = plan
+
+  assert {
+    condition     = !contains(keys(jsondecode(aws_ecs_task_definition.this.container_definitions)[0]), "command")
+    error_message = "Normal releases must use the image's own start command."
+  }
+}
+
+run "command_override_reaches_the_container" {
+  command = plan
+  variables { container_command = ["python", "-c", "import time; time.sleep(100000)"] }
+
+  assert {
+    condition     = jsondecode(aws_ecs_task_definition.this.container_definitions)[0].command == ["python", "-c", "import time; time.sleep(100000)"]
+    error_message = "The override must be passed to the container."
+  }
+  assert {
+    condition     = jsondecode(aws_ecs_task_definition.this.container_definitions)[0].image == var.image
+    error_message = "Overriding the command must not change the pinned image."
+  }
+}
+
+run "reject_empty_command" {
+  command = plan
+  variables { container_command = [] }
+  expect_failures = [var.container_command]
+}
+
 run "health_check_uses_health_endpoint" {
   command = plan
 
