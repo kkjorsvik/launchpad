@@ -46,6 +46,22 @@ run "publisher_trusts_only_this_repository_main" {
   }
 }
 
+run "deployer_trusts_only_the_approved_environment_and_one_service" {
+  command = plan
+  assert {
+    condition     = jsondecode(module.ecs_deployer.assume_role_policy).Statement[0].Condition.StringEquals["token.actions.githubusercontent.com:sub"] == "repo:kkjorsvik@1111/launchpad@2222:environment:dev"
+    error_message = "The deploy role must trust only the dev environment of this repository."
+  }
+  assert {
+    condition     = jsondecode(module.ecs_deployer.permissions_policy).Statement[1].Resource == "arn:aws:ecs:us-east-1:123456789012:service/launchpad-dev/launchpad-dev"
+    error_message = "The deploy role may update only the development service."
+  }
+  assert {
+    condition     = jsondecode(module.ecs_deployer.permissions_policy).Statement[3].Resource == "arn:aws:iam::123456789012:role/launchpad-dev-task-execution"
+    error_message = "The deploy role may pass only the execution role."
+  }
+}
+
 run "reject_invalid_account" {
   command = plan
   variables { expected_account_id = "invalid" }

@@ -14,3 +14,7 @@ output "image_publisher_role_arn" {
   description = "Role the main-branch publish workflow assumes."
   value       = module.image_publisher.role_arn
 }
+output "ecs_deployer_role_arn" {
+  description = "Role the approved deploy job assumes."
+  value       = module.ecs_deployer.role_arn
+}
