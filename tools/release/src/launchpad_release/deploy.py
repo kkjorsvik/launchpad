@@ -12,7 +12,7 @@ import subprocess
 import tempfile
 import time
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 
@@ -23,8 +23,12 @@ from .verify import COMMIT_PATTERN, DIGEST_PATTERN, VerifyResult, wait_until_ver
 EXIT_OK = 0
 EXIT_ROLLED_BACK = 2
 EXIT_FAILED = 3
+EXIT_REFUSED = 4
 
 _PLAN_LINE = re.compile(r"^Plan: .*$", re.MULTILINE)
+_PLAN_FORMAT = re.compile(
+    r"^(Plan: [0-9]+ to add, [0-9]+ to change, [0-9]+ to destroy\.|No changes\.)$"
+)
 
 
 @dataclass(frozen=True)
@@ -81,8 +85,14 @@ class DeployConfig:
     interval_s: float = 2
     stable_rounds: int = 5
     plan_dir: Path | None = None
+    expect_plan: str | None = None
 
     def validate(self) -> None:
+        if self.expect_plan is not None and not _PLAN_FORMAT.match(self.expect_plan):
+            raise ValueError(
+                'expected plan must look like "Plan: 1 to add, 0 to change, '
+                '0 to destroy." or "No changes."'
+            )
         if not DIGEST_PATTERN.match(self.digest):
             raise ValueError("digest must look like sha256:<64 lowercase hex>")
         if not COMMIT_PATTERN.match(self.commit):
@@ -117,6 +127,8 @@ class _Step:
     reason: str = ""
     seconds: float = 0.0
     verification: VerifyResult | None = None
+    timings: dict[str, float] = field(default_factory=dict)
+    refused: bool = False
 
 
 def _release(
@@ -131,12 +143,19 @@ def _release(
     *,
     summary_sink: list[str],
     apply: bool,
+    expect_plan: str | None = None,
 ) -> _Step:
     """Plan, optionally apply, then verify one digest. Returns the outcome."""
     start = clock()
     plan_file = plan_dir / "release.tfplan"
 
+    timings: dict[str, float] = {}
+
+    def took(name: str, since: float) -> None:
+        timings[name] = round(clock() - since, 1)
+
     log(f"planning {digest[:19]}...")
+    phase = clock()
     plan = runner(
         _terraform(
             config.env_dir,
@@ -148,6 +167,7 @@ def _release(
         ),
         config.plan_timeout_s,
     )
+    took("plan_s", phase)
     if plan.returncode != 0 or plan.timed_out:
         log(_tail(plan.output))
         why = (
@@ -155,34 +175,45 @@ def _release(
             if plan.timed_out
             else f"plan failed (exit {plan.returncode})"
         )
-        return _Step(False, why, clock() - start)
+        return _Step(False, why, clock() - start, timings=timings)
     match = _PLAN_LINE.search(plan.output)
     summary = match.group(0) if match else "No changes."
     summary_sink.append(summary)
     log(summary)
 
+    if expect_plan is not None and summary != expect_plan:
+        reason = f'plan differs from the reviewed plan: got "{summary}", expected "{expect_plan}"'
+        log(f"REFUSED: {reason}")
+        return _Step(False, reason, clock() - start, timings=timings, refused=True)
+
     if summary != "No changes." and not apply:
-        return _Step(True, "planned only", clock() - start)
+        return _Step(True, "planned only", clock() - start, timings=timings)
 
     if summary != "No changes.":
         log("applying...")
+        phase = clock()
         applied = runner(
             _terraform(
                 config.env_dir, "apply", "-input=false", "-no-color", str(plan_file)
             ),
             config.apply_timeout_s,
         )
+        took("apply_s", phase)
         if applied.timed_out:
             log(_tail(applied.output))
             return _Step(
                 False,
                 f"apply exceeded {config.apply_timeout_s:g}s and was interrupted",
                 clock() - start,
+                timings=timings,
             )
         if applied.returncode != 0:
             log(_tail(applied.output))
             return _Step(
-                False, f"apply failed (exit {applied.returncode})", clock() - start
+                False,
+                f"apply failed (exit {applied.returncode})",
+                clock() - start,
+                timings=timings,
             )
 
     url_result = runner(
@@ -190,9 +221,12 @@ def _release(
     )
     url = url_result.output.strip()
     if url_result.returncode != 0 or not url.startswith(("http://", "https://")):
-        return _Step(False, "could not read the service URL", clock() - start)
+        return _Step(
+            False, "could not read the service URL", clock() - start, timings=timings
+        )
 
     log(f"verifying commit {commit[:7]}...")
+    phase = clock()
     result = verify(
         url,
         commit,
@@ -200,12 +234,14 @@ def _release(
         interval_s=config.interval_s,
         stable_rounds=config.stable_rounds,
     )
+    took("verify_s", phase)
     log(("verified: " if result.ok else "NOT verified: ") + result.reason)
     return _Step(
         result.ok,
         "" if result.ok else f"verification failed: {result.reason}",
         clock() - start,
         result,
+        timings,
     )
 
 
@@ -235,10 +271,15 @@ def deploy(
         step = _release(
             config, config.digest, config.commit, plan_dir, runner, verify, clock, log,
             summary_sink=summaries, apply=config.apply,
+            expect_plan=config.expect_plan,
         )  # fmt: skip
         durations["release_s"] = round(step.seconds, 1)
+        durations.update(step.timings)
 
-        if step.ok and not config.apply and step.reason == "planned only":
+        if step.refused:
+            rollback = {"attempted": False, "reason": "nothing was changed"}
+            status, failure, code = "refused", step.reason, EXIT_REFUSED
+        elif step.ok and not config.apply and step.reason == "planned only":
             status, failure, code = "planned", None, EXIT_OK
         elif step.ok:
             status = (
@@ -256,6 +297,7 @@ def deploy(
                 runner, verify, clock, log, summary_sink=summaries, apply=True,
             )  # fmt: skip
             durations["rollback_s"] = round(back.seconds, 1)
+            durations.update({f"rollback_{k}": v for k, v in back.timings.items()})
             rollback = {
                 "attempted": True,
                 "target_digest": config.previous_digest,
@@ -292,6 +334,7 @@ def deploy(
         previous_digest=config.previous_digest,
         previous_commit=config.previous_commit,
         plan_summary=summaries[0] if summaries else None,
+        expected_plan=config.expect_plan,
         failure_reason=redact(failure) if failure else None,
         durations_s=durations,
         verification=step.verification.to_dict() if step.verification else None,

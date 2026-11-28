@@ -16,12 +16,13 @@ class ReleaseRecord:
     environment: str
     commit: str
     image_digest: str
-    status: str  # planned | no_change | deployed | rolled_back | failed
+    status: str  # planned | no_change | deployed | rolled_back | failed | refused
     started_at: str
     finished_at: str
     previous_digest: str | None = None
     previous_commit: str | None = None
     plan_summary: str | None = None
+    expected_plan: str | None = None
     failure_reason: str | None = None
     durations_s: dict[str, float] = field(default_factory=dict)
     verification: dict | None = None
