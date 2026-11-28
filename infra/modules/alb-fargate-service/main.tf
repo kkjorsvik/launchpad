@@ -189,5 +189,13 @@ resource "aws_ecs_service" "this" {
 
   depends_on = [aws_lb_listener.http]
 
+  # Terraform creates and destroys the service; releases are deployed by pointing the
+  # service at a new task definition revision (the release tool's ecs-deploy command,
+  # or the CI deploy job). Without this, every such deploy would show up as drift and
+  # the next apply would try to put the old revision back.
+  lifecycle {
+    ignore_changes = [task_definition]
+  }
+
   tags = var.tags
 }

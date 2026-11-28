@@ -66,11 +66,18 @@ def _json_field(body: str, key: str) -> str | None:
 
 
 def check_once(
-    base_url: str, expected_commit: str, fetch: Fetch = http_fetch, timeout: float = 5
+    base_url: str,
+    expected_commit: str | None,
+    fetch: Fetch = http_fetch,
+    timeout: float = 5,
 ) -> list[EndpointResult]:
-    """Check the three endpoints once; never raises for network trouble."""
+    """Check the three endpoints once; never raises for network trouble.
+
+    With no expected commit, /version only has to report some commit, which is
+    shown in the result: used after a rollback to a release whose commit is unknown.
+    """
     results = []
-    expectations = {
+    expectations: dict[str, tuple[str, str | None]] = {
         "/health": ("status", "healthy"),
         "/ready": ("status", "ready"),
         "/version": ("commit", expected_commit),
@@ -85,7 +92,11 @@ def check_once(
             results.append(EndpointResult(path, False, f"HTTP {status}"))
             continue
         actual = _json_field(body, key)
-        if actual == expected:
+        if expected is None:
+            ok = bool(actual) and actual != "unknown"
+            detail = f"{key}={actual}" if ok else f"{key}={actual or 'missing'}"
+            results.append(EndpointResult(path, ok, detail))
+        elif actual == expected:
             results.append(EndpointResult(path, True, f"{key}={actual}"))
         else:
             shown = "missing" if actual is None else actual
@@ -97,7 +108,7 @@ def check_once(
 
 def wait_until_verified(
     base_url: str,
-    expected_commit: str,
+    expected_commit: str | None,
     *,
     timeout_s: float = 180,
     interval_s: float = 2,
@@ -107,7 +118,7 @@ def wait_until_verified(
     sleep: Callable[[float], None] = time.sleep,
 ) -> VerifyResult:
     """Poll until `stable_rounds` consecutive rounds pass, or the deadline passes."""
-    if not COMMIT_PATTERN.match(expected_commit):
+    if expected_commit is not None and not COMMIT_PATTERN.match(expected_commit):
         raise ValueError("expected commit must be a full 40-character lowercase SHA")
     if not base_url.startswith(("http://", "https://")):
         raise ValueError("url must start with http:// or https://")

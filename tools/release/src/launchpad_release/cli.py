@@ -6,6 +6,7 @@ import sys
 from pathlib import Path
 
 from .deploy import DeployConfig, deploy
+from .ecs_deploy import EcsDeployConfig, ecs_deploy
 from .record import write_record
 from .verify import wait_until_verified
 
@@ -47,6 +48,33 @@ def _parser() -> argparse.ArgumentParser:
         "--plan-dir", type=Path, help="where to keep the plan (default: temp)"
     )
     run.add_argument("--record-dir", type=Path, default=Path("release-records"))
+
+    ecs = commands.add_parser(
+        "ecs-deploy",
+        help="point an ECS service at a new revision, verify, roll back on failure",
+    )
+    ecs.add_argument("--cluster", required=True)
+    ecs.add_argument("--service", required=True)
+    ecs.add_argument("--environment", default="dev")
+    ecs.add_argument("--region", default="us-east-1")
+    ecs.add_argument("--digest", required=True, help="image digest, sha256:<64 hex>")
+    ecs.add_argument("--commit", required=True, help="commit that built the image")
+    ecs.add_argument(
+        "--previous-commit",
+        help="commit of the revision the service runs now (verified after a rollback; "
+        "without it, a rollback is checked for health only)",
+    )
+    ecs.add_argument("--load-balancer-name", help="default: the service name")
+    ecs.add_argument("--url", help="service URL; default: look up the load balancer")
+    ecs.add_argument(
+        "--apply",
+        action="store_true",
+        help="actually change the service (default: describe only)",
+    )
+    ecs.add_argument("--rollout-timeout", type=float, default=600)
+    ecs.add_argument("--verify-timeout", type=float, default=180)
+    ecs.add_argument("--stable-rounds", type=int, default=5)
+    ecs.add_argument("--record-dir", type=Path, default=Path("release-records"))
     return parser
 
 
@@ -63,6 +91,29 @@ def main(argv: list[str] | None = None) -> int:
             )
             print(json.dumps(result.to_dict(), indent=2))
             return 0 if result.ok else 1
+
+        if args.command == "ecs-deploy":
+            ecs_config = EcsDeployConfig(
+                cluster=args.cluster,
+                service=args.service,
+                environment=args.environment,
+                region=args.region,
+                digest=args.digest,
+                commit=args.commit,
+                previous_commit=args.previous_commit,
+                load_balancer_name=args.load_balancer_name,
+                url=args.url,
+                apply=args.apply,
+                rollout_timeout_s=args.rollout_timeout,
+                verify_timeout_s=args.verify_timeout,
+                stable_rounds=args.stable_rounds,
+            )
+            record, code = ecs_deploy(
+                ecs_config, log=lambda line: print(line, file=sys.stderr)
+            )
+            path = write_record(args.record_dir, record)
+            print(f"{record.status}: record written to {path}", file=sys.stderr)
+            return code
 
         config = DeployConfig(
             env_dir=args.env_dir,
