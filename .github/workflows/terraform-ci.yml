@@ -37,6 +37,13 @@ jobs:
       - name: Test with mocked AWS provider
         run: terraform -chdir=infra/modules/ecr test
 
+      - name: Initialize GitHub image publisher module without backend
+        run: terraform -chdir=infra/modules/github-ecr-publisher init -backend=false -input=false -lockfile=readonly
+      - name: Validate GitHub image publisher module
+        run: terraform -chdir=infra/modules/github-ecr-publisher validate
+      - name: Test GitHub image publisher module with mocked AWS
+        run: terraform -chdir=infra/modules/github-ecr-publisher test
+
       - name: Initialize development configuration without backend
         run: terraform -chdir=infra/environments/dev init -backend=false -input=false -lockfile=readonly
       - name: Validate development configuration
