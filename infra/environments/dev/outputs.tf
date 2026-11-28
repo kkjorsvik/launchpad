@@ -1,0 +1,12 @@
+output "repository_name" {
+  description = "Launchpad development repository name."
+  value       = module.api_registry.repository_name
+}
+output "repository_arn" {
+  description = "Repository ARN for future scoped access."
+  value       = module.api_registry.repository_arn
+}
+output "repository_url" {
+  description = "Image push destination for future CI."
+  value       = module.api_registry.repository_url
+}
