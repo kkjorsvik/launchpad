@@ -32,6 +32,8 @@ jobs:
     permissions:
       contents: read
       id-token: write # request a short-lived OIDC token for AWS
+    outputs:
+      digest: ${{ steps.confirm.outputs.digest }}
 
     steps:
       - name: Checkout repository
@@ -148,3 +150,90 @@ jobs:
             echo "| Workflow run | ${GITHUB_RUN_ID} (attempt ${GITHUB_RUN_ATTEMPT}) |"
             echo "| Already published before this run | ${ALREADY} |"
           } >> "$GITHUB_STEP_SUMMARY"
+
+  deploy:
+    name: Deploy to Dev
+    needs: publish
+    # Runs only when a development stack is up (set the repository variable
+    # DEPLOY_TO_DEV to "true"), and only from main. The Environment below holds the
+    # required approval and the deploy role's ARN; the role itself trusts only this
+    # environment on main, so nothing outside this job can deploy.
+    if: github.ref == 'refs/heads/main' && vars.DEPLOY_TO_DEV == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: dev
+    concurrency:
+      group: deploy-dev
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      id-token: write # request a short-lived OIDC token for AWS
+    env:
+      AWS_REGION: us-east-1
+      DIGEST: ${{ needs.publish.outputs.digest }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          version: "0.13.10"
+          enable-cache: true
+          cache-dependency-glob: "tools/release/uv.lock"
+
+      - name: Install Python
+        run: uv python install 3.13
+
+      - name: Assume the deploy role with short-lived credentials
+        uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
+        with:
+          # An environment secret: masked in logs, and only available after approval.
+          role-to-assume: ${{ secrets.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+          role-session-name: launchpad-deploy-${{ github.run_id }}
+
+      - name: Find the commit serving now (to verify a rollback)
+        id: current
+        run: |
+          set -u
+          previous=""
+          dns=$(aws elbv2 describe-load-balancers --names launchpad-dev \
+            --query 'LoadBalancers[0].DNSName' --output text 2>/dev/null || true)
+          if [ -n "$dns" ] && [ "$dns" != "None" ]; then
+            previous=$(curl -fsS -m 10 "http://${dns}/version" 2>/dev/null \
+              | python3 -c 'import json,sys; print(json.load(sys.stdin).get("commit",""))' \
+              2>/dev/null || true)
+          fi
+          if ! [[ "$previous" =~ ^[0-9a-f]{40}$ ]]; then previous=""; fi
+          echo "previous_commit=${previous}" >> "$GITHUB_OUTPUT"
+
+      - name: Deploy, verify, and roll back on failure
+        working-directory: tools/release
+        env:
+          PREVIOUS_COMMIT: ${{ steps.current.outputs.previous_commit }}
+        run: |
+          set -u
+          extra=()
+          if [ -n "$PREVIOUS_COMMIT" ]; then extra+=(--previous-commit "$PREVIOUS_COMMIT"); fi
+          status=0
+          uv run --locked launchpad-release ecs-deploy \
+            --cluster launchpad-dev --service launchpad-dev \
+            --digest "$DIGEST" --commit "$GITHUB_SHA" "${extra[@]}" --apply || status=$?
+          python3 - <<'PY' >> "$GITHUB_STEP_SUMMARY"
+          import glob, json
+          files = sorted(glob.glob("release-records/*.json"))
+          if files:
+              d = json.load(open(files[-1]))
+              print("### Deploy to dev\n\n| | |\n|---|---|")
+              print(f"| Status | `{d['status']}` |")
+              print(f"| Commit | `{d['commit']}` |")
+              print(f"| Image digest | `{d['image_digest']}` |")
+              print(f"| Total time | {d['durations_s'].get('total_s')} s |")
+              if d.get("failure_reason"):
+                  print(f"| Failure | {d['failure_reason']} |")
+          PY
+          exit "$status"

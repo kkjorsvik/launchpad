@@ -35,6 +35,14 @@ running it just verifies. Without `--previous-commit`, a rollback is checked for
 health only. Revisions it registers carry no tags (the deploy role cannot tag); the
 service propagates its own tags to tasks.
 
+**In CI.** `.github/workflows/publish-image.yml` has a `deploy` job that runs after a
+publish. It is gated twice: the repository variable `DEPLOY_TO_DEV` must be `true`
+(set it only while a development stack is up), and the `dev` GitHub Environment requires
+your approval. It assumes the narrowly scoped deploy role (which trusts only that
+environment on `main`), finds the commit currently serving so a rollback can be verified,
+runs `ecs-deploy --apply`, and writes the result to the job summary. A rolled-back or
+refused release fails the job.
+
 `deploy` without `--apply` only plans. Exit codes: 0 verified or planned, 1 verify
 failed (`verify`), 2 release failed but the known-good release is verified again,
 3 failed and manual attention needed, 4 refused (the plan did not match
