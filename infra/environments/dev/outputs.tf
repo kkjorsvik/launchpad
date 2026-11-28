@@ -10,3 +10,7 @@ output "repository_url" {
   description = "Image push destination for future CI."
   value       = module.api_registry.repository_url
 }
+output "image_publisher_role_arn" {
+  description = "Role the main-branch publish workflow assumes."
+  value       = module.image_publisher.role_arn
+}
