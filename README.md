@@ -24,7 +24,10 @@ deployments, verification, and recovery.
 
 ## Project Status
 
-Early development — Milestone 1: Project Foundation
+Milestone 1 foundation complete. Milestone 2: tested Terraform infrastructure modules.
+
+Start with the [private ECR module](infra/modules/ecr/README.md).
+Validation and mocked tests run without AWS credentials or cloud deployment.
 
 ## Development Principles
 
