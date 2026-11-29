@@ -7,7 +7,7 @@ from pathlib import Path
 
 from .deploy import DeployConfig, deploy
 from .ecs_deploy import EcsDeployConfig, ecs_deploy
-from .manifest import load_manifest
+from .manifest import build_settings, load_manifest
 from .record import write_record
 from .verify import wait_until_verified
 
@@ -21,6 +21,15 @@ def _parser() -> argparse.ArgumentParser:
     )
     manifest.add_argument("manifest", type=Path)
     manifest.add_argument("--repo-root", type=Path, required=True)
+
+    build = commands.add_parser(
+        "service-build-config", help="export validated build settings"
+    )
+    build.add_argument("manifest", type=Path)
+    build.add_argument("--repo-root", type=Path, required=True)
+    build.add_argument("--expected-service", required=True)
+    build.add_argument("--environment", required=True)
+    build.add_argument("--format", choices=["json", "github"], default="json")
 
     verify = commands.add_parser("verify", help="check that a URL serves a commit")
     verify.add_argument("--url", required=True)
@@ -91,6 +100,19 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "validate-service":
             data = load_manifest(args.manifest, args.repo_root)
             print(f"Valid service: {data['name']} (declared owner: {data['owner']})")
+            return 0
+
+        if args.command == "service-build-config":
+            settings = build_settings(
+                args.manifest, args.repo_root, args.expected_service, args.environment
+            )
+            if args.format == "github":
+                print(
+                    "".join(f"{key}={value}\n" for key, value in settings.items()),
+                    end="",
+                )
+            else:
+                print(json.dumps(settings, indent=2))
             return 0
 
         if args.command == "verify":

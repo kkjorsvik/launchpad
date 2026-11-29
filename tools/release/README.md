@@ -71,3 +71,7 @@ uv run --locked launchpad-release validate-service ../../examples/python-api/lau
 ```
 
 See [the service configuration contract](../../docs/service-configuration.md).
+
+`service-build-config` exports validated build settings as JSON or GitHub outputs.
+It requires `--expected-service` and `--environment` supplied by the workflow; see
+the service configuration guide for the build/runtime integration boundary.

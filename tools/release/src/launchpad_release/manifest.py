@@ -97,3 +97,32 @@ def load_manifest(path: Path, repo_root: Path) -> dict:
                 f"health.{key}: use a path without host, query, fragment, or whitespace"
             )
     return data
+
+
+def build_settings(
+    path: Path, repo_root: Path, expected_service: str, environment: str
+) -> dict[str, str]:
+    """Export build inputs only; the caller owns AWS destinations and authorization."""
+    data = load_manifest(path, repo_root)
+    if data["name"] != expected_service:
+        raise ValueError(
+            "manifest service does not match the workflow's expected service"
+        )
+    if environment not in data["environments"]:
+        raise ValueError("workflow environment is not requested by this service")
+    root = repo_root.resolve()
+    context = _path(root, data["build"]["context"], "build.context")
+    dockerfile = _path(context, data["build"]["dockerfile"], "build.dockerfile")
+    settings = {
+        "context": str(context),
+        "dockerfile": str(dockerfile),
+        "port": str(data["runtime"]["port"]),
+        "liveness": data["health"]["liveness"],
+        "readiness": data["health"]["readiness"],
+        "version": data["health"]["version"],
+    }
+    # GitHub outputs are line-based. Validate the resolved paths too: a symlink
+    # can point to an in-repo name containing characters absent from the manifest.
+    if any(any(ord(c) < 32 or ord(c) == 127 for c in v) for v in settings.values()):
+        raise ValueError("build settings cannot contain control characters")
+    return settings

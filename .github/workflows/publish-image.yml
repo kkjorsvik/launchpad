@@ -9,6 +9,7 @@ on:
     paths:
       - "examples/python-api/**"
       - ".github/workflows/publish-image.yml"
+      - "tools/release/**"
   workflow_dispatch:
 
 permissions:
@@ -40,6 +41,19 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          version: "0.13.10"
+      - name: Install Python
+        run: uv python install 3.13
+      - name: Read service build configuration
+        id: service
+        run: |
+          uv run --project tools/release --locked launchpad-release service-build-config \
+            examples/python-api/launchpad.toml --repo-root . \
+            --expected-service example-api --environment dev --format github >> "$GITHUB_OUTPUT"
 
       - name: Assume the publish role with short-lived credentials
         uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
@@ -78,28 +92,35 @@ jobs:
         if: steps.existing.outputs.published == 'false'
         env:
           IMAGE: ${{ steps.image.outputs.name }}
+          BUILD_CONTEXT: ${{ steps.service.outputs.context }}
+          DOCKERFILE: ${{ steps.service.outputs.dockerfile }}
         run: |
           set -eu
           docker build \
             --build-arg "APP_COMMIT_SHA=${GITHUB_SHA}" \
             --tag "$IMAGE" \
-            examples/python-api
+            --file "$DOCKERFILE" \
+            "$BUILD_CONTEXT"
 
       - name: Smoke test the exact image before publishing it
         if: steps.existing.outputs.published == 'false'
         env:
           IMAGE: ${{ steps.image.outputs.name }}
+          CONTAINER_PORT: ${{ steps.service.outputs.port }}
+          LIVENESS_PATH: ${{ steps.service.outputs.liveness }}
+          READINESS_PATH: ${{ steps.service.outputs.readiness }}
+          VERSION_PATH: ${{ steps.service.outputs.version }}
         run: |
           set -eu
-          docker run -d --name api -p 8000:8000 "$IMAGE"
+          docker run -d --name api -p "127.0.0.1:8000:${CONTAINER_PORT}" "$IMAGE"
           trap 'docker logs api; docker rm -f api' EXIT
           for _ in $(seq 1 30); do
-            curl -fsS http://127.0.0.1:8000/health >/dev/null 2>&1 && break
+            curl --globoff -fsS --max-time 5 "http://127.0.0.1:8000${LIVENESS_PATH}" >/dev/null 2>&1 && break
             sleep 1
           done
-          curl -fsS http://127.0.0.1:8000/health
-          curl -fsS http://127.0.0.1:8000/ready
-          actual=$(curl -fsS http://127.0.0.1:8000/version | python3 -c 'import json,sys; print(json.load(sys.stdin)["commit"])')
+          curl --globoff -fsS --max-time 5 "http://127.0.0.1:8000${LIVENESS_PATH}"
+          curl --globoff -fsS --max-time 5 "http://127.0.0.1:8000${READINESS_PATH}"
+          actual=$(curl --globoff -fsS --max-time 5 "http://127.0.0.1:8000${VERSION_PATH}" | python3 -c 'import json,sys; print(json.load(sys.stdin)["commit"])')
           test "$actual" = "$GITHUB_SHA" || { echo "commit mismatch: $actual != $GITHUB_SHA"; exit 1; }
           echo "image reports commit $actual"
 
