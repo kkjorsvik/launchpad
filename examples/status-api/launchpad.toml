@@ -1,0 +1,16 @@
+schema_version = 1
+name = "status-api"
+owner = "platform"
+environments = ["dev"]
+
+[build]
+context = "examples/status-api"
+dockerfile = "Containerfile"
+
+[runtime]
+port = 9000
+
+[health]
+liveness = "/live"
+readiness = "/readyz"
+version = "/release"
