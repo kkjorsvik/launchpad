@@ -109,6 +109,10 @@ def test_ecs_deploy_flags_reach_the_config(monkeypatch, tmp_path):
     assert cli.main([*base, "--record-dir", str(tmp_path / "one")]) == 0
     assert seen["config"].apply is False and seen["config"].previous_commit is None
     extra = [
+        "--expected-image-repository",
+        "123456789012.dkr.ecr.us-east-1.amazonaws.com/launchpad/dev/example-api",
+        "--expected-port",
+        "8000",
         "--apply",
         "--previous-commit",
         "b" * 40,
@@ -117,5 +121,10 @@ def test_ecs_deploy_flags_reach_the_config(monkeypatch, tmp_path):
     ]
     assert cli.main([*base, *extra]) == 0
     assert seen["config"].apply is True and seen["config"].previous_commit == "b" * 40
+    assert seen["config"].expected_port == 8000
+    assert (
+        seen["config"].expected_image_repository
+        == "123456789012.dkr.ecr.us-east-1.amazonaws.com/launchpad/dev/example-api"
+    )
     assert len(list((tmp_path / "one").glob("release-*-deployed.json"))) == 1
     assert len(list((tmp_path / "two").glob("release-*-deployed.json"))) == 1

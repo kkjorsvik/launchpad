@@ -4,8 +4,8 @@ A service manifest describes an application. An environment binding describes
 where operators intend it to run. Keeping those responsibilities separate avoids
 letting application metadata silently select cloud identities or destinations.
 
-Status: local consistency checks only. Existing publishing/deployment jobs do not
-consume bindings yet. Nothing in this file is authentication, authorization, or
+Status: the original API publishing/deployment jobs consume these bindings.
+Resolution is local consistency checking, not authentication, authorization, or
 proof that an AWS resource exists.
 
 ## Current example
@@ -72,7 +72,35 @@ GitHub approval gates remain unchanged.
 
 ## Next step
 
-Connect read-only publishing/deployment configuration adapters to these bindings,
-then prepare explicit Terraform/IAM changes for the status API. Review a real plan
+Extend runtime adapters for the status API, then prepare explicit Terraform/IAM
+changes for its repository and service. Review a real plan
 before provisioning and enable the destination only after read-back verification.
 Do not infer existing runtime availability from a successful local resolution.
+
+
+## Original-service delivery integration
+
+Both jobs in publish-image.yml resolve the same checked-out mapping before assuming
+AWS credentials. Region/repository and ECS cluster/service/load-balancer names
+come from that resolution. The manifest path, expected service, environment,
+role secrets, GitHub Environment approval and DEPLOY_TO_DEV gate remain selected
+by the reviewed workflow. Bindings changes now trigger publishing on main.
+
+The `--format delivery-github` adapter exports fixed fields and refuses anything
+other than port 8000 and /health, /ready, /version, because the existing release
+verifier still expects that contract. The default JSON command can inspect other
+valid enabled contracts without making them supported by the delivery adapter.
+The status service remains disabled; changing enabled alone will not make its
+alternate contract deployable through this adapter.
+
+Before any new task revision is registered, CI supplies `ecs-deploy` with the full
+expected ECR repository URL (including the authenticated account and reviewed
+region) and required TCP container port. The tool compares both against the live
+task definition and refuses mismatches without writes. These optional CLI guards
+preserve existing callers; the workflow always supplies them. No extra AWS policy
+permissions were added. IAM continues to constrain the configured service.
+
+Changing the workflow and binding files together can change intent; these are not
+immutable authorization grants. Review them and keep execution privileges scoped.
+The safeguards do not prove ALB routing/health-check configuration matches the
+binding; those still require infrastructure review and live verification.

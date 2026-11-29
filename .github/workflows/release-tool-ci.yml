@@ -53,3 +53,9 @@ jobs:
           uv run --locked launchpad-release service-deployment-config ../../examples/python-api/launchpad.toml \
             --repo-root ../.. --bindings ../../platform/environments/dev.toml \
             --expected-service example-api --environment dev
+
+      - name: Check delivery configuration adapter
+        run: |
+          uv run --locked launchpad-release service-deployment-config ../../examples/python-api/launchpad.toml \
+            --repo-root ../.. --bindings ../../platform/environments/dev.toml \
+            --expected-service example-api --environment dev --format delivery-github

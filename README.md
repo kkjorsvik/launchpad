@@ -56,4 +56,5 @@ it has no AWS publishing or deployment binding.
 
 [Environment bindings](docs/environment-bindings.md) separate reviewed deployment
 destinations from service manifests. The status API destination is proposed and
-disabled; bindings currently support local consistency checks only.
+disabled. The original delivery workflow resolves bindings before authentication
+and checks the running repository/port before ECS changes.

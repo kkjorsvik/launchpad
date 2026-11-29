@@ -79,3 +79,9 @@ the service configuration guide for the build/runtime integration boundary.
 `service-deployment-config` checks a manifest against an explicit environment
 bindings file and prints the resolved configuration without contacting AWS. See
 [environment bindings](../../docs/environment-bindings.md) for commands and limits.
+
+In CI, `ecs-deploy` receives `--expected-image-repository` and `--expected-port`
+from the reviewed environment binding and authenticated account. Mismatches in
+the running task definition are refused before registering or updating anything.
+`service-deployment-config --format delivery-github` refuses runtime contracts
+not supported by the current release verifier.

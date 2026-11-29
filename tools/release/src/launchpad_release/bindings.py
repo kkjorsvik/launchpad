@@ -127,3 +127,26 @@ def deployment_settings(
         "region": catalog["region"],
         **binding,
     }
+
+
+def delivery_outputs(settings: dict) -> dict[str, str]:
+    """Flatten a resolved binding for the existing original-API delivery adapter."""
+    if settings["port"] != 8000 or settings["health"] != {
+        "liveness": "/health",
+        "readiness": "/ready",
+        "version": "/version",
+    }:
+        raise ValueError(
+            "delivery adapter currently requires port 8000 and /health, /ready, /version"
+        )
+    return {
+        key: str(settings[key])
+        for key in (
+            "region",
+            "repository",
+            "cluster",
+            "service",
+            "load_balancer",
+            "port",
+        )
+    }
