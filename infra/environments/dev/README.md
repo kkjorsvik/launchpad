@@ -1,9 +1,28 @@
 # Launchpad development environment
 
-This root configuration calls the ECR module for `launchpad/dev/example-api`
-in `us-east-1`. It defines only a new repository and its lifecycle policy.
-It does not import or manage existing repositories, EC2, networking, or websites.
-No deployment has been performed.
+This root owns Launchpad's image registries, GitHub OIDC provider, and the original
+API's publishing/deployment roles in `us-east-1`. Runtime resources belong to the
+separate platform and runtime roots. Existing personal repositories and websites
+are outside this configuration.
+
+### Second-service registry preparation
+
+`module.status_registry` adds `launchpad/dev/status-api` using the same ECR module
+as the original API. The module configures immutable tags, AES256 encryption,
+scan-on-push, no forced deletion, and expiration of untagged images after 14 days.
+The existing `repository_*` outputs continue to refer to the original API; new
+`status_repository_*` outputs expose the second repository separately.
+
+This is configuration awaiting a separately reviewed live plan and apply. The
+intended addition is one ECR repository and its lifecycle policy. A real plan must
+confirm that scope and any drift before approval; mock tests do not establish it.
+No registry-wide scanning setting is managed or changed. Verify scanning coverage
+before publishing while preserving other repositories' scanning configuration.
+
+The existing publisher, deployer and task execution permissions remain scoped to
+the original API. This addition does not provide a second publishing route or
+runtime. The status service's environment binding remains disabled. A later change
+must supply reviewed service-scoped permissions, logs and runtime configuration.
 
 ## Local verification without AWS
 
@@ -11,12 +30,20 @@ Run from the repository root:
 
 ```sh
 terraform fmt -check -recursive infra
+(
+set -e
+export TF_DATA_DIR="$(mktemp -d)"
+export AWS_EC2_METADATA_DISABLED=true
+trap 'rm -rf "$TF_DATA_DIR"' EXIT
 terraform -chdir=infra/environments/dev init -backend=false -input=false -lockfile=readonly
 terraform -chdir=infra/environments/dev validate
 terraform -chdir=infra/environments/dev test
+)
 ```
 
-Tests replace AWS with a mock provider. The account ID in the test is a synthetic
+The temporary data directory avoids reusing a cached live backend configuration.
+It does not alter the working checkout's backend settings. Tests replace AWS with
+a mock provider. The account ID in the test is a synthetic
 fixture, not deployment configuration. Mock tests cannot verify AWS permissions
 or the provider's live account check. The module's separate tests cover its
 security settings and lifecycle policy.
@@ -33,17 +60,17 @@ the check. Never commit credentials, actual account IDs, plans, or state.
 ## State decision
 
 Use a dedicated private S3 bucket with versioning, encryption, public access
-blocked, TLS-only access, and narrowly scoped permissions. Provision and review
-that bucket separately before using this root against AWS. Do not reuse a website
-bucket. This PR does not provision the bucket or grant permissions.
+blocked, TLS-only access, and narrowly scoped permissions. Use the provisioned
+Launchpad backend only after confirming its private local configuration and account
+guard. Do not reuse a website bucket. This registry addition does not modify the backend or grant permissions.
 
 The partial S3 backend fixes the state key, region, encryption, and native S3
 locking. Copy `backend.hcl.example` to ignored `backend.local.hcl` and fill in
 bucket and expected account only after the backend exists. The backend has its
 own account guard because provider configuration does not configure the backend.
-Use the same selected AWS profile for both. Backend initialization for live work
-is deferred; `init -backend=false` above only supports validation and mocked tests.
-Do not use `plan` or `apply` yet.
+Use the same selected AWS profile for both. For local checks, `init -backend=false`
+with the temporary data directory above supports validation and mocked tests.
+Live plans and applies require a separate reviewed operation.
 
 Future backend permissions must cover listing the relevant bucket prefix,
 reading/writing the state object, and reading/writing/deleting its `.tflock`
@@ -66,7 +93,7 @@ handling findings are deployment prerequisites, not implemented by this PR.
 ## Next deployment gates
 
 1. Review ownership and preservation of shared scanning configuration.
-2. Provision the dedicated state backend and narrowly scoped access separately.
+2. Verify the existing dedicated state backend and narrowly scoped access.
 3. Confirm account/profile, configure the backend, and review a real plan.
 4. Obtain deployment approval before applying that plan.
 

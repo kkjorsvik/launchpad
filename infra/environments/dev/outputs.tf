@@ -18,3 +18,18 @@ output "ecs_deployer_role_arn" {
   description = "Role the approved deploy job assumes."
   value       = module.ecs_deployer.role_arn
 }
+
+output "status_repository_name" {
+  description = "Status API repository name; publishing access is configured separately."
+  value       = module.status_registry.repository_name
+}
+
+output "status_repository_arn" {
+  description = "Status API repository ARN for future service-scoped permissions."
+  value       = module.status_registry.repository_arn
+}
+
+output "status_repository_url" {
+  description = "Status API image destination; no publisher is granted access by this output."
+  value       = module.status_registry.repository_url
+}

@@ -13,6 +13,19 @@ module "api_registry" {
   }
 }
 
+# The second service gets its own image storage. Publishing and task execution
+# permissions are intentionally separate changes; existing roles stay API-only.
+module "status_registry" {
+  source          = "../../modules/ecr"
+  repository_name = "launchpad/dev/status-api"
+  tags = {
+    Project     = "launchpad"
+    Environment = "dev"
+    ManagedBy   = "terraform"
+    Service     = "status-api"
+  }
+}
+
 # Account-wide trust in GitHub's identity provider. It grants nothing by itself:
 # each role must still state which repository and branch may assume it.
 resource "aws_iam_openid_connect_provider" "github" {
