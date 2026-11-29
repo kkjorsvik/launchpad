@@ -13,8 +13,7 @@ module "api_registry" {
   }
 }
 
-# The second service gets its own image storage. Publishing and task execution
-# permissions are intentionally separate changes; existing roles stay API-only.
+# The second service gets its own image storage; the original roles stay API-only.
 module "status_registry" {
   source          = "../../modules/ecr"
   repository_name = "launchpad/dev/status-api"
@@ -55,6 +54,28 @@ module "image_publisher" {
     Project     = "launchpad"
     Environment = "dev"
     ManagedBy   = "terraform"
+  }
+}
+
+# Reuse the same repository/main trust boundary with a distinct permission scope.
+# This role publishes images only; it grants no ECS or task execution access.
+module "status_image_publisher" {
+  source = "../../modules/github-ecr-publisher"
+
+  role_name            = "launchpad-dev-status-image-publisher"
+  oidc_provider_arn    = aws_iam_openid_connect_provider.github.arn
+  github_owner         = "kkjorsvik"
+  github_owner_id      = var.github_owner_id
+  github_repository    = "launchpad"
+  github_repository_id = var.github_repository_id
+  branch               = "main"
+  ecr_repository_arn   = module.status_registry.repository_arn
+
+  tags = {
+    Project     = "launchpad"
+    Environment = "dev"
+    ManagedBy   = "terraform"
+    Service     = "status-api"
   }
 }
 

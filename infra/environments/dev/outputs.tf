@@ -33,3 +33,8 @@ output "status_repository_url" {
   description = "Status API image destination; no publisher is granted access by this output."
   value       = module.status_registry.repository_url
 }
+
+output "status_image_publisher_role_arn" {
+  description = "Status API publisher role ARN for a separately configured GitHub Actions secret."
+  value       = module.status_image_publisher.role_arn
+}
