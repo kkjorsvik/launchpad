@@ -153,6 +153,9 @@ def test_delivery_outputs_are_explicit_and_cloud_identity_free(files, capsys):
         "service": "launchpad-dev",
         "load_balancer": "launchpad-dev",
         "port": "8000",
+        "liveness": "/health",
+        "readiness": "/ready",
+        "version": "/version",
     }
 
 
@@ -160,9 +163,7 @@ def test_delivery_outputs_are_explicit_and_cloud_identity_free(files, capsys):
     ("old", "new"),
     [("port = 8000", "port = 9000"), ('liveness = "/health"', 'liveness = "/live"')],
 )
-def test_consistent_but_unsupported_runtime_fails_delivery_export(
-    files, capsys, old, new
-):
+def test_consistent_alternate_runtime_exports(files, capsys, old, new):
     manifest, binding = files
     for path in files:
         path.write_text(path.read_text().replace(old, new))
@@ -184,7 +185,23 @@ def test_consistent_but_unsupported_runtime_fails_delivery_export(
                 "delivery-github",
             ]
         )
-        == 64
+        == 0
     )
     captured = capsys.readouterr()
-    assert captured.out == "" and "adapter" in captured.err
+    assert captured.err == ""
+    assert ("port=9000" if "port" in old else "liveness=/live") in captured.out
+
+
+def test_status_binding_exports_its_contract_when_enabled_in_test_copy(files):
+    from launchpad_release.bindings import delivery_outputs
+
+    _, binding = files
+    binding.write_text(binding.read_text().replace("enabled = false", "enabled = true"))
+    settings = deployment_settings(
+        ROOT / "examples/status-api/launchpad.toml", binding, ROOT, "status-api", "dev"
+    )
+    outputs = delivery_outputs(settings)
+    assert outputs["port"] == "9000"
+    assert outputs["liveness"] == "/live"
+    assert outputs["readiness"] == "/readyz"
+    assert outputs["version"] == "/release"

@@ -16,6 +16,23 @@ from dataclasses import dataclass, field
 COMMIT_PATTERN = re.compile(r"^[0-9a-f]{40}$")
 DIGEST_PATTERN = re.compile(r"^sha256:[0-9a-f]{64}$")
 
+
+@dataclass(frozen=True)
+class HealthPaths:
+    liveness: str = "/health"
+    readiness: str = "/ready"
+    version: str = "/version"
+
+    def validate(self) -> None:
+        for path in (self.liveness, self.readiness, self.version):
+            if (
+                not isinstance(path, str)
+                or not re.fullmatch(r"/[A-Za-z0-9_./~-]*", path)
+                or path.startswith("//")
+            ):
+                raise ValueError("health endpoints must be local URL paths")
+
+
 Fetch = Callable[[str, float], tuple[int, str]]
 
 
@@ -70,19 +87,22 @@ def check_once(
     expected_commit: str | None,
     fetch: Fetch = http_fetch,
     timeout: float = 5,
+    *,
+    health_paths: HealthPaths = HealthPaths(),
 ) -> list[EndpointResult]:
     """Check the three endpoints once; never raises for network trouble.
 
-    With no expected commit, /version only has to report some commit, which is
+    With no expected commit, the version endpoint reports some commit, which is
     shown in the result: used after a rollback to a release whose commit is unknown.
     """
+    health_paths.validate()
     results = []
-    expectations: dict[str, tuple[str, str | None]] = {
-        "/health": ("status", "healthy"),
-        "/ready": ("status", "ready"),
-        "/version": ("commit", expected_commit),
-    }
-    for path, (key, expected) in expectations.items():
+    expectations = [
+        (health_paths.liveness, "status", "healthy"),
+        (health_paths.readiness, "status", "ready"),
+        (health_paths.version, "commit", expected_commit),
+    ]
+    for path, key, expected in expectations:
         try:
             status, body = fetch(base_url + path, timeout)
         except (OSError, ValueError) as error:
@@ -110,6 +130,7 @@ def wait_until_verified(
     base_url: str,
     expected_commit: str | None,
     *,
+    health_paths: HealthPaths = HealthPaths(),
     timeout_s: float = 180,
     interval_s: float = 2,
     stable_rounds: int = 5,
@@ -118,6 +139,7 @@ def wait_until_verified(
     sleep: Callable[[float], None] = time.sleep,
 ) -> VerifyResult:
     """Poll until `stable_rounds` consecutive rounds pass, or the deadline passes."""
+    health_paths.validate()
     if expected_commit is not None and not COMMIT_PATTERN.match(expected_commit):
         raise ValueError("expected commit must be a full 40-character lowercase SHA")
     if not base_url.startswith(("http://", "https://")):
@@ -132,7 +154,9 @@ def wait_until_verified(
     results: list[EndpointResult] = []
     while True:
         attempts += 1
-        results = check_once(base_url, expected_commit, fetch)
+        results = check_once(
+            base_url, expected_commit, fetch, health_paths=health_paths
+        )
         streak = streak + 1 if all(r.ok for r in results) else 0
         elapsed = clock() - start
         if streak >= stable_rounds:

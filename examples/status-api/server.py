@@ -8,7 +8,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         responses = {
-            "/live": {"status": "alive"},
+            "/live": {"status": "healthy"},
             "/readyz": {"status": "ready"},
             "/release": {
                 "version": "0.1.0",

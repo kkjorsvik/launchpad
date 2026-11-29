@@ -31,7 +31,7 @@ class ServiceTests(unittest.TestCase):
             return json.load(response)
 
     def test_health(self):
-        self.assertEqual(self.get("/live"), {"status": "alive"})
+        self.assertEqual(self.get("/live"), {"status": "healthy"})
         self.assertEqual(self.get("/readyz"), {"status": "ready"})
 
     def test_release_identity(self):

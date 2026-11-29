@@ -21,3 +21,8 @@ access. CI runs the HTTP tests and the same build/smoke action as the original A
 The action builds without publishing and checks the image's embedded commit.
 No ECR repository, IAM grants, runtime, or publishing route exists for this service.
 Deploying it requires a separately reviewed environment binding and cloud changes.
+
+The liveness response uses `{"status":"healthy"}`, matching Launchpad's release
+verification contract. Readiness reports `{"status":"ready"}` and `/release`
+reports the embedded commit. This service remains disabled in the dev binding;
+local build and HTTP verification do not imply cloud deployment is available.

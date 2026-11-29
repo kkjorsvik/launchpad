@@ -31,7 +31,7 @@ from .deploy import (
 )
 from .record import ReleaseRecord, utc_now
 from .redact import redact
-from .verify import COMMIT_PATTERN, DIGEST_PATTERN, wait_until_verified
+from .verify import COMMIT_PATTERN, DIGEST_PATTERN, HealthPaths, wait_until_verified
 
 # The fields RegisterTaskDefinition accepts; everything else describe-task-definition
 # returns (ARN, revision, status, timestamps...) must be dropped. Tags are left out
@@ -80,8 +80,10 @@ class EcsDeployConfig:
     poll_interval_s: float = 10
     interval_s: float = 2
     stable_rounds: int = 5
+    health_paths: HealthPaths = HealthPaths()
 
     def validate(self) -> None:
+        self.health_paths.validate()
         if self.expected_image_repository is not None and not re.fullmatch(
             r"[0-9]{12}\.dkr\.ecr\.[a-z0-9-]+\.amazonaws\.com/[a-z0-9]+(?:[._/-][a-z0-9]+)*",
             self.expected_image_repository,
@@ -386,6 +388,7 @@ def _verify_current(aws, verify, config, commit, log, timed, clock, prefix=""):
         timeout_s=config.verify_timeout_s,
         interval_s=config.interval_s,
         stable_rounds=config.stable_rounds,
+        health_paths=config.health_paths,
     )
     timed(f"{prefix}verify_s", phase)
     log(("verified: " if result.ok else "NOT verified: ") + result.reason)

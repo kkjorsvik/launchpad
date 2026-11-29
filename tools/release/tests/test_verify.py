@@ -4,7 +4,12 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import pytest
 
-from launchpad_release.verify import check_once, http_fetch, wait_until_verified
+from launchpad_release.verify import (
+    HealthPaths,
+    check_once,
+    http_fetch,
+    wait_until_verified,
+)
 
 NEW = "a" * 40
 OLD = "b" * 40
@@ -164,3 +169,82 @@ def test_http_fetch_real_server(server):
 def test_http_fetch_connection_refused_raises_oserror():
     with pytest.raises(OSError):
         http_fetch("http://127.0.0.1:1/health", 1)
+
+
+@pytest.mark.parametrize(
+    "bad", ["https://evil.test/x", "//evil.test", "", "/x?y=1", "/x\n", "/x#y"]
+)
+def test_invalid_paths_fail_before_fetch(bad):
+    def unexpected(*args):
+        pytest.fail("invalid path must not cause a request")
+
+    with pytest.raises(ValueError, match="local URL paths"):
+        verify(unexpected, health_paths=HealthPaths(version=bad))
+
+
+@pytest.mark.parametrize("failure", [None, "wrong_commit", "unhealthy", "not_ready"])
+def test_custom_paths_preserve_response_and_commit_checks(failure):
+    seen = []
+    responses = {
+        "/live": body(status="broken" if failure == "unhealthy" else "healthy"),
+        "/readyz": body(status="waiting" if failure == "not_ready" else "ready"),
+        "/release": body(commit=OLD if failure == "wrong_commit" else NEW),
+    }
+
+    def fetch(url, timeout):
+        path = url.removeprefix("http://example.test")
+        seen.append(path)
+        return 200, responses[path]
+
+    result = verify(
+        fetch,
+        health_paths=HealthPaths("/live", "/readyz", "/release"),
+        stable_rounds=2,
+        interval_s=1,
+        timeout_s=3,
+    )
+    assert result.ok == (failure is None)
+    assert seen == ["/live", "/readyz", "/release"] * result.attempts
+
+
+def test_shared_paths_do_not_drop_health_expectations():
+    results = check_once(
+        "http://x",
+        NEW,
+        lambda *a: (200, body(commit=NEW)),
+        health_paths=HealthPaths("/probe", "/probe", "/probe"),
+    )
+    assert len(results) == 3
+    assert not all(r.ok for r in results)
+
+
+def test_real_status_service_verifies_with_its_manifest(monkeypatch):
+    import importlib.util
+    import tomllib
+    from pathlib import Path
+
+    service = Path(__file__).resolve().parents[3] / "examples/status-api"
+    spec = importlib.util.spec_from_file_location(
+        "status_service", service / "server.py"
+    )
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    paths = HealthPaths(
+        **tomllib.loads((service / "launchpad.toml").read_text())["health"]
+    )
+    monkeypatch.setenv("APP_COMMIT_SHA", NEW)
+    httpd = HTTPServer(("127.0.0.1", 0), module.Handler)
+    thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+    thread.start()
+    try:
+        result = wait_until_verified(
+            f"http://127.0.0.1:{httpd.server_port}",
+            NEW,
+            health_paths=paths,
+            stable_rounds=1,
+        )
+        assert result.ok
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+        thread.join()

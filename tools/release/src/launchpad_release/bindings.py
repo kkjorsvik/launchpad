@@ -130,16 +130,8 @@ def deployment_settings(
 
 
 def delivery_outputs(settings: dict) -> dict[str, str]:
-    """Flatten a resolved binding for the existing original-API delivery adapter."""
-    if settings["port"] != 8000 or settings["health"] != {
-        "liveness": "/health",
-        "readiness": "/ready",
-        "version": "/version",
-    }:
-        raise ValueError(
-            "delivery adapter currently requires port 8000 and /health, /ready, /version"
-        )
-    return {
+    """Flatten validated deployment settings into fixed workflow outputs."""
+    outputs = {
         key: str(settings[key])
         for key in (
             "region",
@@ -150,3 +142,5 @@ def delivery_outputs(settings: dict) -> dict[str, str]:
             "port",
         )
     }
+    outputs.update(settings["health"])
+    return outputs
