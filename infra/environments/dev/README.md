@@ -1,7 +1,7 @@
 # Launchpad development environment
 
-This root owns Launchpad's image registries, GitHub OIDC provider, and the original
-API's publishing/deployment roles in `us-east-1`. Runtime resources belong to the
+This root owns Launchpad's image registries, GitHub OIDC provider, both image
+publishing roles, and the original API's deployment role in `us-east-1`. Runtime resources belong to the
 separate platform and runtime roots. Existing personal repositories and websites
 are outside this configuration.
 
@@ -21,8 +21,35 @@ before publishing while preserving other repositories' scanning configuration.
 
 The existing publisher, deployer and task execution permissions remain scoped to
 the original API. This addition does not provide a second publishing route or
-runtime. The status service's environment binding remains disabled. A later change
-must supply reviewed service-scoped permissions, logs and runtime configuration.
+runtime. The status service's environment binding remains disabled. Publishing
+permissions are prepared below; logs and runtime configuration remain future work.
+
+### Second-service publishing identity
+
+`module.status_image_publisher` reuses the existing publisher module with role
+name `launchpad-dev-status-image-publisher`. Its policy permits the six image
+push/read actions only on `launchpad/dev/status-api`, plus registry authentication.
+It grants no image deletion, ECS deployment, or IAM management permissions. The
+original publisher and deployer retain their existing scopes and outputs.
+
+Both publisher roles use the existing GitHub OIDC provider and trust the same exact
+repository IDs and `main` branch. Separate roles limit their permission scopes;
+they do not isolate workflows within that trusted branch. Repository review and
+branch protection remain part of the security boundary. This is not team RBAC.
+
+The intended IAM additions are one role and its inline policy. Together with the
+unapplied registry addition, the intended status infrastructure is four resources:
+repository, lifecycle policy, publisher role, and inline policy. Confirm the real
+plan and drift before applying. Mock tests cannot establish effective live access.
+
+After a separately approved apply, `status_image_publisher_role_arn` will provide
+the ARN for a future `AWS_STATUS_PUBLISH_ROLE_ARN` GitHub Actions secret. Do not
+replace `AWS_PUBLISH_ROLE_ARN`, which belongs to the original API. Actual ARNs must
+stay out of public logs and committed files. No secret or workflow is configured
+by this change, and merging it does not provision or assume the role.
+
+The policy follows the repository-scoped example in
+[AWS ECR push permissions](https://docs.aws.amazon.com/AmazonECR/latest/userguide/image-push-iam.html).
 
 ## Local verification without AWS
 
@@ -62,7 +89,8 @@ the check. Never commit credentials, actual account IDs, plans, or state.
 Use a dedicated private S3 bucket with versioning, encryption, public access
 blocked, TLS-only access, and narrowly scoped permissions. Use the provisioned
 Launchpad backend only after confirming its private local configuration and account
-guard. Do not reuse a website bucket. This registry addition does not modify the backend or grant permissions.
+guard. Do not reuse a website bucket. These additions do not modify the backend
+or grant access to its state.
 
 The partial S3 backend fixes the state key, region, encryption, and native S3
 locking. Copy `backend.hcl.example` to ignored `backend.local.hcl` and fill in

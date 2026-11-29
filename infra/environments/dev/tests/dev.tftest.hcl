@@ -22,6 +22,14 @@ override_resource {
   }
 }
 
+override_resource {
+  target          = module.status_registry.aws_ecr_repository.this
+  override_during = plan
+  values = {
+    arn = "arn:aws:ecr:us-east-1:123456789012:repository/launchpad/dev/status-api"
+  }
+}
+
 run "development_repository" {
   command = plan
   assert {
@@ -88,5 +96,61 @@ run "status_repository_is_separate_without_expanding_existing_roles" {
   assert {
     condition     = jsondecode(module.ecs_deployer.permissions_policy).Statement[1].Resource == "arn:aws:ecs:us-east-1:123456789012:service/launchpad-dev/launchpad-dev"
     error_message = "Adding image storage must not expand the existing deployer's service scope."
+  }
+}
+
+run "status_publisher_trusts_repository_main_and_shared_provider" {
+  command = plan
+
+  assert {
+    condition = jsondecode(module.status_image_publisher.assume_role_policy).Statement[0].Condition.StringEquals == {
+      "token.actions.githubusercontent.com:aud"                 = "sts.amazonaws.com"
+      "token.actions.githubusercontent.com:sub"                 = "repo:kkjorsvik@1111/launchpad@2222:ref:refs/heads/main"
+      "token.actions.githubusercontent.com:repository_owner_id" = "1111"
+      "token.actions.githubusercontent.com:repository_id"       = "2222"
+      "token.actions.githubusercontent.com:ref"                 = "refs/heads/main"
+    }
+    error_message = "Status publishing must retain the exact repository IDs, audience and main branch trust."
+  }
+  assert {
+    condition     = jsondecode(module.status_image_publisher.assume_role_policy).Statement[0].Principal.Federated == aws_iam_openid_connect_provider.github.arn
+    error_message = "Status publishing must reuse the existing GitHub OIDC provider."
+  }
+  assert {
+    condition     = module.status_image_publisher.role_name == "launchpad-dev-status-image-publisher" && module.status_image_publisher.role_name != module.image_publisher.role_name
+    error_message = "Status publishing needs its own role without replacing the original publisher."
+  }
+}
+
+run "status_publisher_permissions_are_status_images_only" {
+  command = plan
+
+  assert {
+    condition = jsondecode(module.status_image_publisher.permissions_policy).Statement == [
+      {
+        Sid    = "PushImagesToOneRepository"
+        Effect = "Allow"
+        Action = [
+          "ecr:BatchCheckLayerAvailability",
+          "ecr:BatchGetImage",
+          "ecr:CompleteLayerUpload",
+          "ecr:InitiateLayerUpload",
+          "ecr:PutImage",
+          "ecr:UploadLayerPart",
+        ]
+        Resource = "arn:aws:ecr:us-east-1:123456789012:repository/launchpad/dev/status-api"
+      },
+      {
+        Sid      = "RegistryLogin"
+        Effect   = "Allow"
+        Action   = "ecr:GetAuthorizationToken"
+        Resource = "*"
+      },
+    ]
+    error_message = "Status publisher must grant only the exact status repository push/read actions and registry login, with no IAM, ECS or delete grants."
+  }
+  assert {
+    condition     = jsondecode(module.image_publisher.permissions_policy).Statement[0].Resource == "arn:aws:ecr:us-east-1:123456789012:repository/launchpad/dev/example-api"
+    error_message = "The original API publisher must retain its original repository scope."
   }
 }
