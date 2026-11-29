@@ -1,0 +1,16 @@
+schema_version = 1
+name = "example-api"
+owner = "platform"
+environments = ["dev"]
+
+[build]
+context = "examples/python-api"
+dockerfile = "Dockerfile"
+
+[runtime]
+port = 8000
+
+[health]
+liveness = "/health"
+readiness = "/ready"
+version = "/version"
