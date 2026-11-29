@@ -7,6 +7,7 @@ from pathlib import Path
 
 from .deploy import DeployConfig, deploy
 from .ecs_deploy import EcsDeployConfig, ecs_deploy
+from .manifest import load_manifest
 from .record import write_record
 from .verify import wait_until_verified
 
@@ -14,6 +15,12 @@ from .verify import wait_until_verified
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="launchpad-release")
     commands = parser.add_subparsers(dest="command", required=True)
+
+    manifest = commands.add_parser(
+        "validate-service", help="validate local service metadata without deploying"
+    )
+    manifest.add_argument("manifest", type=Path)
+    manifest.add_argument("--repo-root", type=Path, required=True)
 
     verify = commands.add_parser("verify", help="check that a URL serves a commit")
     verify.add_argument("--url", required=True)
@@ -81,6 +88,11 @@ def _parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     args = _parser().parse_args(argv)
     try:
+        if args.command == "validate-service":
+            data = load_manifest(args.manifest, args.repo_root)
+            print(f"Valid service: {data['name']} (declared owner: {data['owner']})")
+            return 0
+
         if args.command == "verify":
             result = wait_until_verified(
                 args.url,

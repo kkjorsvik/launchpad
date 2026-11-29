@@ -44,3 +44,6 @@ jobs:
 
       - name: Run tests
         run: uv run --locked pytest -v
+
+      - name: Validate example service manifest
+        run: uv run --locked launchpad-release validate-service ../../examples/python-api/launchpad.toml --repo-root ../..

@@ -63,3 +63,11 @@ Design notes:
   result, never raw Terraform output; account IDs are redacted. Default directory
   `release-records/` is Git-ignored (mode 0600 files).
 - The tool does not check that a digest belongs to a commit; you supply the pair.
+
+Validate a service manifest without deploying:
+
+```sh
+uv run --locked launchpad-release validate-service ../../examples/python-api/launchpad.toml --repo-root ../..
+```
+
+See [the service configuration contract](../../docs/service-configuration.md).

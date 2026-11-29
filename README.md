@@ -43,3 +43,8 @@ module with account checks and a partial remote-state backend. Deployment is def
 
 The [state bootstrap](infra/bootstrap/state/README.md) defines the dedicated private
 state bucket. It is tested with mocked AWS; bucket creation is a separate step.
+
+Service metadata and future team ownership are described in
+[service configuration](docs/service-configuration.md) and
+[ownership model](docs/ownership-model.md). The manifest currently supports local
+validation only; it does not authorize or trigger deployments.
