@@ -48,3 +48,8 @@ Service metadata and future team ownership are described in
 [service configuration](docs/service-configuration.md) and
 [ownership model](docs/ownership-model.md). The manifest drives build/smoke-test settings; it does not authorize deployments
 or configure AWS destinations.
+
+Two examples now exercise the same manifest-driven Docker CI action:
+[the original API](examples/python-api/README.md) and
+[the status API](examples/status-api/README.md). The status API is build/test-only;
+it has no AWS publishing or deployment binding.

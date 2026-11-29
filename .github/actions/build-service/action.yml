@@ -1,0 +1,74 @@
+name: Build and smoke-test service
+description: Validate a service manifest, build its image, and verify its health and commit without AWS.
+inputs:
+  manifest:
+    description: Path to the service manifest in the checked-out repository
+    required: true
+  expected-service:
+    description: Service name authorized by the calling workflow
+    required: true
+  environment:
+    description: Requested environment expected by the calling workflow; not a permission grant
+    required: true
+  image:
+    description: Local Docker image tag
+    default: launchpad-service:ci
+  commit:
+    description: Expected source commit embedded at build time
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Install uv
+      uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      with:
+        version: "0.13.10"
+    - name: Install Python
+      shell: bash
+      run: uv python install 3.13
+    - name: Read service build configuration
+      id: service
+      shell: bash
+      env:
+        MANIFEST: ${{ inputs.manifest }}
+        EXPECTED_SERVICE: ${{ inputs.expected-service }}
+        TARGET_ENVIRONMENT: ${{ inputs.environment }}
+      run: |
+        uv run --project tools/release --locked launchpad-release service-build-config \
+          "$MANIFEST" --repo-root . --expected-service "$EXPECTED_SERVICE" \
+          --environment "$TARGET_ENVIRONMENT" --format github >> "$GITHUB_OUTPUT"
+    - name: Build image
+      shell: bash
+      env:
+        IMAGE: ${{ inputs.image }}
+        COMMIT: ${{ inputs.commit }}
+        BUILD_CONTEXT: ${{ steps.service.outputs.context }}
+        DOCKERFILE: ${{ steps.service.outputs.dockerfile }}
+      run: |
+        set -eu
+        docker build --build-arg "APP_COMMIT_SHA=$COMMIT" \
+          --tag "$IMAGE" --file "$DOCKERFILE" "$BUILD_CONTEXT"
+    - name: Smoke test image
+      shell: bash
+      env:
+        IMAGE: ${{ inputs.image }}
+        EXPECTED_SHA: ${{ inputs.commit }}
+        CONTAINER_PORT: ${{ steps.service.outputs.port }}
+        LIVENESS_PATH: ${{ steps.service.outputs.liveness }}
+        READINESS_PATH: ${{ steps.service.outputs.readiness }}
+        VERSION_PATH: ${{ steps.service.outputs.version }}
+      run: |
+        set -eu
+        container=$(docker run -d -p "127.0.0.1::${CONTAINER_PORT}" "$IMAGE")
+        trap 'docker logs "$container"; docker rm -f "$container"' EXIT
+        address=$(docker port "$container" "${CONTAINER_PORT}/tcp")
+        base="http://${address}"
+        for _ in $(seq 1 30); do
+          curl --globoff -fsS --max-time 5 "${base}${LIVENESS_PATH}" >/dev/null 2>&1 && break
+          sleep 1
+        done
+        curl --globoff -fsS --max-time 5 "${base}${LIVENESS_PATH}"
+        curl --globoff -fsS --max-time 5 "${base}${READINESS_PATH}"
+        actual=$(curl --globoff -fsS --max-time 5 "${base}${VERSION_PATH}" | python3 -c 'import json,sys; print(json.load(sys.stdin)["commit"])')
+        test "$actual" = "$EXPECTED_SHA" || { echo "image commit does not match the requested commit"; exit 1; }
+        echo "image reports the expected commit"

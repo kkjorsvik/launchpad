@@ -89,3 +89,23 @@ them compatible until deployment adapters are connected. This is build integrati
 not general multi-service deployment. Publishing remains restricted to main;
 changes under tools/release now also trigger it because they affect the build
 adapter. Existing-image retries still verify the published digest and skip rebuild.
+
+
+## Second-service proof
+
+`examples/status-api/launchpad.toml` exercises a different Dockerfile name,
+container port, and endpoint paths. Both services call
+`.github/actions/build-service` from the Docker jobs in `python-api-ci.yml`.
+The existing `Docker Build` check keeps its name; `Second Service Build` checks
+the additional example. Each job has read-only repository access and no AWS role.
+
+The shared composite action validates the manifest, builds an image with the
+requested commit, allocates a temporary loopback port, checks all declared health
+paths, verifies the JSON commit, and removes its container on completion/failure.
+The caller checks out the repository and supplies manifest, expected service,
+environment, image tag, and commit. Do not grant privileged credentials to builds
+of untrusted source code.
+
+Publishing still serves only the original API and has not been moved into this
+credential-free action. No new ECR repository or runtime was provisioned. This
+proves build reuse; end-to-end multi-service deployment remains a separate task.
