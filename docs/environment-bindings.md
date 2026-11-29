@@ -110,3 +110,12 @@ Changing the workflow and binding files together can change intent; these are no
 immutable authorization grants. Review them and keep execution privileges scoped.
 The safeguards do not prove ALB routing/health-check configuration matches the
 binding; those still require infrastructure review and live verification.
+
+## Publish without enabling runtime
+
+`service-publish-config` performs the same consistency checks but exports only
+`region` and `repository` (JSON or `--format github`). It allows a disabled runtime
+binding so images can be prepared before creating an ECS service. `enabled` remains
+a deployment gate; publishing requires separate workflow and IAM controls.
+See [status image publishing](status-image-publishing.md) for the manual workflow,
+its off-by-default switch, and the provisioning prerequisites.

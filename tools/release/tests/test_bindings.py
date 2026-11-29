@@ -205,3 +205,59 @@ def test_status_binding_exports_its_contract_when_enabled_in_test_copy(files):
     assert outputs["liveness"] == "/live"
     assert outputs["readiness"] == "/readyz"
     assert outputs["version"] == "/release"
+
+
+def test_publish_disabled_status_exports_only_image_destination(files, capsys):
+    from launchpad_release.bindings import publishing_settings
+
+    _, binding = files
+    manifest = ROOT / "examples/status-api/launchpad.toml"
+    assert publishing_settings(manifest, binding, ROOT, "status-api", "dev") == {
+        "region": "us-east-1",
+        "repository": "launchpad/dev/status-api",
+    }
+    with pytest.raises(ValueError, match="disabled"):
+        deployment_settings(manifest, binding, ROOT, "status-api", "dev")
+    assert (
+        cli.main(
+            [
+                "service-publish-config",
+                str(manifest),
+                "--bindings",
+                str(binding),
+                "--repo-root",
+                str(ROOT),
+                "--expected-service",
+                "status-api",
+                "--environment",
+                "dev",
+                "--format",
+                "github",
+            ]
+        )
+        == 0
+    )
+    assert (
+        capsys.readouterr().out
+        == "region=us-east-1\nrepository=launchpad/dev/status-api\n"
+    )
+
+
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [
+        ('owner = "platform"', 'owner = "other"'),
+        ("port = 8000", "port = 9001"),
+        ('environment = "dev"', 'environment = "prod"'),
+        ("launchpad/dev/example-api", "outside/repository"),
+        ("[services.example-api]", "[services.unknown]"),
+        ('liveness = "/health"', 'liveness = "/changed"'),
+    ],
+)
+def test_publish_config_preserves_binding_validation(files, old, new):
+    from launchpad_release.bindings import publishing_settings
+
+    manifest, binding = files
+    binding.write_text(binding.read_text().replace(old, new))
+    with pytest.raises(ValueError):
+        publishing_settings(manifest, binding, ROOT, "example-api", "dev")

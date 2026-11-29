@@ -1,0 +1,59 @@
+name: Publish Status Image
+
+# Deliberately manual and off until the repository/role/secret are provisioned.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish-status-image
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    name: Build and Publish Status Image
+    if: github.ref == 'refs/heads/main' && vars.PUBLISH_STATUS_API == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+
+      - name: Build and test status image without AWS credentials
+        uses: ./.github/actions/build-service
+        with:
+          manifest: examples/status-api/launchpad.toml
+          expected-service: status-api
+          environment: dev
+          image: launchpad-status:publish
+          commit: ${{ github.sha }}
+
+      - name: Resolve reviewed publishing destination
+        id: destination
+        run: |
+          uv run --project tools/release --locked launchpad-release service-publish-config \
+            examples/status-api/launchpad.toml --repo-root . \
+            --bindings platform/environments/dev.toml --expected-service status-api \
+            --environment dev --format github >> "$GITHUB_OUTPUT"
+
+      - name: Assume status image publishing role
+        uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
+        with:
+          role-to-assume: ${{ secrets.AWS_STATUS_PUBLISH_ROLE_ARN }}
+          aws-region: ${{ steps.destination.outputs.region }}
+          role-session-name: launchpad-status-publish-${{ github.run_id }}
+          mask-aws-account-id: true
+
+      - name: Publish and verify commit-tagged image
+        env:
+          LOCAL_IMAGE: launchpad-status:publish
+          AWS_REGION: ${{ steps.destination.outputs.region }}
+          ECR_REPOSITORY: ${{ steps.destination.outputs.repository }}
+        run: bash tools/release/scripts/publish-image.sh

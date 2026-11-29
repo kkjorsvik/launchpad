@@ -89,7 +89,7 @@ def load_bindings(path: Path) -> dict:
     return data
 
 
-def deployment_settings(
+def _validated_settings(
     manifest: Path,
     bindings: Path,
     repo_root: Path,
@@ -108,10 +108,6 @@ def deployment_settings(
     binding = catalog["services"].get(expected_service)
     if binding is None:
         raise ValueError("service has no destination in this environment")
-    if not binding["enabled"]:
-        raise ValueError(
-            "service destination is disabled; provisioning and review are still required"
-        )
     if binding["owner"] != service["owner"]:
         raise ValueError("manifest owner does not match the reviewed binding")
     if (
@@ -127,6 +123,37 @@ def deployment_settings(
         "region": catalog["region"],
         **binding,
     }
+
+
+def deployment_settings(
+    manifest: Path,
+    bindings: Path,
+    repo_root: Path,
+    expected_service: str,
+    environment: str,
+) -> dict:
+    settings = _validated_settings(
+        manifest, bindings, repo_root, expected_service, environment
+    )
+    if not settings["enabled"]:
+        raise ValueError(
+            "service destination is disabled; provisioning and review are still required"
+        )
+    return settings
+
+
+def publishing_settings(
+    manifest: Path,
+    bindings: Path,
+    repo_root: Path,
+    expected_service: str,
+    environment: str,
+) -> dict[str, str]:
+    """Resolve image storage only; runtime enablement and publishing gates are separate."""
+    settings = _validated_settings(
+        manifest, bindings, repo_root, expected_service, environment
+    )
+    return {key: settings[key] for key in ("region", "repository")}
 
 
 def delivery_outputs(settings: dict) -> dict[str, str]:

@@ -59,3 +59,10 @@ jobs:
           uv run --locked launchpad-release service-deployment-config ../../examples/python-api/launchpad.toml \
             --repo-root ../.. --bindings ../../platform/environments/dev.toml \
             --expected-service example-api --environment dev --format delivery-github
+
+      - name: Check status publishing configuration without enabling deployment
+        run: |
+          uv run --locked launchpad-release service-publish-config ../../examples/status-api/launchpad.toml \
+            --repo-root ../.. --bindings ../../platform/environments/dev.toml \
+            --expected-service status-api --environment dev --format github
+          bash -n scripts/publish-image.sh
