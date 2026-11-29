@@ -122,3 +122,69 @@ def test_parse_error_does_not_echo_contents(files, capsys):
     )
     captured = capsys.readouterr()
     assert captured.out == "" and "private-example" not in captured.err
+
+
+def test_delivery_outputs_are_explicit_and_cloud_identity_free(files, capsys):
+    manifest, binding = files
+    assert (
+        cli.main(
+            [
+                "service-deployment-config",
+                str(manifest),
+                "--bindings",
+                str(binding),
+                "--repo-root",
+                str(ROOT),
+                "--expected-service",
+                "example-api",
+                "--environment",
+                "dev",
+                "--format",
+                "delivery-github",
+            ]
+        )
+        == 0
+    )
+    output = dict(line.split("=", 1) for line in capsys.readouterr().out.splitlines())
+    assert output == {
+        "region": "us-east-1",
+        "repository": "launchpad/dev/example-api",
+        "cluster": "launchpad-dev",
+        "service": "launchpad-dev",
+        "load_balancer": "launchpad-dev",
+        "port": "8000",
+    }
+
+
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [("port = 8000", "port = 9000"), ('liveness = "/health"', 'liveness = "/live"')],
+)
+def test_consistent_but_unsupported_runtime_fails_delivery_export(
+    files, capsys, old, new
+):
+    manifest, binding = files
+    for path in files:
+        path.write_text(path.read_text().replace(old, new))
+    assert resolve(files)
+    assert (
+        cli.main(
+            [
+                "service-deployment-config",
+                str(manifest),
+                "--bindings",
+                str(binding),
+                "--repo-root",
+                str(ROOT),
+                "--expected-service",
+                "example-api",
+                "--environment",
+                "dev",
+                "--format",
+                "delivery-github",
+            ]
+        )
+        == 64
+    )
+    captured = capsys.readouterr()
+    assert captured.out == "" and "adapter" in captured.err

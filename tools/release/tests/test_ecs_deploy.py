@@ -386,3 +386,62 @@ def test_invalid_inputs_are_rejected_before_anything_runs(overrides):
     with pytest.raises(ValueError):
         run(config(**overrides), aws)
     assert aws.calls == []
+
+
+@pytest.mark.parametrize(
+    "repository", [REPO + "-other", REPO.replace(ACCOUNT, "999999999999")]
+)
+def test_bound_repository_mismatch_refuses_before_writes(repository):
+    aws = FakeAws()
+    record, code, _, _ = run(config(expected_image_repository=repository), aws)
+    assert code == EXIT_REFUSED
+    assert "repository" in record.failure_reason
+    assert aws.registered is None and aws.updates == []
+
+
+@pytest.mark.parametrize(
+    "mappings",
+    [[], [{"containerPort": 9000}], [{"containerPort": 8000, "protocol": "udp"}]],
+)
+def test_bound_port_mismatch_refuses_before_writes(mappings):
+    aws = FakeAws()
+    aws.tds[OLD_ARN]["containerDefinitions"][0]["portMappings"] = mappings
+    record, code, _, _ = run(
+        config(expected_image_repository=REPO, expected_port=8000), aws
+    )
+    assert code == EXIT_REFUSED
+    assert "port" in record.failure_reason
+    assert aws.registered is None and aws.updates == []
+
+
+def test_bound_destination_deploys_and_rolls_back_with_same_guards():
+    for outcomes, expected_code in [
+        (None, EXIT_OK),
+        ({NEW_COMMIT: False, OLD_COMMIT: True}, EXIT_ROLLED_BACK),
+    ]:
+        aws = FakeAws()
+        aws.tds[OLD_ARN]["containerDefinitions"][0]["portMappings"] = [
+            {"containerPort": 8000, "protocol": "tcp"}
+        ]
+        record, code, _, _ = run(
+            config(expected_image_repository=REPO, expected_port=8000), aws, outcomes
+        )
+        assert code == expected_code
+        assert (
+            aws.registered["containerDefinitions"][0]["image"] == f"{REPO}@{NEW_DIGEST}"
+        )
+        if expected_code == EXIT_ROLLED_BACK:
+            assert aws.updates[-1] == OLD_ARN
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"expected_port": 0},
+        {"expected_port": True},
+        {"expected_image_repository": "other/repo"},
+    ],
+)
+def test_invalid_destination_guard_inputs(overrides):
+    with pytest.raises(ValueError):
+        config(**overrides).validate()

@@ -5,7 +5,7 @@ import json
 import sys
 from pathlib import Path
 
-from .bindings import deployment_settings
+from .bindings import delivery_outputs, deployment_settings
 from .deploy import DeployConfig, deploy
 from .ecs_deploy import EcsDeployConfig, ecs_deploy
 from .manifest import build_settings, load_manifest
@@ -41,6 +41,9 @@ def _parser() -> argparse.ArgumentParser:
     binding.add_argument("--repo-root", type=Path, required=True)
     binding.add_argument("--expected-service", required=True)
     binding.add_argument("--environment", required=True)
+    binding.add_argument(
+        "--format", choices=["json", "delivery-github"], default="json"
+    )
 
     verify = commands.add_parser("verify", help="check that a URL serves a commit")
     verify.add_argument("--url", required=True)
@@ -79,6 +82,13 @@ def _parser() -> argparse.ArgumentParser:
     ecs = commands.add_parser(
         "ecs-deploy",
         help="point an ECS service at a new revision, verify, roll back on failure",
+    )
+    ecs.add_argument(
+        "--expected-image-repository",
+        help="refuse a running image from a different registry/repository",
+    )
+    ecs.add_argument(
+        "--expected-port", type=int, help="required container TCP port mapping"
     )
     ecs.add_argument("--cluster", required=True)
     ecs.add_argument("--service", required=True)
@@ -134,7 +144,14 @@ def main(argv: list[str] | None = None) -> int:
                 args.expected_service,
                 args.environment,
             )
-            print(json.dumps(settings, indent=2))
+            if args.format == "delivery-github":
+                outputs = delivery_outputs(settings)
+                print(
+                    "".join(f"{key}={value}\n" for key, value in outputs.items()),
+                    end="",
+                )
+            else:
+                print(json.dumps(settings, indent=2))
             return 0
 
         if args.command == "verify":
@@ -150,6 +167,8 @@ def main(argv: list[str] | None = None) -> int:
 
         if args.command == "ecs-deploy":
             ecs_config = EcsDeployConfig(
+                expected_image_repository=args.expected_image_repository,
+                expected_port=args.expected_port,
                 cluster=args.cluster,
                 service=args.service,
                 environment=args.environment,

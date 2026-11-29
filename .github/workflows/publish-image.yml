@@ -10,6 +10,7 @@ on:
       - "examples/python-api/**"
       - ".github/workflows/publish-image.yml"
       - "tools/release/**"
+      - "platform/environments/dev.toml"
   workflow_dispatch:
 
 permissions:
@@ -18,10 +19,6 @@ permissions:
 concurrency:
   group: publish-image
   cancel-in-progress: false
-
-env:
-  AWS_REGION: us-east-1
-  ECR_REPOSITORY: launchpad/dev/example-api
 
 jobs:
   publish:
@@ -55,13 +52,28 @@ jobs:
             examples/python-api/launchpad.toml --repo-root . \
             --expected-service example-api --environment dev --format github >> "$GITHUB_OUTPUT"
 
+      - name: Resolve reviewed deployment destination
+        id: destination
+        run: |
+          uv run --project tools/release --locked launchpad-release service-deployment-config \
+            examples/python-api/launchpad.toml --repo-root . \
+            --bindings platform/environments/dev.toml --expected-service example-api \
+            --environment dev --format delivery-github >> "$GITHUB_OUTPUT"
+      - name: Set reviewed region and repository
+        env:
+          REGION: ${{ steps.destination.outputs.region }}
+          REPOSITORY: ${{ steps.destination.outputs.repository }}
+        run: |
+          echo "AWS_REGION=$REGION" >> "$GITHUB_ENV"
+          echo "ECR_REPOSITORY=$REPOSITORY" >> "$GITHUB_ENV"
+
       - name: Assume the publish role with short-lived credentials
         uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
         with:
           # A secret, not a variable: GitHub masks secrets in the step header it
           # prints, so the account ID inside the ARN stays out of public logs.
           role-to-assume: ${{ secrets.AWS_PUBLISH_ROLE_ARN }}
-          aws-region: ${{ env.AWS_REGION }}
+          aws-region: ${{ steps.destination.outputs.region }}
           role-session-name: launchpad-publish-${{ github.run_id }}
 
       - name: Work out the image name
@@ -190,7 +202,6 @@ jobs:
       contents: read
       id-token: write # request a short-lived OIDC token for AWS
     env:
-      AWS_REGION: us-east-1
       DIGEST: ${{ needs.publish.outputs.digest }}
 
     steps:
@@ -209,20 +220,37 @@ jobs:
       - name: Install Python
         run: uv python install 3.13
 
+      - name: Resolve reviewed deployment destination
+        id: destination
+        run: |
+          uv run --project tools/release --locked launchpad-release service-deployment-config \
+            examples/python-api/launchpad.toml --repo-root . \
+            --bindings platform/environments/dev.toml --expected-service example-api \
+            --environment dev --format delivery-github >> "$GITHUB_OUTPUT"
+      - name: Set reviewed region and repository
+        env:
+          REGION: ${{ steps.destination.outputs.region }}
+          REPOSITORY: ${{ steps.destination.outputs.repository }}
+        run: |
+          echo "AWS_REGION=$REGION" >> "$GITHUB_ENV"
+          echo "ECR_REPOSITORY=$REPOSITORY" >> "$GITHUB_ENV"
+
       - name: Assume the deploy role with short-lived credentials
         uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
         with:
           # An environment secret: masked in logs, and only available after approval.
           role-to-assume: ${{ secrets.AWS_DEPLOY_ROLE_ARN }}
-          aws-region: ${{ env.AWS_REGION }}
+          aws-region: ${{ steps.destination.outputs.region }}
           role-session-name: launchpad-deploy-${{ github.run_id }}
 
       - name: Find the commit serving now (to verify a rollback)
         id: current
+        env:
+          LOAD_BALANCER: ${{ steps.destination.outputs.load_balancer }}
         run: |
           set -u
           previous=""
-          dns=$(aws elbv2 describe-load-balancers --names launchpad-dev \
+          dns=$(aws elbv2 describe-load-balancers --names "$LOAD_BALANCER" \
             --query 'LoadBalancers[0].DNSName' --output text 2>/dev/null || true)
           if [ -n "$dns" ] && [ "$dns" != "None" ]; then
             previous=$(curl -fsS -m 10 "http://${dns}/version" 2>/dev/null \
@@ -236,13 +264,22 @@ jobs:
         working-directory: tools/release
         env:
           PREVIOUS_COMMIT: ${{ steps.current.outputs.previous_commit }}
+          CLUSTER: ${{ steps.destination.outputs.cluster }}
+          ECS_SERVICE: ${{ steps.destination.outputs.service }}
+          LOAD_BALANCER: ${{ steps.destination.outputs.load_balancer }}
+          CONTAINER_PORT: ${{ steps.destination.outputs.port }}
         run: |
           set -u
+          account=$(aws sts get-caller-identity --query Account --output text) || exit 1
+          echo "::add-mask::$account"
+          expected_repository="${account}.dkr.ecr.${AWS_REGION}.amazonaws.com/${ECR_REPOSITORY}"
           extra=()
           if [ -n "$PREVIOUS_COMMIT" ]; then extra+=(--previous-commit "$PREVIOUS_COMMIT"); fi
           status=0
           uv run --locked launchpad-release ecs-deploy \
-            --cluster launchpad-dev --service launchpad-dev \
+            --cluster "$CLUSTER" --service "$ECS_SERVICE" --region "$AWS_REGION" \
+            --load-balancer-name "$LOAD_BALANCER" --expected-port "$CONTAINER_PORT" \
+            --expected-image-repository "$expected_repository" \
             --digest "$DIGEST" --commit "$GITHUB_SHA" "${extra[@]}" --apply || status=$?
           python3 - <<'PY' >> "$GITHUB_STEP_SUMMARY"
           import glob, json

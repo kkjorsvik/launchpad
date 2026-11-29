@@ -67,6 +67,8 @@ class EcsDeployConfig:
     environment: str
     digest: str
     commit: str
+    expected_image_repository: str | None = None
+    expected_port: int | None = None
     region: str = "us-east-1"
     previous_commit: str | None = None
     load_balancer_name: str | None = None
@@ -80,6 +82,17 @@ class EcsDeployConfig:
     stable_rounds: int = 5
 
     def validate(self) -> None:
+        if self.expected_image_repository is not None and not re.fullmatch(
+            r"[0-9]{12}\.dkr\.ecr\.[a-z0-9-]+\.amazonaws\.com/[a-z0-9]+(?:[._/-][a-z0-9]+)*",
+            self.expected_image_repository,
+        ):
+            raise ValueError(
+                "expected image repository must be a complete private ECR repository URL"
+            )
+        if self.expected_port is not None and (
+            type(self.expected_port) is not int or not 1 <= self.expected_port <= 65535
+        ):
+            raise ValueError("expected port must be an integer from 1 to 65535")
         if not DIGEST_PATTERN.match(self.digest):
             raise ValueError("digest must look like sha256:<64 lowercase hex>")
         if not COMMIT_PATTERN.match(self.commit):
@@ -235,6 +248,21 @@ def ecs_deploy(
         match = _PINNED_IMAGE.match(containers[0].get("image", ""))
         if not match:
             raise _Stop("refused: the running image is not pinned by digest")
+        if (
+            config.expected_image_repository is not None
+            and match.group("repo") != config.expected_image_repository
+        ):
+            raise _Stop(
+                "refused: running image repository differs from the reviewed binding"
+            )
+        if config.expected_port is not None and not any(
+            mapping.get("containerPort") == config.expected_port
+            and mapping.get("protocol", "tcp") == "tcp"
+            for mapping in containers[0].get("portMappings", [])
+        ):
+            raise _Stop(
+                "refused: running container port differs from the reviewed binding"
+            )
         previous_digest = match.group("digest")
         family, revision = (
             definition.get("family", "?"),
