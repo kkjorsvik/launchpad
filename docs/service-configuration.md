@@ -2,8 +2,8 @@
 
 A service is an independently releasable application with one accountable team.
 `launchpad.toml` describes the service; it does not grant access or deploy it.
-This first slice provides local validation. Existing build/deployment workflows
-still use their current configuration and do not consume the manifest yet.
+The PR Docker build and image publisher consume validated build settings from the
+manifest. Deployment/runtime bindings remain independently configured.
 
 See `examples/python-api/launchpad.toml` for a complete example. From the repo root:
 
@@ -50,8 +50,42 @@ adding this file. No authentication or permission enforcement is implemented yet
 
 ## Next increment
 
-Review the ownership contract, then add a second example and make shared build
-and deployment adapters consume this schema. Runtime account/cluster/service
+Add a second example and extract a shared workflow, then connect deployment
+adapters to this schema. Runtime account/cluster/service
 bindings belong to administrator-controlled environment configuration, not to
 application-owned manifests. Published image digest and commit remain release
 records rather than mutable manifest settings.
+
+
+## Build workflow integration
+
+`service-build-config` validates the whole manifest and exports only resolved
+build context, Dockerfile, port, and health paths. It requires the workflow's
+expected service name and environment; mismatches fail before AWS authentication.
+JSON is the default output; `--format github` provides fixed, single-line keys
+for GitHub step outputs. Control characters in resolved values are rejected.
+
+```sh
+uv run --project tools/release --locked launchpad-release service-build-config \
+  examples/python-api/launchpad.toml --repo-root . \
+  --expected-service example-api --environment dev
+```
+
+Both Docker CI and publishing use those settings for the build and smoke checks.
+The Dockerfile must still embed the provided `APP_COMMIT_SHA`; the version endpoint
+must return a JSON `commit` field matching the build commit. Container listening
+behavior must match the manifest port; declaring a port does not reconfigure the app.
+Smoke checks bind only to loopback and use bounded HTTP requests without redirects.
+
+The workflow controls the expected service, AWS region, ECR repository, role, and
+GitHub deployment environment. These are not exported from the service manifest.
+Ownership and requested environments are metadata, not authorization. Treat values
+as data: pass outputs through environment variables and quote shell expansions;
+never interpolate manifest values directly into shell code or evaluate them.
+
+The current ECS runtime and release verifier still use port 8000 and the original
+health paths. Changing these manifest values does not update infrastructure: keep
+them compatible until deployment adapters are connected. This is build integration,
+not general multi-service deployment. Publishing remains restricted to main;
+changes under tools/release now also trigger it because they affect the build
+adapter. Existing-image retries still verify the published digest and skip rebuild.

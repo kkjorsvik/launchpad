@@ -46,5 +46,5 @@ state bucket. It is tested with mocked AWS; bucket creation is a separate step.
 
 Service metadata and future team ownership are described in
 [service configuration](docs/service-configuration.md) and
-[ownership model](docs/ownership-model.md). The manifest currently supports local
-validation only; it does not authorize or trigger deployments.
+[ownership model](docs/ownership-model.md). The manifest drives build/smoke-test settings; it does not authorize deployments
+or configure AWS destinations.
