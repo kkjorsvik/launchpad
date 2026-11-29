@@ -75,3 +75,7 @@ See [the service configuration contract](../../docs/service-configuration.md).
 `service-build-config` exports validated build settings as JSON or GitHub outputs.
 It requires `--expected-service` and `--environment` supplied by the workflow; see
 the service configuration guide for the build/runtime integration boundary.
+
+`service-deployment-config` checks a manifest against an explicit environment
+bindings file and prints the resolved configuration without contacting AWS. See
+[environment bindings](../../docs/environment-bindings.md) for commands and limits.

@@ -53,3 +53,7 @@ Two examples now exercise the same manifest-driven Docker CI action:
 [the original API](examples/python-api/README.md) and
 [the status API](examples/status-api/README.md). The status API is build/test-only;
 it has no AWS publishing or deployment binding.
+
+[Environment bindings](docs/environment-bindings.md) separate reviewed deployment
+destinations from service manifests. The status API destination is proposed and
+disabled; bindings currently support local consistency checks only.
