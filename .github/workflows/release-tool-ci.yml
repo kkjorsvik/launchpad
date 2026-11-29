@@ -47,3 +47,9 @@ jobs:
 
       - name: Validate example service manifest
         run: uv run --locked launchpad-release validate-service ../../examples/python-api/launchpad.toml --repo-root ../..
+
+      - name: Check original API environment binding
+        run: |
+          uv run --locked launchpad-release service-deployment-config ../../examples/python-api/launchpad.toml \
+            --repo-root ../.. --bindings ../../platform/environments/dev.toml \
+            --expected-service example-api --environment dev

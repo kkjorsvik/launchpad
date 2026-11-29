@@ -1,0 +1,34 @@
+schema_version = 1
+environment = "dev"
+region = "us-east-1"
+
+[services.example-api]
+owner = "platform"
+enabled = true
+runtime = "ecs"
+repository = "launchpad/dev/example-api"
+cluster = "launchpad-dev"
+service = "launchpad-dev"
+load_balancer = "launchpad-dev"
+port = 8000
+
+[services.example-api.health]
+liveness = "/health"
+readiness = "/ready"
+version = "/version"
+
+# Proposed names only. No repository/runtime/IAM provisioning has occurred.
+[services.status-api]
+owner = "platform"
+enabled = false
+runtime = "ecs"
+repository = "launchpad/dev/status-api"
+cluster = "launchpad-dev"
+service = "launchpad-status-dev"
+load_balancer = "launchpad-status-dev"
+port = 9000
+
+[services.status-api.health]
+liveness = "/live"
+readiness = "/readyz"
+version = "/release"

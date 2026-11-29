@@ -5,6 +5,7 @@ import json
 import sys
 from pathlib import Path
 
+from .bindings import deployment_settings
 from .deploy import DeployConfig, deploy
 from .ecs_deploy import EcsDeployConfig, ecs_deploy
 from .manifest import build_settings, load_manifest
@@ -30,6 +31,16 @@ def _parser() -> argparse.ArgumentParser:
     build.add_argument("--expected-service", required=True)
     build.add_argument("--environment", required=True)
     build.add_argument("--format", choices=["json", "github"], default="json")
+
+    binding = commands.add_parser(
+        "service-deployment-config",
+        help="check an environment destination without contacting AWS",
+    )
+    binding.add_argument("manifest", type=Path)
+    binding.add_argument("--bindings", type=Path, required=True)
+    binding.add_argument("--repo-root", type=Path, required=True)
+    binding.add_argument("--expected-service", required=True)
+    binding.add_argument("--environment", required=True)
 
     verify = commands.add_parser("verify", help="check that a URL serves a commit")
     verify.add_argument("--url", required=True)
@@ -113,6 +124,17 @@ def main(argv: list[str] | None = None) -> int:
                 )
             else:
                 print(json.dumps(settings, indent=2))
+            return 0
+
+        if args.command == "service-deployment-config":
+            settings = deployment_settings(
+                args.manifest,
+                args.bindings,
+                args.repo_root,
+                args.expected_service,
+                args.environment,
+            )
+            print(json.dumps(settings, indent=2))
             return 0
 
         if args.command == "verify":
