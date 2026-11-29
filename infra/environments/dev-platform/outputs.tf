@@ -27,3 +27,13 @@ output "execution_role_arn" {
   description = "Role ECS uses to start tasks."
   value       = module.platform.execution_role_arn
 }
+
+output "status_execution_role_arn" {
+  description = "Role ECS will use to start status API tasks."
+  value       = module.status_identity.execution_role_arn
+}
+
+output "status_log_group_name" {
+  description = "Separate status API task log group."
+  value       = module.status_identity.log_group_name
+}

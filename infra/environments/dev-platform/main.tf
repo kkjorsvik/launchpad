@@ -33,3 +33,16 @@ module "platform" {
   log_retention_days = 7
   tags               = local.tags
 }
+
+# The status service shares the existing cluster, but has its own pull/log scope.
+module "status_identity" {
+  source = "../../modules/ecs-service-identity"
+
+  name               = "launchpad-status-dev"
+  account_id         = var.expected_account_id
+  region             = "us-east-1"
+  ecr_repository_arn = "arn:aws:ecr:us-east-1:${var.expected_account_id}:repository/launchpad/dev/status-api"
+  log_group_name     = "/launchpad/dev/status-api"
+  log_retention_days = 7
+  tags               = merge(local.tags, { Service = "status-api" })
+}
