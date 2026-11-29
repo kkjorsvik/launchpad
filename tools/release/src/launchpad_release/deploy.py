@@ -18,7 +18,13 @@ from pathlib import Path
 
 from .record import ReleaseRecord, utc_now
 from .redact import redact
-from .verify import COMMIT_PATTERN, DIGEST_PATTERN, VerifyResult, wait_until_verified
+from .verify import (
+    COMMIT_PATTERN,
+    DIGEST_PATTERN,
+    HealthPaths,
+    VerifyResult,
+    wait_until_verified,
+)
 
 EXIT_OK = 0
 EXIT_ROLLED_BACK = 2
@@ -84,10 +90,12 @@ class DeployConfig:
     verify_timeout_s: float = 180
     interval_s: float = 2
     stable_rounds: int = 5
+    health_paths: HealthPaths = HealthPaths()
     plan_dir: Path | None = None
     expect_plan: str | None = None
 
     def validate(self) -> None:
+        self.health_paths.validate()
         if self.expect_plan is not None and not _PLAN_FORMAT.match(self.expect_plan):
             raise ValueError(
                 'expected plan must look like "Plan: 1 to add, 0 to change, '
@@ -233,6 +241,7 @@ def _release(
         timeout_s=config.verify_timeout_s,
         interval_s=config.interval_s,
         stable_rounds=config.stable_rounds,
+        health_paths=config.health_paths,
     )
     took("verify_s", phase)
     log(("verified: " if result.ok else "NOT verified: ") + result.reason)

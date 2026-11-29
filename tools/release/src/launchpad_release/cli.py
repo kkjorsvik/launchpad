@@ -10,7 +10,7 @@ from .deploy import DeployConfig, deploy
 from .ecs_deploy import EcsDeployConfig, ecs_deploy
 from .manifest import build_settings, load_manifest
 from .record import write_record
-from .verify import wait_until_verified
+from .verify import HealthPaths, wait_until_verified
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -112,6 +112,10 @@ def _parser() -> argparse.ArgumentParser:
     ecs.add_argument("--verify-timeout", type=float, default=180)
     ecs.add_argument("--stable-rounds", type=int, default=5)
     ecs.add_argument("--record-dir", type=Path, default=Path("release-records"))
+    for command in (verify, run, ecs):
+        command.add_argument("--liveness-path", default="/health")
+        command.add_argument("--readiness-path", default="/ready")
+        command.add_argument("--version-path", default="/version")
     return parser
 
 
@@ -154,6 +158,10 @@ def main(argv: list[str] | None = None) -> int:
                 print(json.dumps(settings, indent=2))
             return 0
 
+        health_paths = HealthPaths(
+            args.liveness_path, args.readiness_path, args.version_path
+        )
+        health_paths.validate()
         if args.command == "verify":
             result = wait_until_verified(
                 args.url,
@@ -161,6 +169,7 @@ def main(argv: list[str] | None = None) -> int:
                 timeout_s=args.timeout,
                 interval_s=args.interval,
                 stable_rounds=args.stable_rounds,
+                health_paths=health_paths,
             )
             print(json.dumps(result.to_dict(), indent=2))
             return 0 if result.ok else 1
@@ -182,6 +191,7 @@ def main(argv: list[str] | None = None) -> int:
                 rollout_timeout_s=args.rollout_timeout,
                 verify_timeout_s=args.verify_timeout,
                 stable_rounds=args.stable_rounds,
+                health_paths=health_paths,
             )
             record, code = ecs_deploy(
                 ecs_config, log=lambda line: print(line, file=sys.stderr)
@@ -202,6 +212,7 @@ def main(argv: list[str] | None = None) -> int:
             apply_timeout_s=args.apply_timeout,
             verify_timeout_s=args.verify_timeout,
             stable_rounds=args.stable_rounds,
+            health_paths=health_paths,
             plan_dir=args.plan_dir,
             expect_plan=args.expect_plan,
         )

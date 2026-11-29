@@ -86,12 +86,18 @@ come from that resolution. The manifest path, expected service, environment,
 role secrets, GitHub Environment approval and DEPLOY_TO_DEV gate remain selected
 by the reviewed workflow. Bindings changes now trigger publishing on main.
 
-The `--format delivery-github` adapter exports fixed fields and refuses anything
-other than port 8000 and /health, /ready, /version, because the existing release
-verifier still expects that contract. The default JSON command can inspect other
-valid enabled contracts without making them supported by the delivery adapter.
-The status service remains disabled; changing enabled alone will not make its
-alternate contract deployable through this adapter.
+The `--format delivery-github` adapter exports destination fields, port and all
+three health paths from the validated binding. The workflow uses the version path
+to discover the previous commit, and passes all three paths into deployment and
+rollback verification. Existing callers default to /health, /ready and /version.
+Health responses must still be HTTP 200 JSON: liveness reports `status: healthy`,
+readiness reports `status: ready`, and version reports the expected `commit`.
+Only local URL paths are accepted; full URLs, query strings and fragments fail.
+The container port remains a task-definition guard, not the public ALB port.
+
+The status service remains disabled. Its alternate paths are now supported by the
+verifier, but enabling its binding alone does not create resources, grant IAM
+permissions or add a publishing workflow. Those still require separate work.
 
 Before any new task revision is registered, CI supplies `ecs-deploy` with the full
 expected ECR repository URL (including the authenticated account and reviewed

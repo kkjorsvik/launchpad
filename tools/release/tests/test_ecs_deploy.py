@@ -445,3 +445,37 @@ def test_bound_destination_deploys_and_rolls_back_with_same_guards():
 def test_invalid_destination_guard_inputs(overrides):
     with pytest.raises(ValueError):
         config(**overrides).validate()
+
+
+@pytest.mark.parametrize("new_ok", [True, False])
+def test_custom_paths_reach_deployment_and_rollback(new_ok):
+    from launchpad_release.verify import HealthPaths, VerifyResult
+
+    paths = HealthPaths("/live", "/readyz", "/release")
+    calls = []
+
+    def verifier(url, commit, **kwargs):
+        calls.append((commit, kwargs["health_paths"]))
+        return VerifyResult(new_ok if commit == NEW_COMMIT else True, "test", 1, 0)
+
+    time = Time()
+    record, code = ecs_deploy(
+        config(health_paths=paths),
+        runner=FakeAws(),
+        verify=verifier,
+        clock=time.clock,
+        sleep=time.sleep,
+    )
+    assert code == (EXIT_OK if new_ok else EXIT_ROLLED_BACK)
+    assert calls == (
+        [(NEW_COMMIT, paths)] if new_ok else [(NEW_COMMIT, paths), (OLD_COMMIT, paths)]
+    )
+
+
+def test_invalid_health_path_refuses_before_aws():
+    from launchpad_release.verify import HealthPaths
+
+    aws = FakeAws()
+    with pytest.raises(ValueError, match="local URL paths"):
+        run(config(health_paths=HealthPaths(version="//outside.test")), aws)
+    assert aws.calls == []

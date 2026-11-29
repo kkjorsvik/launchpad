@@ -111,6 +111,12 @@ def test_ecs_deploy_flags_reach_the_config(monkeypatch, tmp_path):
     extra = [
         "--expected-image-repository",
         "123456789012.dkr.ecr.us-east-1.amazonaws.com/launchpad/dev/example-api",
+        "--liveness-path",
+        "/live",
+        "--readiness-path",
+        "/readyz",
+        "--version-path",
+        "/release",
         "--expected-port",
         "8000",
         "--apply",
@@ -122,9 +128,43 @@ def test_ecs_deploy_flags_reach_the_config(monkeypatch, tmp_path):
     assert cli.main([*base, *extra]) == 0
     assert seen["config"].apply is True and seen["config"].previous_commit == "b" * 40
     assert seen["config"].expected_port == 8000
+    assert seen["config"].health_paths.version == "/release"
+    assert seen["config"].health_paths.liveness == "/live"
+    assert seen["config"].health_paths.readiness == "/readyz"
     assert (
         seen["config"].expected_image_repository
         == "123456789012.dkr.ecr.us-east-1.amazonaws.com/launchpad/dev/example-api"
     )
     assert len(list((tmp_path / "one").glob("release-*-deployed.json"))) == 1
     assert len(list((tmp_path / "two").glob("release-*-deployed.json"))) == 1
+
+
+def test_verify_custom_paths_reach_verifier(monkeypatch):
+    from launchpad_release.verify import HealthPaths, VerifyResult
+
+    seen = []
+
+    def verifier(*args, **kwargs):
+        seen.append(kwargs["health_paths"])
+        return VerifyResult(True, "ok", 1, 0)
+
+    monkeypatch.setattr(cli, "wait_until_verified", verifier)
+    assert (
+        cli.main(
+            [
+                "verify",
+                "--url",
+                "http://x",
+                "--commit",
+                COMMIT,
+                "--liveness-path",
+                "/live",
+                "--readiness-path",
+                "/readyz",
+                "--version-path",
+                "/release",
+            ]
+        )
+        == 0
+    )
+    assert seen == [HealthPaths("/live", "/readyz", "/release")]

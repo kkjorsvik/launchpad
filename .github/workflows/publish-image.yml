@@ -247,13 +247,14 @@ jobs:
         id: current
         env:
           LOAD_BALANCER: ${{ steps.destination.outputs.load_balancer }}
+          VERSION_PATH: ${{ steps.destination.outputs.version }}
         run: |
           set -u
           previous=""
           dns=$(aws elbv2 describe-load-balancers --names "$LOAD_BALANCER" \
             --query 'LoadBalancers[0].DNSName' --output text 2>/dev/null || true)
           if [ -n "$dns" ] && [ "$dns" != "None" ]; then
-            previous=$(curl -fsS -m 10 "http://${dns}/version" 2>/dev/null \
+            previous=$(curl --globoff -fsS -m 10 "http://${dns}${VERSION_PATH}" 2>/dev/null \
               | python3 -c 'import json,sys; print(json.load(sys.stdin).get("commit",""))' \
               2>/dev/null || true)
           fi
@@ -267,7 +268,10 @@ jobs:
           CLUSTER: ${{ steps.destination.outputs.cluster }}
           ECS_SERVICE: ${{ steps.destination.outputs.service }}
           LOAD_BALANCER: ${{ steps.destination.outputs.load_balancer }}
+          VERSION_PATH: ${{ steps.destination.outputs.version }}
           CONTAINER_PORT: ${{ steps.destination.outputs.port }}
+          LIVENESS_PATH: ${{ steps.destination.outputs.liveness }}
+          READINESS_PATH: ${{ steps.destination.outputs.readiness }}
         run: |
           set -u
           account=$(aws sts get-caller-identity --query Account --output text) || exit 1
@@ -280,6 +284,8 @@ jobs:
             --cluster "$CLUSTER" --service "$ECS_SERVICE" --region "$AWS_REGION" \
             --load-balancer-name "$LOAD_BALANCER" --expected-port "$CONTAINER_PORT" \
             --expected-image-repository "$expected_repository" \
+            --liveness-path "$LIVENESS_PATH" --readiness-path "$READINESS_PATH" \
+            --version-path "$VERSION_PATH" \
             --digest "$DIGEST" --commit "$GITHUB_SHA" "${extra[@]}" --apply || status=$?
           python3 - <<'PY' >> "$GITHUB_STEP_SUMMARY"
           import glob, json

@@ -85,3 +85,18 @@ from the reviewed environment binding and authenticated account. Mismatches in
 the running task definition are refused before registering or updating anything.
 `service-deployment-config --format delivery-github` refuses runtime contracts
 not supported by the current release verifier.
+
+### Service-specific health endpoints
+
+`verify`, `deploy`, and `ecs-deploy` accept `--liveness-path`, `--readiness-path`,
+and `--version-path`. Defaults remain `/health`, `/ready`, and `/version`.
+For the status API, use `/live`, `/readyz`, and `/release`. Deployments and rollbacks
+use the same configured paths; rollback therefore assumes the previous revision
+supports the same endpoint contract. A route migration needs a compatibility period.
+
+Each check still requires HTTP 200 and JSON: `status: healthy` for liveness,
+`status: ready` for readiness, and the expected `commit` for release identity.
+Paths cannot be full URLs or contain query strings, fragments, or control characters.
+CI reads them from the reviewed environment binding before obtaining credentials.
+The configured container port is checked separately against the running task;
+verification uses the service URL and does not append the container port to the ALB URL.
