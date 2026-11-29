@@ -73,3 +73,20 @@ run "reject_short_account" {
   variables { expected_account_id = "123" }
   expect_failures = [var.expected_account_id]
 }
+
+run "status_repository_is_separate_without_expanding_existing_roles" {
+  command = plan
+
+  assert {
+    condition     = output.status_repository_name == "launchpad/dev/status-api" && output.status_repository_name != output.repository_name
+    error_message = "The status API must have its own repository, leaving the original repository unchanged."
+  }
+  assert {
+    condition     = jsondecode(module.image_publisher.permissions_policy).Statement[0].Resource == "arn:aws:ecr:us-east-1:123456789012:repository/launchpad/dev/example-api"
+    error_message = "Adding image storage must not expand the existing publisher's repository scope."
+  }
+  assert {
+    condition     = jsondecode(module.ecs_deployer.permissions_policy).Statement[1].Resource == "arn:aws:ecs:us-east-1:123456789012:service/launchpad-dev/launchpad-dev"
+    error_message = "Adding image storage must not expand the existing deployer's service scope."
+  }
+}
