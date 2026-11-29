@@ -100,3 +100,12 @@ Paths cannot be full URLs or contain query strings, fragments, or control charac
 CI reads them from the reviewed environment binding before obtaining credentials.
 The configured container port is checked separately against the running task;
 verification uses the service URL and does not append the container port to the ALB URL.
+
+### Image publishing configuration
+
+`service-publish-config MANIFEST --bindings BINDINGS --repo-root ROOT
+--expected-service NAME --environment ENV [--format github]` resolves only region
+and image repository, including when runtime deployment is disabled. All manifest
+and binding consistency checks still apply. This does not provision resources or
+authorize publication. The status workflow has a separate explicit publishing gate.
+See [the publishing procedure](../../docs/status-image-publishing.md).

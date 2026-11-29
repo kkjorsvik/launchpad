@@ -5,7 +5,7 @@ import json
 import sys
 from pathlib import Path
 
-from .bindings import delivery_outputs, deployment_settings
+from .bindings import delivery_outputs, deployment_settings, publishing_settings
 from .deploy import DeployConfig, deploy
 from .ecs_deploy import EcsDeployConfig, ecs_deploy
 from .manifest import build_settings, load_manifest
@@ -44,6 +44,17 @@ def _parser() -> argparse.ArgumentParser:
     binding.add_argument(
         "--format", choices=["json", "delivery-github"], default="json"
     )
+
+    publishing = commands.add_parser(
+        "service-publish-config",
+        help="resolve image storage without enabling runtime deployment",
+    )
+    publishing.add_argument("manifest", type=Path)
+    publishing.add_argument("--bindings", type=Path, required=True)
+    publishing.add_argument("--repo-root", type=Path, required=True)
+    publishing.add_argument("--expected-service", required=True)
+    publishing.add_argument("--environment", required=True)
+    publishing.add_argument("--format", choices=["json", "github"], default="json")
 
     verify = commands.add_parser("verify", help="check that a URL serves a commit")
     verify.add_argument("--url", required=True)
@@ -152,6 +163,23 @@ def main(argv: list[str] | None = None) -> int:
                 outputs = delivery_outputs(settings)
                 print(
                     "".join(f"{key}={value}\n" for key, value in outputs.items()),
+                    end="",
+                )
+            else:
+                print(json.dumps(settings, indent=2))
+            return 0
+
+        if args.command == "service-publish-config":
+            settings = publishing_settings(
+                args.manifest,
+                args.bindings,
+                args.repo_root,
+                args.expected_service,
+                args.environment,
+            )
+            if args.format == "github":
+                print(
+                    "".join(f"{key}={value}\n" for key, value in settings.items()),
                     end="",
                 )
             else:
