@@ -6,6 +6,7 @@ import sys
 from pathlib import Path
 
 from .bindings import delivery_outputs, deployment_settings, publishing_settings
+from .catalog import catalog_table, read_catalog, select_catalog
 from .deploy import DeployConfig, deploy
 from .ecs_deploy import EcsDeployConfig, ecs_deploy
 from .manifest import build_settings, load_manifest
@@ -16,6 +17,20 @@ from .verify import HealthPaths, wait_until_verified
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="launchpad-release")
     commands = parser.add_subparsers(dest="command", required=True)
+
+    catalog = commands.add_parser(
+        "catalog", help="list local service ownership and environment configuration"
+    )
+    catalog.add_argument("--repo-root", type=Path, required=True)
+    catalog.add_argument(
+        "--catalog",
+        default="platform/catalog.toml",
+        help="index path relative to repo root",
+    )
+    catalog.add_argument("--service")
+    catalog.add_argument("--owner")
+    catalog.add_argument("--environment")
+    catalog.add_argument("--format", choices=["table", "json"], default="table")
 
     manifest = commands.add_parser(
         "validate-service", help="validate local service metadata without deploying"
@@ -133,6 +148,20 @@ def _parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     args = _parser().parse_args(argv)
     try:
+        if args.command == "catalog":
+            data = select_catalog(
+                read_catalog(args.repo_root, args.catalog),
+                service=args.service,
+                owner=args.owner,
+                environment=args.environment,
+            )
+            print(
+                json.dumps(data, indent=2)
+                if args.format == "json"
+                else catalog_table(data)
+            )
+            return 0
+
         if args.command == "validate-service":
             data = load_manifest(args.manifest, args.repo_root)
             print(f"Valid service: {data['name']} (declared owner: {data['owner']})")
