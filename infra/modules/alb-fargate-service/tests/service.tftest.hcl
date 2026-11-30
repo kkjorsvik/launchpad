@@ -190,3 +190,31 @@ run "reject_long_name" {
   variables { name = "launchpad-dev-this-name-is-too-long" }
   expect_failures = [var.name]
 }
+
+run "alternate_service_port_and_health_are_wired_through" {
+  command = plan
+  variables {
+    name               = "launchpad-status-dev"
+    container_port     = 9000
+    health_check_path  = "/live"
+    execution_role_arn = "arn:aws:iam::123456789012:role/launchpad-status-dev-task-execution"
+    log_group_name     = "/launchpad/dev/status-api"
+    alb_ingress_cidrs  = ["192.0.2.10/32"]
+  }
+  assert {
+    condition     = aws_lb_target_group.this.port == 9000 && one(aws_lb_target_group.this.health_check).path == "/live" && one(aws_ecs_service.this.load_balancer).container_port == 9000
+    error_message = "Routing and load balancer checks must use the alternate contract."
+  }
+  assert {
+    condition     = aws_vpc_security_group_ingress_rule.task_from_alb.from_port == 9000 && aws_vpc_security_group_ingress_rule.task_from_alb.to_port == 9000 && aws_vpc_security_group_egress_rule.alb_to_tasks.from_port == 9000 && aws_vpc_security_group_egress_rule.alb_to_tasks.to_port == 9000
+    error_message = "Both directions of ALB/task traffic must use the configured port."
+  }
+  assert {
+    condition     = aws_ecs_task_definition.this.execution_role_arn == var.execution_role_arn && aws_ecs_service.this.cluster == var.cluster_name && aws_ecs_task_definition.this.task_role_arn == null
+    error_message = "Use the selected execution identity and shared cluster without an application role."
+  }
+  assert {
+    condition     = length(aws_vpc_security_group_ingress_rule.alb_http) == 1 && aws_vpc_security_group_ingress_rule.alb_http["192.0.2.10/32"].cidr_ipv4 == "192.0.2.10/32"
+    error_message = "Ingress must stay limited to the explicit caller-selected range."
+  }
+}

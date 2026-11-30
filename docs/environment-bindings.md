@@ -119,3 +119,13 @@ binding so images can be prepared before creating an ECS service. `enabled` rema
 a deployment gate; publishing requires separate workflow and IAM controls.
 See [status image publishing](status-image-publishing.md) for the manual workflow,
 its off-by-default switch, and the provisioning prerequisites.
+
+
+## Status runtime implementation (not activated)
+
+The status service's proposed destination is implemented as code in
+`infra/environments/dev-status-runtime`, using the shared ALB/Fargate module and a
+separate state key. The binding stays disabled. The runtime requires the separate
+status execution identity and logs proposed in PR #31. Merging configuration does
+not provision those dependencies or authorize live use. See that root's README for
+offline checks and the deferred activation prerequisites.
