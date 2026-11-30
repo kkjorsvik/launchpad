@@ -66,3 +66,6 @@ jobs:
             --repo-root ../.. --bindings ../../platform/environments/dev.toml \
             --expected-service status-api --environment dev --format github
           bash -n scripts/publish-image.sh
+
+      - name: Check registered local service catalog
+        run: uv run --locked launchpad-release catalog --repo-root ../.. --format json

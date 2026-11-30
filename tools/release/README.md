@@ -109,3 +109,12 @@ and image repository, including when runtime deployment is disabled. All manifes
 and binding consistency checks still apply. This does not provision resources or
 authorize publication. The status workflow has a separate explicit publishing gate.
 See [the publishing procedure](../../docs/status-image-publishing.md).
+
+### Local service catalog
+
+Run `uv run --project tools/release --locked launchpad-release catalog --repo-root .`
+from the repository root. Use `--format json` for structured output or filter by
+`--service`, `--owner` and `--environment`. Registration is explicit in
+`platform/catalog.toml`. See [the catalog guide](../../docs/service-catalog.md).
+The view shows declared ownership and configuration; it never checks live status
+or grants permission, and needs no AWS credentials.

@@ -1,0 +1,8 @@
+schema_version = 1
+
+[services]
+example-api = "examples/python-api/launchpad.toml"
+status-api = "examples/status-api/launchpad.toml"
+
+[environments]
+dev = "platform/environments/dev.toml"

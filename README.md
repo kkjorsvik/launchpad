@@ -4,6 +4,17 @@ An open-source developer delivery platform focused on
 automating software builds, infrastructure provisioning,
 deployments, verification, and recovery.
 
+## Local service catalog
+
+List registered services, declared owners, and environment configuration without AWS:
+
+```sh
+uv run --project tools/release --locked launchpad-release catalog --repo-root .
+```
+
+See the [catalog guide](docs/service-catalog.md) for registration, filters and JSON
+output. Live status is explicitly not checked; ownership is not authorization.
+
 ## Goals
 
 - Reduce repetitive developer and operational tasks
