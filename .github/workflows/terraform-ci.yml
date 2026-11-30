@@ -58,6 +58,13 @@ jobs:
       - name: Test ECS platform module with mocked AWS
         run: terraform -chdir=infra/modules/ecs-platform test
 
+      - name: Initialize service execution identity module without backend
+        run: terraform -chdir=infra/modules/ecs-service-identity init -backend=false -input=false -lockfile=readonly
+      - name: Validate service execution identity module
+        run: terraform -chdir=infra/modules/ecs-service-identity validate
+      - name: Test service execution identity module with mocked AWS
+        run: terraform -chdir=infra/modules/ecs-service-identity test
+
       - name: Initialize ALB Fargate service module without backend
         run: terraform -chdir=infra/modules/alb-fargate-service init -backend=false -input=false -lockfile=readonly
       - name: Validate ALB Fargate service module
