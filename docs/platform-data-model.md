@@ -27,6 +27,7 @@ fields and filters are not authorization.
 | Project | Optional organization-owned grouping of services; grants no permissions. |
 | Service | Organization-unique stable identity, owned by exactly one team; may belong to a project. |
 | Environment | Centrally managed deployment destination with its own grants and approval policy. |
+| EnvironmentGrant | Grants one environment capability to one user or one team. |
 | ServiceEnvironment | Explicit record connecting a service to an environment it may target; the connection alone is not a user grant. |
 | Release | Immutable source commit and artifact identity, including image digest; belongs to a service. |
 | DeploymentRequest | User's intent to deploy a specific release to a specific service and environment. |
@@ -46,6 +47,7 @@ Organization ──< OrganizationMembership >── User
 Team ──< Service >── Project (optional)
 Service ──< Release
 Service ──< ServiceEnvironment >── Environment
+Environment ──< EnvironmentGrant >── User or Team
 
 DeploymentRequest ──> Service + Release + Environment
         ├──< Approval
@@ -75,6 +77,8 @@ not overwrite the user's intent or immutable release identity.
 - Keep deployment, approval, log reading, secret use, and membership management
   as distinct capabilities. Secrets are never returned in ordinary catalog or
   manifest responses.
+- Environment capabilities are explicit grants to a user or team. Organization
+  administrators issue/revoke them; projects do not confer access.
 - Ownership transfer requires authorization by the current owner or organization
   administrator and acceptance by the destination team's owner. Record both sides
   and recalculate access before accepting new work.
@@ -107,8 +111,11 @@ references or enforce authorization. The Go domain package now defines the job
 state transitions; request records remain immutable intent, approvals capture
 decisions, and deployments record execution attempts/results. A repository still
 needs to persist job transitions atomically before workers can safely share them.
-Next, define the authorization capability matrix and the request/approval policy
-that determines when a job may be created, then choose persistence and migrations.
+The initial capability matrix and grant shape are now documented in
+`ownership-model.md` and represented by `Capability`, `GrantPrincipal`, and
+`EnvironmentGrant` in Go. The grant validator checks record shape only. Next,
+define when an approval is required and how requester/approver separation works,
+then implement authorization evaluation and persistence.
 
 ## Job lifecycle
 
