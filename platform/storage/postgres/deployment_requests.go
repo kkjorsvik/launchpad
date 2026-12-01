@@ -150,22 +150,8 @@ func requireDeploymentRequester(ctx context.Context, tx pgx.Tx, actorID domain.U
 		}
 		return fmt.Errorf("check deployment release service scope: %w", err)
 	}
-	var hasGrant bool
-	if err := tx.QueryRow(ctx, `SELECT EXISTS(
-		SELECT 1 FROM environment_grants g
-		WHERE g.organization_id=$1 AND g.environment_id=$2 AND g.capability='deployment.request'
-		AND g.revoked_at IS NULL AND (
-			g.user_id=$3 OR (g.team_id IS NOT NULL AND EXISTS (
-				SELECT 1 FROM team_memberships tm JOIN teams t ON t.id=tm.team_id
-				WHERE tm.team_id=g.team_id AND tm.user_id=$3 AND tm.status='active'
-				AND tm.role IN ('owner','developer') AND t.organization_id=$1
-			))
-		)
-	)`, organizationID, environmentID, actorID).Scan(&hasGrant); err != nil {
-		return fmt.Errorf("check deployment request grant: %w", err)
-	}
-	if !hasGrant {
-		return domain.ErrAccessDenied
+	if err := requireDeploymentGrant(ctx, tx, actorID, organizationID, environmentID, domain.CapabilityRequestDeployment); err != nil {
+		return err
 	}
 	return nil
 }

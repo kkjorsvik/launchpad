@@ -30,6 +30,7 @@ type UserManagement interface {
 	CreateRelease(context.Context, domain.UserID, domain.OrganizationID, domain.ServiceID, string, string) (domain.Release, error)
 	ListDeploymentRequests(context.Context, domain.OrganizationID, domain.ServiceID) ([]domain.DeploymentRequest, error)
 	CreateDeploymentRequest(context.Context, domain.UserID, domain.OrganizationID, domain.ServiceID, domain.EnvironmentID, domain.ReleaseID, string) (domain.DeploymentRequest, bool, error)
+	CreateApproval(context.Context, domain.UserID, domain.OrganizationID, domain.DeploymentRequestID, domain.ApprovalDecision) (domain.Approval, error)
 	ListEnvironments(context.Context, domain.UserID, domain.OrganizationID) ([]domain.Environment, error)
 	CreateEnvironment(context.Context, domain.UserID, domain.OrganizationID, string, string, domain.DeploymentApprovalPolicy) (domain.Environment, error)
 	ListEnvironmentGrants(context.Context, domain.UserID, domain.OrganizationID, domain.EnvironmentID) ([]domain.EnvironmentGrant, error)

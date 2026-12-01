@@ -146,11 +146,16 @@ func (h *Handler) requestApprovalStatus(w http.ResponseWriter, r *http.Request) 
 	if !ok {
 		return
 	}
-	if domain.Authorize(snapshot, domain.AuthorizationRequest{
-		Capability:    domain.CapabilityRequestDeployment,
-		ServiceID:     request.ServiceID,
-		EnvironmentID: request.EnvironmentID,
-	}) != nil {
+	requestAuthorization := domain.Authorize(snapshot, domain.AuthorizationRequest{
+		Capability: domain.CapabilityRequestDeployment, ServiceID: request.ServiceID, EnvironmentID: request.EnvironmentID,
+	})
+	approvalAuthorization := domain.Authorize(snapshot, domain.AuthorizationRequest{
+		Capability: domain.CapabilityApproveDeployment, ServiceID: request.ServiceID, EnvironmentID: request.EnvironmentID,
+	})
+	serviceAuthorization := domain.Authorize(snapshot, domain.AuthorizationRequest{
+		Capability: domain.CapabilityViewService, ServiceID: request.ServiceID,
+	})
+	if requestAuthorization != nil && approvalAuthorization != nil && serviceAuthorization != nil {
 		// Do not disclose whether an unauthorized request ID exists.
 		writeError(w, http.StatusNotFound, "not_found")
 		return
