@@ -235,6 +235,22 @@ type Job struct {
 	UpdatedAt      time.Time
 }
 
+type JobLease struct {
+	Job            Job
+	Request        DeploymentRequest
+	Release        Release
+	LeaseToken     string
+	LeaseExpiresAt time.Time
+}
+
+type JobOutcome string
+
+const (
+	JobOutcomeSucceeded JobOutcome = "succeeded"
+	JobOutcomeRetry     JobOutcome = "retry"
+	JobOutcomeFailed    JobOutcome = "failed"
+)
+
 type DeploymentStatus string
 
 // Deployment records one attempt and its outcome. It is separate from the

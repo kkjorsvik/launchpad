@@ -20,6 +20,9 @@ var (
 	ErrInvalidJobTransition   = errors.New("invalid job status transition")
 	ErrInvalidJobTransitionAt = errors.New("job transition time must be nonzero and not earlier than the job timestamps")
 	ErrJobAttemptOverflow     = errors.New("job attempt count overflow")
+	ErrJobLeaseLost           = errors.New("job lease is missing, expired, or owned by another worker")
+	ErrInvalidJobOutcome      = errors.New("job outcome is invalid")
+	ErrInvalidWorkerID        = errors.New("worker ID is invalid")
 )
 
 // CanTransitionJob reports whether a job may move directly between two states.
