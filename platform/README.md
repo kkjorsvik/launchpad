@@ -7,16 +7,32 @@ does not start workers or perform cloud actions.
 
 ## Local setup
 
-1. Copy `.env.example` to `.env`. Replace the local database password and OIDC
-   values. Keep `.env` private and out of Git.
+1. Copy `.env.example` to `.env`. Replace the local database password and the
+   selected identity provider's public configuration. Keep `.env` private and
+   out of Git. The WorkOS API key and Google OAuth credentials stay in WorkOS;
+   this integration uses the public client ID and a local cookie secret.
 2. Start the local-only PostgreSQL container:
 
    ```sh
    docker compose --env-file .env up -d postgres
    ```
 
-3. Load the local environment into the current shell, then create the first
-   organization administrator once:
+3. For WorkOS, discover the first Launchpad administrator's subject by starting
+   the API before bootstrap:
+
+   ```sh
+   set -a
+   . ./.env
+   set +a
+   go run ./cmd/launchpad-platform serve
+   ```
+
+   Open `http://127.0.0.1:8766/auth/login`, sign in with the first Google
+   account, and copy `provider_subject` from the `/auth/session` response. Stop
+   the API and put that value in `LAUNCHPAD_BOOTSTRAP_SUBJECT` in `.env`. This
+   subject identifies the WorkOS user; email is not used as the account key.
+
+4. Create the first Launchpad administrator once:
 
    ```sh
    set -a
@@ -26,23 +42,40 @@ does not start workers or perform cloud actions.
    ```
 
    Bootstrap refuses to run if any organization already exists. It links the
-   first admin to the configured OIDC issuer and subject. It does not create an
-   identity provider or external account.
+   first admin to the configured identity-provider issuer and subject; it does
+   not create the identity provider or external account.
 
-4. Start the API:
-
-   ```sh
-   go run ./cmd/launchpad-platform serve
-   ```
-
-   The server applies pending embedded migrations and binds only to loopback
-   (default `127.0.0.1:8766`). API calls use an `Authorization: Bearer <access
-   token>` header. The configured token must have a valid asymmetric signature,
-   exact issuer, configured audience, expiry, and issued-at time. Cognito access
-   tokens must also have the matching `client_id` and `token_use=access`; other
-   providers must issue RFC 9068 access tokens. ID tokens are not accepted as
+5. Start the API again and open `http://127.0.0.1:8766/auth/login` to sign in.
+   The browser uses a sealed, HttpOnly session cookie. The callback validates
+   OAuth state, exchanges the PKCE code, and redirects to `/auth/session`;
+   expired access tokens are refreshed and the rotated cookie is saved. API
+   clients can continue using an `Authorization: Bearer <access token>` header.
+   Tokens must
+   have a valid asymmetric signature, exact configured issuer, expiry, and
+   issued-at time. Cognito access tokens must
+   also have matching `client_id` and `token_use=access`; generic OIDC providers
+   must issue RFC 9068 access tokens. WorkOS AuthKit tokens are bound by their
+   `client_id` claim because AuthKit omits `aud` by default; WorkOS UserInfo is
+   called with POST to verify invitation email. ID tokens are not accepted as
    API credentials. Every accepted issuer/subject must already map to an active
    Launchpad user.
+
+   For WorkOS, set `LAUNCHPAD_AUTH_PROVIDER=workos`, then fill in `WORKOS_CLIENT_ID`,
+   `WORKOS_ISSUER`, `WORKOS_JWKS_URL`, and `WORKOS_USERINFO_URL`. Get the exact
+   issuer and JWKS URL from the application-specific metadata at
+   `https://api.workos.com/user_management/<client-id>/.well-known/openid-configuration`;
+   set UserInfo to `POST https://<authkit-domain>/oauth2/userinfo`. These are
+   public verification settings. Register `WORKOS_REDIRECT_URI` and `WORKOS_LOGOUT_REDIRECT_URI` in
+   the WorkOS staging environment, and enable Google as a social provider there.
+   The cookie password is a local secret; make one with `openssl rand -hex 32`
+   and keep it only in `.env`. The backend does not need a WorkOS API key for
+   the PKCE sign-in flow or token verification.
+   Browser mutations require a matching `Origin` and `X-CSRF-Token` header; the
+   CSRF token is available in the non-HttpOnly `launchpad_csrf` cookie. Set
+   `LAUNCHPAD_COOKIE_SECURE=true` when the browser accesses the API over HTTPS.
+   To switch to another provider later, set `LAUNCHPAD_AUTH_PROVIDER=oidc` and
+   configure the `LAUNCHPAD_OIDC_*` values; internal users stay keyed by issuer
+   and subject rather than provider-specific account IDs or email addresses.
 
 ## User and authorization operations
 
@@ -89,6 +122,8 @@ the configured identity provider and accepts through POST
 from the configured UserInfo endpoint. For Cognito, the app client must request
 `openid email` scopes. The UserInfo response's subject must match the verified
 access token and its email must be marked verified. Email is used only to match
-an invitation, never as the user identity. Automatic email delivery and browser/
-CLI login screens remain future work. Keep this API on localhost until those
-product and operational pieces are reviewed.
+an invitation, never as the user identity. A newly authenticated WorkOS user
+must still be provisioned or invited into Launchpad; WorkOS sign-in alone does
+not grant platform access. Automatic invitation email delivery remains future
+work. Keep this API on localhost until the frontend and operational deployment
+pieces are reviewed.

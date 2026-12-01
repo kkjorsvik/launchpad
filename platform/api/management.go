@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log"
 	"net/http"
 	"net/mail"
 	"strings"
@@ -119,6 +120,7 @@ func (h *Handler) listUsers(w http.ResponseWriter, r *http.Request) {
 	}
 	users, err := h.management.ListUsers(r.Context(), principal.UserID, h.organizationID)
 	if err != nil {
+		log.Printf("organization user listing failed")
 		writeManagementError(w, err)
 		return
 	}

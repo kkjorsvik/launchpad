@@ -89,7 +89,7 @@ func (store *Store) ListUsers(ctx context.Context, actorID domain.UserID, organi
 	if err := requireOrganizationAdmin(ctx, tx, actorID, organizationID, false); err != nil {
 		return nil, err
 	}
-	rows, err := tx.Query(ctx, `SELECT u.id, u.identity_issuer, u.identity_subject, u.status, u.created_at, u.email, u.email_verified_at,
+	rows, err := tx.Query(ctx, `SELECT u.id, u.identity_issuer, u.identity_subject, u.status, u.created_at, COALESCE(u.email, ''), u.email_verified_at,
 		m.id, m.organization_id, m.user_id, m.role, m.status, m.created_at
 		FROM users u JOIN organization_memberships m ON m.user_id=u.id
 		WHERE m.organization_id=$1 ORDER BY u.id`, organizationID)
@@ -377,7 +377,7 @@ func (store *Store) ListTeamUsers(ctx context.Context, actorID domain.UserID, or
 	if !teamExists {
 		return nil, domain.ErrNotFound
 	}
-	rows, err := tx.Query(ctx, `SELECT u.id, u.identity_issuer, u.identity_subject, u.status, u.created_at, u.email, u.email_verified_at,
+	rows, err := tx.Query(ctx, `SELECT u.id, u.identity_issuer, u.identity_subject, u.status, u.created_at, COALESCE(u.email, ''), u.email_verified_at,
 		m.id, m.team_id, m.user_id, m.role, m.status, m.created_at
 		FROM team_memberships m JOIN teams t ON t.id=m.team_id JOIN users u ON u.id=m.user_id
 		WHERE t.organization_id=$1 AND m.team_id=$2 ORDER BY u.id`, organizationID, teamID)
