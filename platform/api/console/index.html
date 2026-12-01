@@ -26,12 +26,19 @@
       <div class="page-heading">
         <div>
           <p class="eyebrow">Control plane</p>
-          <h1>Workspace</h1>
-          <p class="subtitle">Manage access to your Launchpad organization.</p>
+          <h1 id="workspace-title">Overview</h1>
+          <p id="workspace-subtitle" class="subtitle">Your organization, services, and delivery activity at a glance.</p>
         </div>
       </div>
 
       <div id="notice" class="notice" role="status" aria-live="polite" hidden></div>
+      <nav id="console-navigation" class="console-navigation" aria-label="Workspace sections" hidden>
+        <button class="nav-item is-active" type="button" aria-current="page" data-page="overview">Overview</button>
+        <button class="nav-item" type="button" data-page="catalog">Catalog</button>
+        <button class="nav-item" type="button" data-page="delivery">Delivery</button>
+        <button class="nav-item" type="button" data-page="organization">Organization</button>
+        <button class="nav-item" type="button" data-page="access">People & access</button>
+      </nav>
 
       <section id="login-view" class="panel welcome-panel" hidden>
         <div class="welcome-icon" aria-hidden="true">↗</div>
@@ -73,7 +80,7 @@
       </section>
 
       <section id="admin-view" hidden>
-        <div class="summary-grid">
+        <div class="summary-grid" data-console-page="overview">
           <article class="summary-card">
             <p class="summary-label">People</p>
             <p id="people-count" class="summary-value">—</p>
@@ -100,8 +107,14 @@
             <p class="summary-detail">Deployment targets</p>
           </article>
         </div>
+        <div class="overview-links" data-console-page="overview">
+          <button class="panel overview-link" type="button" data-open-page="catalog"><span class="overview-link-icon">▦</span><span><strong>Service catalog</strong><small>Browse services, releases, and deployment requests.</small></span><span aria-hidden="true">→</span></button>
+          <button class="panel overview-link" type="button" data-open-page="delivery"><span class="overview-link-icon">⇧</span><span><strong>Delivery setup</strong><small>Manage environments and deployment permissions.</small></span><span aria-hidden="true">→</span></button>
+          <button class="panel overview-link" type="button" data-open-page="organization"><span class="overview-link-icon">◉</span><span><strong>Organization</strong><small>Organize teams and projects.</small></span><span aria-hidden="true">→</span></button>
+          <button class="panel overview-link" type="button" data-open-page="access"><span class="overview-link-icon">♙</span><span><strong>People & access</strong><small>Manage members and invitations.</small></span><span aria-hidden="true">→</span></button>
+        </div>
 
-        <section class="panel section-panel">
+        <section class="panel section-panel" data-console-page="access">
           <div class="panel-heading">
             <div>
               <p class="eyebrow">Access</p>
@@ -136,7 +149,7 @@
           </div>
         </section>
 
-        <section class="panel section-panel">
+        <section class="panel section-panel" data-console-page="organization">
           <div class="panel-heading">
             <div>
               <p class="eyebrow">Organization</p>
@@ -164,7 +177,7 @@
           <p id="teams-empty" class="empty-state" hidden>No teams yet. Create a team to organize service ownership and access.</p>
         </section>
 
-        <section id="team-detail" class="panel section-panel" hidden>
+        <section id="team-detail" class="panel section-panel" data-console-page="organization" hidden>
           <div class="panel-heading">
             <div>
               <p class="eyebrow">Team membership</p>
@@ -197,7 +210,7 @@
           <p id="team-members-empty" class="empty-state" hidden>No members yet. Add an active organization member and assign an owner.</p>
         </section>
 
-        <section class="panel section-panel">
+        <section class="panel section-panel" data-console-page="organization">
           <div class="panel-heading">
             <div>
               <p class="eyebrow">Organization</p>
@@ -225,7 +238,7 @@
           <p id="projects-empty" class="empty-state" hidden>No projects yet. Create one to group related services.</p>
         </section>
 
-        <section class="panel section-panel">
+        <section class="panel section-panel" data-console-page="catalog">
           <div class="panel-heading">
             <div>
               <p class="eyebrow">Catalog</p>
@@ -267,7 +280,7 @@
           <p id="services-empty" class="empty-state" hidden>No services registered yet.</p>
         </section>
 
-        <section id="service-release-detail" class="panel section-panel" hidden>
+        <section id="service-release-detail" class="panel section-panel" data-console-page="catalog" hidden>
           <div class="panel-heading">
             <div>
               <p class="eyebrow">Immutable artifacts</p>
@@ -320,7 +333,7 @@
           <p id="deployment-requests-empty" class="empty-state" hidden>No deployment requests for this service.</p>
         </section>
 
-        <section class="panel section-panel">
+        <section class="panel section-panel" data-console-page="delivery">
           <div class="panel-heading">
             <div>
               <p class="eyebrow">Delivery configuration</p>
@@ -356,7 +369,7 @@
           <p id="environments-empty" class="empty-state" hidden>No environments configured yet.</p>
         </section>
 
-        <section id="environment-grant-detail" class="panel section-panel" hidden>
+        <section id="environment-grant-detail" class="panel section-panel" data-console-page="delivery" hidden>
           <div class="panel-heading">
             <div>
               <p class="eyebrow">Environment access</p>
@@ -397,7 +410,7 @@
           <p id="environment-grants-empty" class="empty-state" hidden>No access grants recorded for this environment.</p>
         </section>
 
-        <section class="panel section-panel">
+        <section class="panel section-panel" data-console-page="access">
           <div class="panel-heading">
             <div>
               <p class="eyebrow">Organization</p>
@@ -414,7 +427,7 @@
           <p id="people-empty" class="empty-state" hidden>No people found.</p>
         </section>
 
-        <section class="panel section-panel">
+        <section class="panel section-panel" data-console-page="access">
           <div class="panel-heading">
             <div>
               <p class="eyebrow">Onboarding</p>

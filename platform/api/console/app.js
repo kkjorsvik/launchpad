@@ -9,6 +9,31 @@ let selectedTeam = null;
 let selectedEnvironment = null;
 let selectedService = null;
 let deploymentIdempotencyKey = newDeploymentIdempotencyKey();
+let activeConsolePage = "overview";
+
+const consolePages = {
+  overview: ["Overview", "Your organization, services, and delivery activity at a glance."],
+  catalog: ["Service catalog", "Organize services, inspect releases, and review deployment requests."],
+  delivery: ["Delivery setup", "Configure environments and the capabilities that can use them."],
+  organization: ["Organization", "Group platform work into teams and projects."],
+  access: ["People & access", "Manage organization members, roles, and invitations."],
+};
+
+function showConsolePage(page) {
+  if (!Object.hasOwn(consolePages, page)) return;
+  activeConsolePage = page;
+  for (const element of document.querySelectorAll("[data-console-page]")) {
+    element.classList.toggle("page-inactive", element.dataset.consolePage !== page);
+  }
+  for (const button of document.querySelectorAll("#console-navigation [data-page]")) {
+    const selected = button.dataset.page === page;
+    button.classList.toggle("is-active", selected);
+    if (selected) button.setAttribute("aria-current", "page");
+    else button.removeAttribute("aria-current");
+  }
+  byId("workspace-title").textContent = consolePages[page][0];
+  byId("workspace-subtitle").textContent = consolePages[page][1];
+}
 
 function showView(id) {
   for (const viewId of views) byId(viewId).hidden = viewId !== id;
@@ -648,14 +673,18 @@ async function loadAdminView() {
     renderServices(Array.isArray(servicesResult) ? servicesResult : [], teams, projects, environments);
     renderEnvironments(environments);
     showView("admin-view");
+    byId("console-navigation").hidden = false;
+    showConsolePage(activeConsolePage);
     byId("account-actions").hidden = false;
   } catch (error) {
     if (error.status === 401) {
+      byId("console-navigation").hidden = true;
       showView("access-view");
       byId("account-actions").hidden = false;
       return;
     }
     if (error.status === 403) {
+      byId("console-navigation").hidden = true;
       showView("member-view");
       byId("account-actions").hidden = false;
       return;
@@ -893,4 +922,11 @@ byId("accept-form").addEventListener("submit", acceptInvitation);
 byId("copy-token").addEventListener("click", copyToken);
 byId("sign-out").addEventListener("click", signOut);
 byId("refresh").addEventListener("click", loadAdminView);
+byId("console-navigation").addEventListener("click", (event) => {
+  const button = event.target.closest("[data-page]");
+  if (button) showConsolePage(button.dataset.page);
+});
+document.querySelectorAll("[data-open-page]").forEach((button) => {
+  button.addEventListener("click", () => showConsolePage(button.dataset.openPage));
+});
 void initialize();
