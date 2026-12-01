@@ -27,8 +27,9 @@ does not start workers or perform cloud actions.
    go run ./cmd/launchpad-platform serve
    ```
 
-   Open `http://127.0.0.1:8766/auth/login`, sign in with the first Google
-   account, and copy `provider_subject` from the `/auth/session` response. Stop
+   Open `http://127.0.0.1:8766/auth/login?return_to=%2Fauth%2Fsession`, sign in
+   with the first Google account, and copy `provider_subject` from the
+   `/auth/session` response. Stop
    the API and put that value in `LAUNCHPAD_BOOTSTRAP_SUBJECT` in `.env`. This
    subject identifies the WorkOS user; email is not used as the account key.
 
@@ -45,8 +46,8 @@ does not start workers or perform cloud actions.
    first admin to the configured identity-provider issuer and subject; it does
    not create the identity provider or external account.
 
-5. Start the API again and open `http://127.0.0.1:8766/auth/login` to sign in.
-   The browser uses a sealed, HttpOnly session cookie. The callback validates
+5. Start the API again and open `http://127.0.0.1:8766/console/`. Sign in from
+   the console. The browser uses a sealed, HttpOnly session cookie. The callback validates
    OAuth state, exchanges the PKCE code, and redirects to `/auth/session`;
    expired access tokens are refreshed and the rotated cookie is saved. API
    clients can continue using an `Authorization: Bearer <access token>` header.
@@ -76,6 +77,11 @@ does not start workers or perform cloud actions.
    To switch to another provider later, set `LAUNCHPAD_AUTH_PROVIDER=oidc` and
    configure the `LAUNCHPAD_OIDC_*` values; internal users stay keyed by issuer
    and subject rather than provider-specific account IDs or email addresses.
+
+   The local console lists organization users and invitations. Organization
+   admins can create and revoke invitations there. A new invitation token is
+   shown once for private delivery; automatic email delivery is not configured.
+   Invitees sign in, paste their token into the console, and accept the invitation.
 
 ## User and authorization operations
 
@@ -125,5 +131,5 @@ access token and its email must be marked verified. Email is used only to match
 an invitation, never as the user identity. A newly authenticated WorkOS user
 must still be provisioned or invited into Launchpad; WorkOS sign-in alone does
 not grant platform access. Automatic invitation email delivery remains future
-work. Keep this API on localhost until the frontend and operational deployment
-pieces are reviewed.
+work. Keep the API and console on localhost until production session settings,
+network exposure, and operational deployment pieces are reviewed.

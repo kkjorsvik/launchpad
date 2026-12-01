@@ -4,9 +4,11 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/subtle"
+	"embed"
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log"
 	"net/http"
 	"net/mail"
@@ -17,6 +19,9 @@ import (
 	"github.com/kkjorsvik/launchpad/platform/domain"
 	workos "github.com/workos/workos-go/v10"
 )
+
+//go:embed console/index.html console/app.js console/styles.css
+var consoleFiles embed.FS
 
 const (
 	workOSSessionCookie = "launchpad_session"
@@ -38,6 +43,7 @@ type WorkOSAuthConfig struct {
 type authFlowState struct {
 	State        string `json:"state"`
 	CodeVerifier string `json:"code_verifier"`
+	ReturnTo     string `json:"return_to"`
 	IssuedAt     int64  `json:"issued_at"`
 }
 
@@ -176,8 +182,25 @@ func (auth *WorkOSAuthenticator) Wrap(next http.Handler) http.Handler {
 		writeJSON(w, http.StatusOK, map[string]any{"authenticated": true, "provider_subject": identity.Subject})
 	})))
 	mux.HandleFunc("POST /auth/logout", auth.logout)
+	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "/console/", http.StatusSeeOther)
+	})
+	mux.HandleFunc("GET /console", func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "/console/", http.StatusPermanentRedirect)
+	})
+	mux.Handle("GET /console/", http.HandlerFunc(auth.serveConsole))
 	mux.Handle("/", next)
 	return secureHeaders(auth.csrfProtection(mux))
+}
+
+func (auth *WorkOSAuthenticator) serveConsole(w http.ResponseWriter, r *http.Request) {
+	assets, err := fs.Sub(consoleFiles, "console")
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "console_unavailable")
+		return
+	}
+	w.Header().Set("Content-Security-Policy", "default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; connect-src 'self'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'")
+	http.StripPrefix("/console/", http.FileServer(http.FS(assets))).ServeHTTP(w, r)
 }
 
 func (auth *WorkOSAuthenticator) login(w http.ResponseWriter, r *http.Request) {
@@ -190,7 +213,7 @@ func (auth *WorkOSAuthenticator) login(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "authentication_unavailable")
 		return
 	}
-	flow := authFlowState{State: result.State, CodeVerifier: result.CodeVerifier, IssuedAt: time.Now().UTC().Unix()}
+	flow := authFlowState{State: result.State, CodeVerifier: result.CodeVerifier, ReturnTo: auth.loginReturnPath(r.URL.Query().Get("return_to")), IssuedAt: time.Now().UTC().Unix()}
 	sealed, err := workos.Seal(flow, auth.config.CookiePassword)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "authentication_unavailable")
@@ -251,7 +274,7 @@ func (auth *WorkOSAuthenticator) callback(w http.ResponseWriter, r *http.Request
 		Name: workOSCSRFCookie, Value: csrfValue, Path: "/", MaxAge: int(workOSSessionMaxAge.Seconds()),
 		HttpOnly: false, Secure: auth.config.CookieSecure, SameSite: http.SameSiteStrictMode,
 	})
-	http.Redirect(w, r, auth.config.BrowserOrigin+"/auth/session", http.StatusSeeOther)
+	http.Redirect(w, r, auth.config.BrowserOrigin+flow.ReturnTo, http.StatusSeeOther)
 }
 
 func (auth *WorkOSAuthenticator) logout(w http.ResponseWriter, r *http.Request) {
@@ -259,13 +282,27 @@ func (auth *WorkOSAuthenticator) logout(w http.ResponseWriter, r *http.Request) 
 	if cookie, err := r.Cookie(workOSSessionCookie); err == nil && cookie.Value != "" {
 		logoutURL, err := workos.NewSession(auth.client, cookie.Value, auth.config.CookiePassword, workos.WithSessionIssuer(auth.config.Issuer)).GetLogoutURL(r.Context(), redirectURI)
 		if err == nil && validWorkOSLogoutURL(logoutURL) {
-			auth.clearSession(w)
-			http.Redirect(w, r, logoutURL, http.StatusSeeOther)
+			auth.finishLogout(w, r, logoutURL)
 			return
 		}
 	}
+	auth.finishLogout(w, r, redirectURI)
+}
+
+func (auth *WorkOSAuthenticator) finishLogout(w http.ResponseWriter, r *http.Request, redirectURI string) {
 	auth.clearSession(w)
+	if strings.Contains(r.Header.Get("Accept"), "application/json") {
+		writeJSON(w, http.StatusOK, map[string]string{"redirect_url": redirectURI})
+		return
+	}
 	http.Redirect(w, r, redirectURI, http.StatusSeeOther)
+}
+
+func (auth *WorkOSAuthenticator) loginReturnPath(candidate string) string {
+	if candidate == "/auth/session" {
+		return candidate
+	}
+	return "/console/"
 }
 
 func (auth *WorkOSAuthenticator) csrfProtection(next http.Handler) http.Handler {
