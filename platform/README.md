@@ -86,18 +86,20 @@ one or more existing organization environments. The binding says which targets
 the service may use; it does not grant a user permission to deploy there. Admins
 manage environment grants separately. A service and its initial bindings are
 stored in one transaction.
-   Organization admins can create and revoke invitations, create teams, and
-   add active organization members to teams with owner, developer, or viewer
-   roles. They can suspend team membership as well. Every team must retain at
-   least one active owner. Admins can also create projects to group related
-   services and register services with an owning team and optional project.
-   Service registration creates catalog metadata only; it does not deploy
-   workloads. Admins can create named environments and set their future
-   deployment approval policy. This does not connect an AWS account or create
-   infrastructure. Project-level access is not separate from team roles. A new
-   invitation token is shown once for private delivery; automatic email
-   delivery is not configured. Invitees sign in, paste their token into the
-   console, and accept the invitation.
+
+Organization admins can create and revoke invitations, create teams, and add
+active organization members to teams with owner, developer, or viewer roles.
+They can suspend team membership as well. Every team must retain at least one
+active owner. Admins can also create projects to group related services and
+register services with an owning team and optional project. Service registration
+creates catalog metadata only; it does not deploy workloads. Admins can create
+named environments, set their future deployment approval policy, and manage
+user/team capability grants from the console. Grant changes are audited and
+take effect on the user's next API request. This does not connect an AWS account
+or create infrastructure. Project-level access is not separate from team roles.
+A new invitation token is shown once for private delivery; automatic email
+delivery is not configured. Invitees sign in, paste their token into the
+console, and accept the invitation.
 
 ## User and authorization operations
 
