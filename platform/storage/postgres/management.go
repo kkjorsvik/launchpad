@@ -89,7 +89,7 @@ func (store *Store) ListUsers(ctx context.Context, actorID domain.UserID, organi
 	if err := requireOrganizationAdmin(ctx, tx, actorID, organizationID, false); err != nil {
 		return nil, err
 	}
-	rows, err := tx.Query(ctx, `SELECT u.id, u.identity_issuer, u.identity_subject, u.status, u.created_at,
+	rows, err := tx.Query(ctx, `SELECT u.id, u.identity_issuer, u.identity_subject, u.status, u.created_at, u.email, u.email_verified_at,
 		m.id, m.organization_id, m.user_id, m.role, m.status, m.created_at
 		FROM users u JOIN organization_memberships m ON m.user_id=u.id
 		WHERE m.organization_id=$1 ORDER BY u.id`, organizationID)
@@ -101,7 +101,7 @@ func (store *Store) ListUsers(ctx context.Context, actorID domain.UserID, organi
 	for rows.Next() {
 		var item domain.OrganizationUser
 		var userStatus, role, membershipStatus string
-		if err := rows.Scan(&item.User.ID, &item.User.IdentityIssuer, &item.User.IdentitySubject, &userStatus, &item.User.CreatedAt,
+		if err := rows.Scan(&item.User.ID, &item.User.IdentityIssuer, &item.User.IdentitySubject, &userStatus, &item.User.CreatedAt, &item.User.Email, &item.User.EmailVerifiedAt,
 			&item.Membership.ID, &item.Membership.OrganizationID, &item.Membership.UserID, &role, &membershipStatus, &item.Membership.CreatedAt); err != nil {
 			return nil, fmt.Errorf("scan organization user: %w", err)
 		}
@@ -133,8 +133,8 @@ func (store *Store) ProvisionUser(ctx context.Context, actorID domain.UserID, or
 	now := time.Now().UTC()
 	var user domain.User
 	var status string
-	err = tx.QueryRow(ctx, `SELECT id, status, created_at FROM users WHERE identity_issuer=$1 AND identity_subject=$2 FOR UPDATE`, issuer, subject).
-		Scan(&user.ID, &status, &user.CreatedAt)
+	err = tx.QueryRow(ctx, `SELECT id, status, created_at, email, email_verified_at FROM users WHERE identity_issuer=$1 AND identity_subject=$2 FOR UPDATE`, issuer, subject).
+		Scan(&user.ID, &status, &user.CreatedAt, &user.Email, &user.EmailVerifiedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		id, idErr := newID("usr")
 		if idErr != nil {
@@ -377,7 +377,7 @@ func (store *Store) ListTeamUsers(ctx context.Context, actorID domain.UserID, or
 	if !teamExists {
 		return nil, domain.ErrNotFound
 	}
-	rows, err := tx.Query(ctx, `SELECT u.id, u.identity_issuer, u.identity_subject, u.status, u.created_at,
+	rows, err := tx.Query(ctx, `SELECT u.id, u.identity_issuer, u.identity_subject, u.status, u.created_at, u.email, u.email_verified_at,
 		m.id, m.team_id, m.user_id, m.role, m.status, m.created_at
 		FROM team_memberships m JOIN teams t ON t.id=m.team_id JOIN users u ON u.id=m.user_id
 		WHERE t.organization_id=$1 AND m.team_id=$2 ORDER BY u.id`, organizationID, teamID)
@@ -389,7 +389,7 @@ func (store *Store) ListTeamUsers(ctx context.Context, actorID domain.UserID, or
 	for rows.Next() {
 		var item domain.TeamUser
 		var userStatus, role, membershipStatus string
-		if err := rows.Scan(&item.User.ID, &item.User.IdentityIssuer, &item.User.IdentitySubject, &userStatus, &item.User.CreatedAt,
+		if err := rows.Scan(&item.User.ID, &item.User.IdentityIssuer, &item.User.IdentitySubject, &userStatus, &item.User.CreatedAt, &item.User.Email, &item.User.EmailVerifiedAt,
 			&item.Membership.ID, &item.Membership.TeamID, &item.Membership.UserID, &role, &membershipStatus, &item.Membership.CreatedAt); err != nil {
 			return nil, fmt.Errorf("scan team member: %w", err)
 		}
