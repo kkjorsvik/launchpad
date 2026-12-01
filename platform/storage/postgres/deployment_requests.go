@@ -26,9 +26,11 @@ func (store *Store) ListDeploymentRequests(ctx context.Context, organizationID d
 	}
 	rows, err := tx.Query(ctx, `SELECT dr.id, dr.service_id, dr.environment_id, dr.release_id, dr.requested_by, dr.idempotency_key, dr.created_at,
 		e.id, e.organization_id, e.slug, e.name, e.approval_policy, e.created_at,
-		a.id, a.decision, a.decided_by, a.decided_at
+		a.id, a.decision, a.decided_by, a.decided_at,
+		j.id, j.status, j.attempt_count, j.idempotency_key, j.created_at, j.updated_at
 		FROM deployment_requests dr JOIN environments e ON e.id=dr.environment_id
 		LEFT JOIN approvals a ON a.request_id=dr.id
+		LEFT JOIN jobs j ON j.organization_id=dr.organization_id AND j.request_id=dr.id
 		WHERE dr.organization_id=$1 AND dr.service_id=$2 ORDER BY dr.created_at DESC, dr.id`, organizationID, serviceID)
 	if err != nil {
 		return nil, fmt.Errorf("list deployment requests: %w", err)
@@ -39,16 +41,24 @@ func (store *Store) ListDeploymentRequests(ctx context.Context, organizationID d
 		var summary domain.DeploymentRequestSummary
 		var approvalID, approvalDecision, approvalDecidedBy *string
 		var approvalDecidedAt *time.Time
+		var jobID, jobStatus, jobIdempotencyKey *string
+		var jobAttemptCount *int32
+		var jobCreatedAt, jobUpdatedAt *time.Time
 		if err := rows.Scan(&summary.Request.ID, &summary.Request.ServiceID, &summary.Request.EnvironmentID, &summary.Request.ReleaseID,
 			&summary.Request.RequestedBy, &summary.Request.IdempotencyKey, &summary.Request.CreatedAt,
 			&summary.Environment.ID, &summary.Environment.OrganizationID, &summary.Environment.Slug, &summary.Environment.Name,
 			&summary.Environment.ApprovalPolicy, &summary.Environment.CreatedAt,
-			&approvalID, &approvalDecision, &approvalDecidedBy, &approvalDecidedAt); err != nil {
+			&approvalID, &approvalDecision, &approvalDecidedBy, &approvalDecidedAt,
+			&jobID, &jobStatus, &jobAttemptCount, &jobIdempotencyKey, &jobCreatedAt, &jobUpdatedAt); err != nil {
 			return nil, fmt.Errorf("scan deployment request: %w", err)
 		}
 		if approvalID != nil && approvalDecision != nil && approvalDecidedBy != nil && approvalDecidedAt != nil {
 			summary.Approval = &domain.Approval{ID: domain.ApprovalID(*approvalID), RequestID: summary.Request.ID,
 				Decision: domain.ApprovalDecision(*approvalDecision), DecidedBy: domain.UserID(*approvalDecidedBy), DecidedAt: *approvalDecidedAt}
+		}
+		if jobID != nil && jobStatus != nil && jobAttemptCount != nil && jobIdempotencyKey != nil && jobCreatedAt != nil && jobUpdatedAt != nil {
+			summary.Job = &domain.Job{ID: domain.JobID(*jobID), RequestID: summary.Request.ID, Status: domain.JobStatus(*jobStatus),
+				AttemptCount: uint32(*jobAttemptCount), IdempotencyKey: *jobIdempotencyKey, CreatedAt: *jobCreatedAt, UpdatedAt: *jobUpdatedAt}
 		}
 		requests = append(requests, summary)
 	}
@@ -104,6 +114,15 @@ func (store *Store) CreateDeploymentRequest(ctx context.Context, actorID domain.
 		requested_by, idempotency_key, created_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`, request.ID, organizationID,
 		serviceID, environmentID, releaseID, actorID, idempotencyKey, now); err != nil {
 		return domain.DeploymentRequest{}, false, translateConstraintError(err)
+	}
+	var approvalPolicy domain.DeploymentApprovalPolicy
+	if err := tx.QueryRow(ctx, `SELECT approval_policy FROM environments WHERE id=$1 AND organization_id=$2`, environmentID, organizationID).Scan(&approvalPolicy); err != nil {
+		return domain.DeploymentRequest{}, false, fmt.Errorf("load deployment request approval policy: %w", err)
+	}
+	if approvalPolicy == domain.ApprovalNotRequired {
+		if _, err := queueDeploymentJob(ctx, tx, actorID, organizationID, request, now); err != nil {
+			return domain.DeploymentRequest{}, false, err
+		}
 	}
 	if err := insertAudit(ctx, tx, organizationID, actorID, "deployment.request.create", "deployment_request", string(request.ID), now); err != nil {
 		return domain.DeploymentRequest{}, false, err
