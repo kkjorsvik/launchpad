@@ -15,6 +15,7 @@ type (
 	EnvironmentID        string
 	ServiceEnvironmentID string
 	EnvironmentGrantID   string
+	InvitationID         string
 	ReleaseID            string
 	DeploymentRequestID  string
 	ApprovalID           string
@@ -74,6 +75,8 @@ type User struct {
 	ID              UserID
 	IdentityIssuer  string
 	IdentitySubject string
+	Email           string
+	EmailVerifiedAt *time.Time
 	Status          UserStatus
 	CreatedAt       time.Time
 }
@@ -112,6 +115,30 @@ type Membership struct {
 type TeamUser struct {
 	User       User
 	Membership Membership
+}
+
+type Invitation struct {
+	ID               InvitationID
+	OrganizationID   OrganizationID
+	Email            string
+	OrganizationRole OrganizationRole
+	TeamID           *TeamID
+	TeamRole         *TeamRole
+	CreatedBy        UserID
+	CreatedAt        time.Time
+	ExpiresAt        time.Time
+	AcceptedAt       *time.Time
+	AcceptedBy       *UserID
+	RevokedAt        *time.Time
+}
+
+// VerifiedExternalIdentity is returned only after signature/issuer/audience
+// verification and an identity-provider check that the email is verified.
+// Email is an invitation attribute, never an account identity key.
+type VerifiedExternalIdentity struct {
+	Issuer  string
+	Subject string
+	Email   string
 }
 
 type Project struct {

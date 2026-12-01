@@ -1,9 +1,9 @@
 # Go platform backend
 
 This is the authenticated platform API and local PostgreSQL store. It currently
-provides the existing read API plus user, team, membership, and environment-grant
-administration. Deployment requests remain read-only; this backend does not start
-workers or perform cloud actions.
+provides the existing read API plus user, team, membership, environment-grant,
+and invitation administration. Deployment requests remain read-only; this backend
+does not start workers or perform cloud actions.
 
 ## Local setup
 
@@ -72,6 +72,8 @@ The authenticated management routes are:
 | `GET /v1/teams/{teamID}/members`, `PUT /v1/teams/{teamID}/members/{userID}` | Team owner or organization admin |
 | `GET/POST /v1/environments/{environmentID}/grants` | Organization admin |
 | `DELETE /v1/environments/{environmentID}/grants/{grantID}` | Organization admin |
+| `GET/POST /v1/invitations`, `DELETE /v1/invitations/{invitationID}` | Organization admin |
+| `POST /v1/invitations/accept` | Signed-in person with verified invited email |
 
 `POST /v1/users` accepts `{"subject":"<OIDC subject>","organization_role":"member"}`.
 `PUT` membership routes accept the role and status fields documented by their
@@ -79,7 +81,14 @@ names. The team membership route accepts `{"role":"developer","status":"active"}
 Environment grant creation accepts exactly one of `user_id` or `team_id` plus a
 capability such as `deployment.request` or `logs.read`.
 
-User provisioning currently requires the OIDC subject to be supplied by an
-organization admin. Invitation delivery/acceptance and browser/CLI login flows
-are not implemented yet. Keep this API on localhost until those product and
-operational pieces are built and reviewed.
+Organization admins can provision a known OIDC subject directly or create a
+seven-day invitation from POST `/v1/invitations`; the raw acceptance token is
+returned once for secure delivery to the invited person. The person signs in with
+the configured identity provider and accepts through POST
+`/v1/invitations/accept` using a valid access token with verified email available
+from the configured UserInfo endpoint. For Cognito, the app client must request
+`openid email` scopes. The UserInfo response's subject must match the verified
+access token and its email must be marked verified. Email is used only to match
+an invitation, never as the user identity. Automatic email delivery and browser/
+CLI login screens remain future work. Keep this API on localhost until those
+product and operational pieces are reviewed.

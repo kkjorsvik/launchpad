@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"net/mail"
 	"strings"
 	"time"
 
@@ -24,6 +25,10 @@ type ManagementRepository interface {
 	ListEnvironmentGrants(context.Context, domain.UserID, domain.OrganizationID, domain.EnvironmentID) ([]domain.EnvironmentGrant, error)
 	CreateEnvironmentGrant(context.Context, domain.UserID, domain.OrganizationID, domain.EnvironmentID, domain.GrantPrincipal, domain.Capability) (domain.EnvironmentGrant, error)
 	RevokeEnvironmentGrant(context.Context, domain.UserID, domain.OrganizationID, domain.EnvironmentID, domain.EnvironmentGrantID) error
+	ListInvitations(context.Context, domain.UserID, domain.OrganizationID) ([]domain.Invitation, error)
+	CreateInvitation(context.Context, domain.UserID, domain.OrganizationID, string, domain.OrganizationRole, *domain.TeamID, *domain.TeamRole) (domain.Invitation, string, error)
+	RevokeInvitation(context.Context, domain.UserID, domain.OrganizationID, domain.InvitationID) error
+	AcceptInvitation(context.Context, domain.OrganizationID, domain.VerifiedExternalIdentity, string) (domain.User, error)
 }
 
 type identityIssuer interface {
@@ -32,6 +37,7 @@ type identityIssuer interface {
 
 type managedUserResponse struct {
 	ID               domain.UserID           `json:"id"`
+	Email            string                  `json:"email,omitempty"`
 	Status           domain.UserStatus       `json:"status"`
 	OrganizationRole domain.OrganizationRole `json:"organization_role"`
 	MembershipStatus domain.MembershipStatus `json:"membership_status"`
@@ -46,6 +52,7 @@ type teamResponse struct {
 
 type teamMemberResponse struct {
 	UserID           domain.UserID           `json:"user_id"`
+	Email            string                  `json:"email,omitempty"`
 	Status           domain.UserStatus       `json:"user_status"`
 	Role             domain.TeamRole         `json:"role"`
 	MembershipStatus domain.MembershipStatus `json:"membership_status"`
@@ -67,6 +74,20 @@ type grantPrincipalResponse struct {
 	TeamID domain.TeamID             `json:"team_id,omitempty"`
 }
 
+type invitationResponse struct {
+	ID               domain.InvitationID     `json:"id"`
+	Email            string                  `json:"email"`
+	OrganizationRole domain.OrganizationRole `json:"organization_role"`
+	TeamID           *domain.TeamID          `json:"team_id,omitempty"`
+	TeamRole         *domain.TeamRole        `json:"team_role,omitempty"`
+	CreatedBy        domain.UserID           `json:"created_by"`
+	CreatedAt        string                  `json:"created_at"`
+	ExpiresAt        string                  `json:"expires_at"`
+	AcceptedAt       *string                 `json:"accepted_at,omitempty"`
+	RevokedAt        *string                 `json:"revoked_at,omitempty"`
+	Status           string                  `json:"status"`
+}
+
 func (h *Handler) registerManagementRoutes(mux *http.ServeMux, authenticator Authenticator) {
 	mux.Handle("GET /v1/users", RequireAuthentication(authenticator, http.HandlerFunc(h.listUsers)))
 	mux.Handle("POST /v1/users", RequireAuthentication(authenticator, http.HandlerFunc(h.provisionUser)))
@@ -79,6 +100,16 @@ func (h *Handler) registerManagementRoutes(mux *http.ServeMux, authenticator Aut
 	mux.Handle("GET /v1/environments/{environmentID}/grants", RequireAuthentication(authenticator, http.HandlerFunc(h.listEnvironmentGrants)))
 	mux.Handle("POST /v1/environments/{environmentID}/grants", RequireAuthentication(authenticator, http.HandlerFunc(h.createEnvironmentGrant)))
 	mux.Handle("DELETE /v1/environments/{environmentID}/grants/{grantID}", RequireAuthentication(authenticator, http.HandlerFunc(h.revokeEnvironmentGrant)))
+	mux.Handle("GET /v1/invitations", RequireAuthentication(authenticator, http.HandlerFunc(h.listInvitations)))
+	mux.Handle("POST /v1/invitations", RequireAuthentication(authenticator, http.HandlerFunc(h.createInvitation)))
+	mux.Handle("DELETE /v1/invitations/{invitationID}", RequireAuthentication(authenticator, http.HandlerFunc(h.revokeInvitation)))
+	if externalAuthenticator, ok := authenticator.(ExternalAuthenticator); ok {
+		mux.Handle("POST /v1/invitations/accept", RequireExternalAuthentication(externalAuthenticator, http.HandlerFunc(h.acceptInvitation)))
+	} else {
+		mux.HandleFunc("POST /v1/invitations/accept", func(w http.ResponseWriter, _ *http.Request) {
+			writeError(w, http.StatusServiceUnavailable, "authentication_unavailable")
+		})
+	}
 }
 
 func (h *Handler) listUsers(w http.ResponseWriter, r *http.Request) {
@@ -93,7 +124,7 @@ func (h *Handler) listUsers(w http.ResponseWriter, r *http.Request) {
 	}
 	response := make([]managedUserResponse, 0, len(users))
 	for _, item := range users {
-		response = append(response, managedUserResponse{ID: item.User.ID, Status: item.User.Status,
+		response = append(response, managedUserResponse{ID: item.User.ID, Email: item.User.Email, Status: item.User.Status,
 			OrganizationRole: item.Membership.Role, MembershipStatus: item.Membership.Status,
 			CreatedAt: item.User.CreatedAt.UTC().Format(time.RFC3339Nano)})
 	}
@@ -127,7 +158,7 @@ func (h *Handler) provisionUser(w http.ResponseWriter, r *http.Request) {
 		writeManagementError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusCreated, managedUserResponse{ID: user.ID, Status: user.Status, OrganizationRole: role,
+	writeJSON(w, http.StatusCreated, managedUserResponse{ID: user.ID, Email: user.Email, Status: user.Status, OrganizationRole: role,
 		MembershipStatus: domain.MembershipActive, CreatedAt: user.CreatedAt.UTC().Format(time.RFC3339Nano)})
 }
 
@@ -246,7 +277,7 @@ func (h *Handler) listTeamUsers(w http.ResponseWriter, r *http.Request) {
 	}
 	response := make([]teamMemberResponse, 0, len(users))
 	for _, item := range users {
-		response = append(response, teamMemberResponse{UserID: item.User.ID, Status: item.User.Status,
+		response = append(response, teamMemberResponse{UserID: item.User.ID, Email: item.User.Email, Status: item.User.Status,
 			Role: item.Membership.Role, MembershipStatus: item.Membership.Status})
 	}
 	writeJSON(w, http.StatusOK, response)
@@ -349,6 +380,113 @@ func (h *Handler) revokeEnvironmentGrant(w http.ResponseWriter, r *http.Request)
 	w.WriteHeader(http.StatusNoContent)
 }
 
+func (h *Handler) listInvitations(w http.ResponseWriter, r *http.Request) {
+	principal, _, ok := h.authorizedSnapshot(w, r, domain.AuthorizationRequest{Capability: domain.CapabilityManageOrganization})
+	if !ok {
+		return
+	}
+	invitations, err := h.management.ListInvitations(r.Context(), principal.UserID, h.organizationID)
+	if err != nil {
+		writeManagementError(w, err)
+		return
+	}
+	response := make([]invitationResponse, 0, len(invitations))
+	for _, invitation := range invitations {
+		response = append(response, formatInvitation(invitation))
+	}
+	writeJSON(w, http.StatusOK, response)
+}
+
+func (h *Handler) createInvitation(w http.ResponseWriter, r *http.Request) {
+	principal, _, ok := h.authorizedSnapshot(w, r, domain.AuthorizationRequest{Capability: domain.CapabilityManageOrganization})
+	if !ok {
+		return
+	}
+	var input struct {
+		Email            string          `json:"email"`
+		OrganizationRole string          `json:"organization_role"`
+		TeamID           domain.TeamID   `json:"team_id"`
+		TeamRole         domain.TeamRole `json:"team_role"`
+	}
+	if !decodeJSONBody(w, r, &input) {
+		return
+	}
+	email := strings.TrimSpace(input.Email)
+	address, err := mail.ParseAddress(email)
+	if err != nil || address.Address != email || len(email) > 320 {
+		writeError(w, http.StatusBadRequest, "invalid_invitation")
+		return
+	}
+	role := domain.OrganizationRole(input.OrganizationRole)
+	if role == "" {
+		role = domain.OrganizationMember
+	}
+	if role != domain.OrganizationAdmin && role != domain.OrganizationMember {
+		writeError(w, http.StatusBadRequest, "invalid_invitation")
+		return
+	}
+	var teamID *domain.TeamID
+	var teamRole *domain.TeamRole
+	if input.TeamID != "" && input.TeamRole != "" {
+		if input.TeamRole != domain.TeamOwner && input.TeamRole != domain.TeamDeveloper && input.TeamRole != domain.TeamViewer {
+			writeError(w, http.StatusBadRequest, "invalid_invitation")
+			return
+		}
+		teamID, teamRole = &input.TeamID, &input.TeamRole
+	} else if input.TeamID != "" || input.TeamRole != "" {
+		writeError(w, http.StatusBadRequest, "invalid_invitation")
+		return
+	}
+	invitation, token, err := h.management.CreateInvitation(r.Context(), principal.UserID, h.organizationID, email, role, teamID, teamRole)
+	if err != nil {
+		writeManagementError(w, err)
+		return
+	}
+	response := formatInvitation(invitation)
+	writeJSON(w, http.StatusCreated, map[string]any{"invitation": response, "acceptance_token": token})
+}
+
+func (h *Handler) revokeInvitation(w http.ResponseWriter, r *http.Request) {
+	principal, _, ok := h.authorizedSnapshot(w, r, domain.AuthorizationRequest{Capability: domain.CapabilityManageOrganization})
+	if !ok {
+		return
+	}
+	invitationID := domain.InvitationID(r.PathValue("invitationID"))
+	if invitationID == "" {
+		writeError(w, http.StatusNotFound, "not_found")
+		return
+	}
+	if err := h.management.RevokeInvitation(r.Context(), principal.UserID, h.organizationID, invitationID); err != nil {
+		writeManagementError(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (h *Handler) acceptInvitation(w http.ResponseWriter, r *http.Request) {
+	identity, ok := externalIdentityFromContext(r.Context())
+	if !ok {
+		writeError(w, http.StatusUnauthorized, "authentication_required")
+		return
+	}
+	var input struct {
+		Token string `json:"token"`
+	}
+	if !decodeJSONBody(w, r, &input) {
+		return
+	}
+	if input.Token == "" {
+		writeError(w, http.StatusBadRequest, "invalid_invitation")
+		return
+	}
+	user, err := h.management.AcceptInvitation(r.Context(), h.organizationID, identity, input.Token)
+	if err != nil {
+		writeManagementError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"user_id": user.ID, "status": user.Status, "organization_id": h.organizationID})
+}
+
 func formatEnvironmentGrant(grant domain.EnvironmentGrant) environmentGrantResponse {
 	response := environmentGrantResponse{ID: grant.ID, EnvironmentID: grant.EnvironmentID,
 		Principal:  grantPrincipalResponse{Kind: grant.Principal.Kind, UserID: grant.Principal.UserID, TeamID: grant.Principal.TeamID},
@@ -356,6 +494,25 @@ func formatEnvironmentGrant(grant domain.EnvironmentGrant) environmentGrantRespo
 	if grant.RevokedAt != nil {
 		revokedAt := grant.RevokedAt.UTC().Format(time.RFC3339Nano)
 		response.RevokedAt = &revokedAt
+	}
+	return response
+}
+
+func formatInvitation(invitation domain.Invitation) invitationResponse {
+	response := invitationResponse{ID: invitation.ID, Email: invitation.Email, OrganizationRole: invitation.OrganizationRole,
+		TeamID: invitation.TeamID, TeamRole: invitation.TeamRole, CreatedBy: invitation.CreatedBy,
+		CreatedAt: invitation.CreatedAt.UTC().Format(time.RFC3339Nano), ExpiresAt: invitation.ExpiresAt.UTC().Format(time.RFC3339Nano)}
+	switch {
+	case invitation.AcceptedAt != nil:
+		acceptedAt := invitation.AcceptedAt.UTC().Format(time.RFC3339Nano)
+		response.AcceptedAt, response.Status = &acceptedAt, "accepted"
+	case invitation.RevokedAt != nil:
+		revokedAt := invitation.RevokedAt.UTC().Format(time.RFC3339Nano)
+		response.RevokedAt, response.Status = &revokedAt, "revoked"
+	case time.Now().After(invitation.ExpiresAt):
+		response.Status = "expired"
+	default:
+		response.Status = "pending"
 	}
 	return response
 }
@@ -418,6 +575,8 @@ func writeManagementError(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusConflict, "last_active_team_owner")
 	case errors.Is(err, domain.ErrConflict):
 		writeError(w, http.StatusConflict, "conflict")
+	case errors.Is(err, domain.ErrInvalidInvitation):
+		writeError(w, http.StatusBadRequest, "invalid_invitation")
 	default:
 		writeError(w, http.StatusInternalServerError, "internal_error")
 	}

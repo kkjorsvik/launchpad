@@ -118,7 +118,11 @@ func serve() error {
 	if err != nil {
 		return err
 	}
-	authenticator, err := api.NewOIDCAuthenticator(rootCtx, api.OIDCConfig{Issuer: issuer, Audience: audience, JWKSURL: jwksURL}, store)
+	userInfoURL, err := requiredEnv("LAUNCHPAD_OIDC_USERINFO_URL")
+	if err != nil {
+		return err
+	}
+	authenticator, err := api.NewOIDCAuthenticator(rootCtx, api.OIDCConfig{Issuer: issuer, Audience: audience, JWKSURL: jwksURL, UserInfoURL: userInfoURL}, store)
 	if err != nil {
 		return err
 	}
