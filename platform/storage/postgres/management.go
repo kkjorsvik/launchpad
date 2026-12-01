@@ -26,6 +26,8 @@ type UserManagement interface {
 	ListProjects(context.Context, domain.UserID, domain.OrganizationID) ([]domain.Project, error)
 	CreateProject(context.Context, domain.UserID, domain.OrganizationID, string, string) (domain.Project, error)
 	CreateService(context.Context, domain.UserID, domain.OrganizationID, domain.TeamID, *domain.ProjectID, string, string) (domain.Service, error)
+	ListEnvironments(context.Context, domain.UserID, domain.OrganizationID) ([]domain.Environment, error)
+	CreateEnvironment(context.Context, domain.UserID, domain.OrganizationID, string, string, domain.DeploymentApprovalPolicy) (domain.Environment, error)
 	ListEnvironmentGrants(context.Context, domain.UserID, domain.OrganizationID, domain.EnvironmentID) ([]domain.EnvironmentGrant, error)
 	CreateEnvironmentGrant(context.Context, domain.UserID, domain.OrganizationID, domain.EnvironmentID, domain.GrantPrincipal, domain.Capability) (domain.EnvironmentGrant, error)
 	RevokeEnvironmentGrant(context.Context, domain.UserID, domain.OrganizationID, domain.EnvironmentID, domain.EnvironmentGrantID) error

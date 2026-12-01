@@ -59,7 +59,7 @@ h3 { margin: 0; font-size: 15px; }
 .panel-heading { display: flex; justify-content: space-between; align-items: center; gap: 16px; margin-bottom: 12px; }
 .section-panel { margin-top: 22px; }
 
-.summary-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; }
+.summary-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 16px; }
 .summary-card { min-height: 138px; padding: 20px 22px; }
 .summary-label { margin: 0; color: var(--muted); font-size: 13px; font-weight: 600; }
 .summary-value { margin: 12px 0 2px; font-size: 30px; font-weight: 700; letter-spacing: -.04em; }
@@ -77,6 +77,7 @@ h3 { margin: 0; font-size: 15px; }
 
 .invite-form { display: grid; grid-template-columns: minmax(180px, 1.6fr) minmax(150px, .8fr) auto; align-items: end; gap: 14px; margin-top: 22px; }
 #service-form { grid-template-columns: repeat(4, minmax(130px, 1fr)) auto; }
+#environment-form { grid-template-columns: minmax(150px, 1fr) minmax(150px, 1fr) minmax(250px, 1.5fr) auto; }
 .field { display: grid; gap: 7px; }
 label { color: #344054; font-size: 12px; font-weight: 650; }
 input, select, textarea { width: 100%; min-height: 42px; padding: 10px 12px; color: var(--ink); background: #fff; border: 1px solid #d0d5dd; border-radius: 8px; outline: none; }
@@ -128,6 +129,7 @@ td:last-child, th:last-child { text-align: right; }
   .welcome-panel { padding: 24px 19px; gap: 14px; }
   .invite-form { grid-template-columns: 1fr; }
   #service-form { grid-template-columns: 1fr; }
+  #environment-form { grid-template-columns: 1fr; }
   .team-form, .team-member-form { grid-template-columns: 1fr; }
   .invite-submit { justify-self: start; }
   .token-heading { align-items: flex-start; flex-direction: column; }
@@ -136,4 +138,5 @@ td:last-child, th:last-child { text-align: right; }
 
 @media (min-width: 701px) and (max-width: 900px) {
   #service-form { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  #environment-form { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }

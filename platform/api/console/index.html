@@ -94,6 +94,11 @@
             <p id="project-count" class="summary-value">—</p>
             <p class="summary-detail">Organization projects</p>
           </article>
+          <article class="summary-card">
+            <p class="summary-label">Environments</p>
+            <p id="environment-count" class="summary-value">—</p>
+            <p class="summary-detail">Deployment targets</p>
+          </article>
         </div>
 
         <section class="panel section-panel">
@@ -255,6 +260,42 @@
             </table>
           </div>
           <p id="services-empty" class="empty-state" hidden>No services registered yet.</p>
+        </section>
+
+        <section class="panel section-panel">
+          <div class="panel-heading">
+            <div>
+              <p class="eyebrow">Delivery configuration</p>
+              <h2>Environments</h2>
+            </div>
+          </div>
+          <p class="muted">Environments are named targets such as dev, staging, and production. This records Launchpad metadata and an approval policy only; cloud connections and deployments are separate follow-on work.</p>
+          <form id="environment-form" class="invite-form">
+            <div class="field">
+              <label for="environment-name">Environment name</label>
+              <input id="environment-name" name="name" maxlength="120" placeholder="Production" required>
+            </div>
+            <div class="field">
+              <label for="environment-slug">Environment slug</label>
+              <input id="environment-slug" name="slug" maxlength="63" pattern="[a-z0-9]([a-z0-9-]*[a-z0-9])?" placeholder="production" required>
+            </div>
+            <div class="field">
+              <label for="environment-policy">Deployment approval policy</label>
+              <select id="environment-policy" name="approval_policy" required>
+                <option value="required_by_different_user">Require approval from another person</option>
+                <option value="required">Require approval</option>
+                <option value="not_required">No approval required</option>
+              </select>
+            </div>
+            <button class="button button-primary invite-submit" type="submit">Create environment</button>
+          </form>
+          <div class="table-wrap team-table">
+            <table>
+              <thead><tr><th>Name</th><th>Slug</th><th>Approval policy</th></tr></thead>
+              <tbody id="environment-rows"></tbody>
+            </table>
+          </div>
+          <p id="environments-empty" class="empty-state" hidden>No environments configured yet.</p>
         </section>
 
         <section class="panel section-panel">

@@ -26,6 +26,8 @@ type ManagementRepository interface {
 	ListProjects(context.Context, domain.UserID, domain.OrganizationID) ([]domain.Project, error)
 	CreateProject(context.Context, domain.UserID, domain.OrganizationID, string, string) (domain.Project, error)
 	CreateService(context.Context, domain.UserID, domain.OrganizationID, domain.TeamID, *domain.ProjectID, string, string) (domain.Service, error)
+	ListEnvironments(context.Context, domain.UserID, domain.OrganizationID) ([]domain.Environment, error)
+	CreateEnvironment(context.Context, domain.UserID, domain.OrganizationID, string, string, domain.DeploymentApprovalPolicy) (domain.Environment, error)
 	ListEnvironmentGrants(context.Context, domain.UserID, domain.OrganizationID, domain.EnvironmentID) ([]domain.EnvironmentGrant, error)
 	CreateEnvironmentGrant(context.Context, domain.UserID, domain.OrganizationID, domain.EnvironmentID, domain.GrantPrincipal, domain.Capability) (domain.EnvironmentGrant, error)
 	RevokeEnvironmentGrant(context.Context, domain.UserID, domain.OrganizationID, domain.EnvironmentID, domain.EnvironmentGrantID) error
@@ -66,6 +68,13 @@ type serviceResponse struct {
 	Name         string            `json:"name"`
 	OwningTeamID domain.TeamID     `json:"owning_team_id"`
 	ProjectID    *domain.ProjectID `json:"project_id,omitempty"`
+}
+
+type environmentResponse struct {
+	ID             domain.EnvironmentID            `json:"id"`
+	Slug           string                          `json:"slug"`
+	Name           string                          `json:"name"`
+	ApprovalPolicy domain.DeploymentApprovalPolicy `json:"approval_policy"`
 }
 
 type teamMemberResponse struct {
@@ -116,6 +125,8 @@ func (h *Handler) registerManagementRoutes(mux *http.ServeMux, authenticator Aut
 	mux.Handle("GET /v1/teams/{teamID}/members", RequireAuthentication(authenticator, http.HandlerFunc(h.listTeamUsers)))
 	mux.Handle("PUT /v1/teams/{teamID}/members/{userID}", RequireAuthentication(authenticator, http.HandlerFunc(h.updateTeamMembership)))
 	mux.Handle("POST /v1/services", RequireAuthentication(authenticator, http.HandlerFunc(h.createService)))
+	mux.Handle("GET /v1/environments", RequireAuthentication(authenticator, http.HandlerFunc(h.listEnvironments)))
+	mux.Handle("POST /v1/environments", RequireAuthentication(authenticator, http.HandlerFunc(h.createEnvironment)))
 	mux.Handle("GET /v1/projects", RequireAuthentication(authenticator, http.HandlerFunc(h.listProjects)))
 	mux.Handle("POST /v1/projects", RequireAuthentication(authenticator, http.HandlerFunc(h.createProject)))
 	mux.Handle("GET /v1/environments/{environmentID}/grants", RequireAuthentication(authenticator, http.HandlerFunc(h.listEnvironmentGrants)))
@@ -390,6 +401,52 @@ func (h *Handler) createService(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+func (h *Handler) listEnvironments(w http.ResponseWriter, r *http.Request) {
+	principal, _, ok := h.authorizedSnapshot(w, r, domain.AuthorizationRequest{Capability: domain.CapabilityManageOrganization})
+	if !ok {
+		return
+	}
+	environments, err := h.management.ListEnvironments(r.Context(), principal.UserID, h.organizationID)
+	if err != nil {
+		writeManagementError(w, err)
+		return
+	}
+	response := make([]environmentResponse, 0, len(environments))
+	for _, environment := range environments {
+		response = append(response, environmentResponse{ID: environment.ID, Slug: environment.Slug, Name: environment.Name, ApprovalPolicy: environment.ApprovalPolicy})
+	}
+	writeJSON(w, http.StatusOK, response)
+}
+
+func (h *Handler) createEnvironment(w http.ResponseWriter, r *http.Request) {
+	principal, _, ok := h.authorizedSnapshot(w, r, domain.AuthorizationRequest{Capability: domain.CapabilityManageOrganization})
+	if !ok {
+		return
+	}
+	var input struct {
+		Slug           string `json:"slug"`
+		Name           string `json:"name"`
+		ApprovalPolicy string `json:"approval_policy"`
+	}
+	if !decodeJSONBody(w, r, &input) {
+		return
+	}
+	input.Slug, input.Name = strings.TrimSpace(input.Slug), strings.TrimSpace(input.Name)
+	policy := domain.DeploymentApprovalPolicy(input.ApprovalPolicy)
+	if !validResourceSlug(input.Slug) || input.Name == "" || !validEnvironmentApprovalPolicy(policy) {
+		writeError(w, http.StatusBadRequest, "invalid_environment")
+		return
+	}
+	environment, err := h.management.CreateEnvironment(r.Context(), principal.UserID, h.organizationID,
+		input.Slug, input.Name, policy)
+	if err != nil {
+		writeManagementError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, environmentResponse{ID: environment.ID, Slug: environment.Slug,
+		Name: environment.Name, ApprovalPolicy: environment.ApprovalPolicy})
+}
+
 func (h *Handler) createProject(w http.ResponseWriter, r *http.Request) {
 	principal, _, ok := h.authorizedSnapshot(w, r, domain.AuthorizationRequest{Capability: domain.CapabilityManageOrganization})
 	if !ok {
@@ -656,6 +713,11 @@ func validResourceSlug(value string) bool {
 		return false
 	}
 	return value[0] >= 'a' && value[0] <= 'z' || value[0] >= '0' && value[0] <= '9'
+}
+
+func validEnvironmentApprovalPolicy(policy domain.DeploymentApprovalPolicy) bool {
+	return policy == domain.ApprovalNotRequired || policy == domain.ApprovalRequired ||
+		policy == domain.ApprovalRequiredByDifferentUser
 }
 
 func decodeJSONBody(w http.ResponseWriter, r *http.Request, destination any) bool {

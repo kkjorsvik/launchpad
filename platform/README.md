@@ -1,9 +1,9 @@
 # Go platform backend
 
 This is the authenticated platform API and local PostgreSQL store. It currently
-provides the existing read API plus user, team, membership, environment-grant,
-and invitation administration. Deployment requests remain read-only; this backend
-does not start workers or perform cloud actions.
+provides the existing read API plus user, team, membership, project, service,
+environment, environment-grant, and invitation management. Deployment requests
+remain read-only; this backend does not start workers or perform cloud actions.
 
 ## Local setup
 
@@ -81,14 +81,16 @@ does not start workers or perform cloud actions.
    and subject rather than provider-specific account IDs or email addresses.
 
    The local console lists organization users, invitations, teams, projects,
-   and registered services.
+   registered services, and environments.
    Organization admins can create and revoke invitations, create teams, and
    add active organization members to teams with owner, developer, or viewer
    roles. They can suspend team membership as well. Every team must retain at
    least one active owner. Admins can also create projects to group related
    services and register services with an owning team and optional project.
    Service registration creates catalog metadata only; it does not deploy
-   workloads. Project-level access is not separate from team roles. A new
+   workloads. Admins can create named environments and set their future
+   deployment approval policy. This does not connect an AWS account or create
+   infrastructure. Project-level access is not separate from team roles. A new
    invitation token is shown once for private delivery; automatic email
    delivery is not configured. Invitees sign in, paste their token into the
    console, and accept the invitation.
@@ -97,8 +99,8 @@ does not start workers or perform cloud actions.
 
 - Organization admins can list/provision users, change organization roles and
   membership status, suspend/deactivate users, create teams, and grant/revoke
-  environment capabilities. They can also list and create projects and register
-  services.
+  environment capabilities. They can also list and create projects, register
+  services, and create environments with an approval policy.
 - Team owners and organization admins can list and change team memberships.
 - Team owners, developers, and organization admins can register services for an
   authorized owning team.
@@ -125,6 +127,7 @@ The authenticated management routes are:
 | `GET /v1/projects`, `POST /v1/projects` | Organization admin |
 | `GET /v1/services` | Active members with service view access; organization admins see all |
 | `POST /v1/services` | Owning team owner/developer or organization admin |
+| `GET /v1/environments`, `POST /v1/environments` | Organization admin |
 | `GET/POST /v1/environments/{environmentID}/grants` | Organization admin |
 | `DELETE /v1/environments/{environmentID}/grants/{grantID}` | Organization admin |
 | `GET/POST /v1/invitations`, `DELETE /v1/invitations/{invitationID}` | Organization admin |
@@ -134,6 +137,9 @@ The authenticated management routes are:
 `POST /v1/services` accepts a service `slug`, `name`, and `owning_team_id`, plus
 an optional `project_id`. It registers catalog metadata and does not deploy a
 workload.
+`POST /v1/environments` accepts a `slug`, `name`, and `approval_policy`. Valid
+policies are `required_by_different_user`, `required`, and `not_required`; the
+first requires a future approver to differ from the requester.
 `PUT` membership routes accept the role and status fields documented by their
 names. The team membership route accepts `{"role":"developer","status":"active"}`.
 Environment grant creation accepts exactly one of `user_id` or `team_id` plus a
