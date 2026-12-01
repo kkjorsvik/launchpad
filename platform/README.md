@@ -2,8 +2,9 @@
 
 This is the authenticated platform API and local PostgreSQL store. It currently
 provides the existing read API plus user, team, membership, project, service,
-environment, environment-grant, and invitation management. Deployment requests
-remain read-only; this backend does not start workers or perform cloud actions.
+environment, environment-grant, and invitation management. It also records
+deployment requests and approvals, exposes a local validation-only worker, and
+shows deployment attempt history. Cloud deployment remains disabled.
 
 ## Local setup
 
