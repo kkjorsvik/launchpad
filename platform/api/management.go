@@ -25,6 +25,7 @@ type ManagementRepository interface {
 	SetTeamMembership(context.Context, domain.UserID, domain.OrganizationID, domain.TeamID, domain.UserID, domain.TeamRole, domain.MembershipStatus) error
 	ListProjects(context.Context, domain.UserID, domain.OrganizationID) ([]domain.Project, error)
 	CreateProject(context.Context, domain.UserID, domain.OrganizationID, string, string) (domain.Project, error)
+	CreateService(context.Context, domain.UserID, domain.OrganizationID, domain.TeamID, *domain.ProjectID, string, string) (domain.Service, error)
 	ListEnvironmentGrants(context.Context, domain.UserID, domain.OrganizationID, domain.EnvironmentID) ([]domain.EnvironmentGrant, error)
 	CreateEnvironmentGrant(context.Context, domain.UserID, domain.OrganizationID, domain.EnvironmentID, domain.GrantPrincipal, domain.Capability) (domain.EnvironmentGrant, error)
 	RevokeEnvironmentGrant(context.Context, domain.UserID, domain.OrganizationID, domain.EnvironmentID, domain.EnvironmentGrantID) error
@@ -57,6 +58,14 @@ type projectResponse struct {
 	ID   domain.ProjectID `json:"id"`
 	Slug string           `json:"slug"`
 	Name string           `json:"name"`
+}
+
+type serviceResponse struct {
+	ID           domain.ServiceID  `json:"id"`
+	Slug         string            `json:"slug"`
+	Name         string            `json:"name"`
+	OwningTeamID domain.TeamID     `json:"owning_team_id"`
+	ProjectID    *domain.ProjectID `json:"project_id,omitempty"`
 }
 
 type teamMemberResponse struct {
@@ -106,6 +115,7 @@ func (h *Handler) registerManagementRoutes(mux *http.ServeMux, authenticator Aut
 	mux.Handle("POST /v1/teams", RequireAuthentication(authenticator, http.HandlerFunc(h.createTeam)))
 	mux.Handle("GET /v1/teams/{teamID}/members", RequireAuthentication(authenticator, http.HandlerFunc(h.listTeamUsers)))
 	mux.Handle("PUT /v1/teams/{teamID}/members/{userID}", RequireAuthentication(authenticator, http.HandlerFunc(h.updateTeamMembership)))
+	mux.Handle("POST /v1/services", RequireAuthentication(authenticator, http.HandlerFunc(h.createService)))
 	mux.Handle("GET /v1/projects", RequireAuthentication(authenticator, http.HandlerFunc(h.listProjects)))
 	mux.Handle("POST /v1/projects", RequireAuthentication(authenticator, http.HandlerFunc(h.createProject)))
 	mux.Handle("GET /v1/environments/{environmentID}/grants", RequireAuthentication(authenticator, http.HandlerFunc(h.listEnvironmentGrants)))
@@ -340,6 +350,44 @@ func (h *Handler) listProjects(w http.ResponseWriter, r *http.Request) {
 		response = append(response, projectResponse{ID: project.ID, Slug: project.Slug, Name: project.Name})
 	}
 	writeJSON(w, http.StatusOK, response)
+}
+
+func (h *Handler) createService(w http.ResponseWriter, r *http.Request) {
+	var input struct {
+		Slug         string           `json:"slug"`
+		Name         string           `json:"name"`
+		OwningTeamID domain.TeamID    `json:"owning_team_id"`
+		ProjectID    domain.ProjectID `json:"project_id"`
+	}
+	if !decodeJSONBody(w, r, &input) {
+		return
+	}
+	input.Slug, input.Name = strings.TrimSpace(input.Slug), strings.TrimSpace(input.Name)
+	if input.OwningTeamID == "" || !validResourceSlug(input.Slug) || input.Name == "" {
+		writeError(w, http.StatusBadRequest, "invalid_service")
+		return
+	}
+	principal, _, ok := h.authorizedSnapshot(w, r, domain.AuthorizationRequest{
+		Capability: domain.CapabilityRegisterService,
+		TeamID:     input.OwningTeamID,
+	})
+	if !ok {
+		return
+	}
+	var projectID *domain.ProjectID
+	if input.ProjectID != "" {
+		projectID = &input.ProjectID
+	}
+	service, err := h.management.CreateService(r.Context(), principal.UserID, h.organizationID,
+		input.OwningTeamID, projectID, input.Slug, input.Name)
+	if err != nil {
+		writeManagementError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, serviceResponse{
+		ID: service.ID, Slug: service.Slug, Name: service.Name,
+		OwningTeamID: service.OwningTeamID, ProjectID: service.ProjectID,
+	})
 }
 
 func (h *Handler) createProject(w http.ResponseWriter, r *http.Request) {
@@ -595,6 +643,19 @@ func hasActiveTeamMembership(snapshot domain.AuthorizationContext, teamID domain
 func validEnvironmentCapability(capability domain.Capability) bool {
 	return capability == domain.CapabilityRequestDeployment || capability == domain.CapabilityApproveDeployment ||
 		capability == domain.CapabilityReadLogs || capability == domain.CapabilityUseSecrets
+}
+
+func validResourceSlug(value string) bool {
+	if len(value) == 0 || len(value) > 63 || value[len(value)-1] == '-' {
+		return false
+	}
+	for index, character := range value {
+		if character >= 'a' && character <= 'z' || character >= '0' && character <= '9' || character == '-' && index > 0 {
+			continue
+		}
+		return false
+	}
+	return value[0] >= 'a' && value[0] <= 'z' || value[0] >= '0' && value[0] <= '9'
 }
 
 func decodeJSONBody(w http.ResponseWriter, r *http.Request, destination any) bool {

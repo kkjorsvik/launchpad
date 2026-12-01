@@ -134,6 +134,59 @@ function renderProjects(projects) {
   }
 }
 
+function renderServiceFormOptions(teams, projects) {
+  const teamSelect = byId("service-team");
+  teamSelect.replaceChildren();
+  const submit = byId("service-form").querySelector("button[type=submit]");
+  byId("service-team-hint").hidden = teams.length !== 0;
+  if (teams.length === 0) {
+    const option = document.createElement("option");
+    option.value = "";
+    option.textContent = "Create a team first";
+    teamSelect.append(option);
+    teamSelect.disabled = true;
+    submit.disabled = true;
+  } else {
+    teamSelect.disabled = false;
+    submit.disabled = false;
+    for (const team of teams) {
+      const option = document.createElement("option");
+      option.value = team.id;
+      option.textContent = `${team.name} (${team.slug})`;
+      teamSelect.append(option);
+    }
+  }
+
+  const projectSelect = byId("service-project");
+  projectSelect.replaceChildren();
+  const noProject = document.createElement("option");
+  noProject.value = "";
+  noProject.textContent = "No project";
+  projectSelect.append(noProject);
+  for (const project of projects) {
+    const option = document.createElement("option");
+    option.value = project.id;
+    option.textContent = `${project.name} (${project.slug})`;
+    projectSelect.append(option);
+  }
+}
+
+function renderServices(services, teams, projects) {
+  const body = byId("service-rows");
+  body.replaceChildren();
+  byId("services-empty").hidden = services.length !== 0;
+  const teamNames = new Map(teams.map((team) => [team.id, team.name]));
+  const projectNames = new Map(projects.map((project) => [project.id, project.name]));
+  for (const service of services) {
+    const row = document.createElement("tr");
+    row.append(createCell(service.name));
+    row.append(createCell(service.slug));
+    row.append(createCell(teamNames.get(service.owning_team_id) || service.owning_team_id));
+    row.append(createCell(service.project_id ? projectNames.get(service.project_id) || service.project_id : "—"));
+    body.append(row);
+  }
+}
+
 function makeSelect(options, selected, label) {
   const select = document.createElement("select");
   select.setAttribute("aria-label", label);
@@ -229,12 +282,18 @@ async function updateTeamMember(team, member, role, status, button) {
 
 async function loadAdminView() {
   try {
-    const [usersResult, invitationsResult, teamsResult, projectsResult] = await Promise.all([api("/v1/users"), api("/v1/invitations"), api("/v1/teams"), api("/v1/projects")]);
+    const [usersResult, invitationsResult, teamsResult, projectsResult, servicesResult] = await Promise.all([
+      api("/v1/users"), api("/v1/invitations"), api("/v1/teams"), api("/v1/projects"), api("/v1/services"),
+    ]);
     organizationUsers = Array.isArray(usersResult) ? usersResult : [];
+    const teams = Array.isArray(teamsResult) ? teamsResult : [];
+    const projects = Array.isArray(projectsResult) ? projectsResult : [];
     renderPeople(Array.isArray(usersResult) ? usersResult : []);
     renderInvitations(Array.isArray(invitationsResult) ? invitationsResult : []);
-    renderTeams(Array.isArray(teamsResult) ? teamsResult : []);
-    renderProjects(Array.isArray(projectsResult) ? projectsResult : []);
+    renderTeams(teams);
+    renderProjects(projects);
+    renderServiceFormOptions(teams, projects);
+    renderServices(Array.isArray(servicesResult) ? servicesResult : [], teams, projects);
     showView("admin-view");
     byId("account-actions").hidden = false;
   } catch (error) {
@@ -369,6 +428,31 @@ async function createProject(event) {
   }
 }
 
+async function createService(event) {
+  event.preventDefault();
+  const form = byId("service-form");
+  const submit = form.querySelector("button[type=submit]");
+  submit.disabled = true;
+  try {
+    const service = await api("/v1/services", {
+      method: "POST",
+      body: JSON.stringify({
+        name: byId("service-name").value.trim(),
+        slug: byId("service-slug").value.trim(),
+        owning_team_id: byId("service-team").value,
+        project_id: byId("service-project").value,
+      }),
+    });
+    form.reset();
+    showNotice(`Service ${service.name} registered. No deployment was started.`, "success");
+    await loadAdminView();
+  } catch (error) {
+    showNotice(`Could not register service: ${error.message}`, "error");
+  } finally {
+    submit.disabled = byId("service-team").disabled;
+  }
+}
+
 async function addTeamMember(event) {
   event.preventDefault();
   if (!selectedTeam) return;
@@ -417,6 +501,7 @@ async function signOut() {
 byId("invite-form").addEventListener("submit", createInvitation);
 byId("team-form").addEventListener("submit", createTeam);
 byId("project-form").addEventListener("submit", createProject);
+byId("service-form").addEventListener("submit", createService);
 byId("team-member-form").addEventListener("submit", addTeamMember);
 byId("close-team-detail").addEventListener("click", () => { byId("team-detail").hidden = true; });
 byId("accept-form").addEventListener("submit", acceptInvitation);
