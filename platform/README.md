@@ -135,6 +135,9 @@ The authenticated management routes are:
 | `POST /v1/services` | Owning team owner/developer or organization admin |
 | `GET /v1/services/{serviceID}/releases` | Active service viewers |
 | `POST /v1/services/{serviceID}/releases` | Owning team owner/developer or organization admin |
+| `GET /v1/services/{serviceID}/deployment-requests` | Active service viewers |
+| `POST /v1/services/{serviceID}/deployment-requests` | Active user with an explicit `deployment.request` grant and service/environment binding |
+| `POST /v1/deployment-requests/{requestID}/approval` | Active user with an explicit `deployment.approve` grant and applicable approval policy |
 | `GET /v1/environments`, `POST /v1/environments` | Organization admin |
 | `GET/POST /v1/environments/{environmentID}/grants` | Organization admin |
 | `DELETE /v1/environments/{environmentID}/grants/{grantID}` | Organization admin |
@@ -152,6 +155,17 @@ source commit hash and an immutable `sha256:<64 lowercase hex>` image digest.
 It records artifact metadata only; Launchpad does not verify that the commit or
 image exists, build or publish an image, or start a deployment. The same
 commit/digest pair cannot be recorded twice for one service.
+`POST /v1/services/{serviceID}/deployment-requests` accepts `release_id` and
+`environment_id`, and requires an `Idempotency-Key` header containing 1 to 128
+characters. Repeating the same key and payload returns the original request; a
+different payload with that key conflicts. The service must be bound to the
+environment, the release must belong to the service, and the actor must have an
+active explicit deployment request grant. The request is persisted and audited;
+no job is created.
+`POST /v1/deployment-requests/{requestID}/approval` accepts `{"decision":"approved"}`
+or `{"decision":"rejected"}`. It records one immutable decision after checking
+the approver grant and environment policy. A rejected request cannot be changed;
+create a new request to try again. Approval does not enqueue a job or deploy.
 `POST /v1/environments` accepts a `slug`, `name`, and `approval_policy`. Valid
 policies are `required_by_different_user`, `required`, and `not_required`; the
 first requires a future approver to differ from the requester.

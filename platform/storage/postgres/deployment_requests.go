@@ -11,7 +11,7 @@ import (
 	"github.com/kkjorsvik/launchpad/platform/domain"
 )
 
-func (store *Store) ListDeploymentRequests(ctx context.Context, organizationID domain.OrganizationID, serviceID domain.ServiceID) ([]domain.DeploymentRequest, error) {
+func (store *Store) ListDeploymentRequests(ctx context.Context, organizationID domain.OrganizationID, serviceID domain.ServiceID) ([]domain.DeploymentRequestSummary, error) {
 	tx, err := store.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
 	if err != nil {
 		return nil, fmt.Errorf("begin deployment request listing: %w", err)
@@ -24,20 +24,33 @@ func (store *Store) ListDeploymentRequests(ctx context.Context, organizationID d
 		}
 		return nil, fmt.Errorf("check deployment request service scope: %w", err)
 	}
-	rows, err := tx.Query(ctx, `SELECT id, service_id, environment_id, release_id, requested_by, idempotency_key, created_at
-		FROM deployment_requests WHERE organization_id=$1 AND service_id=$2 ORDER BY created_at DESC, id`, organizationID, serviceID)
+	rows, err := tx.Query(ctx, `SELECT dr.id, dr.service_id, dr.environment_id, dr.release_id, dr.requested_by, dr.idempotency_key, dr.created_at,
+		e.id, e.organization_id, e.slug, e.name, e.approval_policy, e.created_at,
+		a.id, a.decision, a.decided_by, a.decided_at
+		FROM deployment_requests dr JOIN environments e ON e.id=dr.environment_id
+		LEFT JOIN approvals a ON a.request_id=dr.id
+		WHERE dr.organization_id=$1 AND dr.service_id=$2 ORDER BY dr.created_at DESC, dr.id`, organizationID, serviceID)
 	if err != nil {
 		return nil, fmt.Errorf("list deployment requests: %w", err)
 	}
 	defer rows.Close()
-	requests := make([]domain.DeploymentRequest, 0)
+	requests := make([]domain.DeploymentRequestSummary, 0)
 	for rows.Next() {
-		var request domain.DeploymentRequest
-		if err := rows.Scan(&request.ID, &request.ServiceID, &request.EnvironmentID, &request.ReleaseID,
-			&request.RequestedBy, &request.IdempotencyKey, &request.CreatedAt); err != nil {
+		var summary domain.DeploymentRequestSummary
+		var approvalID, approvalDecision, approvalDecidedBy *string
+		var approvalDecidedAt *time.Time
+		if err := rows.Scan(&summary.Request.ID, &summary.Request.ServiceID, &summary.Request.EnvironmentID, &summary.Request.ReleaseID,
+			&summary.Request.RequestedBy, &summary.Request.IdempotencyKey, &summary.Request.CreatedAt,
+			&summary.Environment.ID, &summary.Environment.OrganizationID, &summary.Environment.Slug, &summary.Environment.Name,
+			&summary.Environment.ApprovalPolicy, &summary.Environment.CreatedAt,
+			&approvalID, &approvalDecision, &approvalDecidedBy, &approvalDecidedAt); err != nil {
 			return nil, fmt.Errorf("scan deployment request: %w", err)
 		}
-		requests = append(requests, request)
+		if approvalID != nil && approvalDecision != nil && approvalDecidedBy != nil && approvalDecidedAt != nil {
+			summary.Approval = &domain.Approval{ID: domain.ApprovalID(*approvalID), RequestID: summary.Request.ID,
+				Decision: domain.ApprovalDecision(*approvalDecision), DecidedBy: domain.UserID(*approvalDecidedBy), DecidedAt: *approvalDecidedAt}
+		}
+		requests = append(requests, summary)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("read deployment requests: %w", err)

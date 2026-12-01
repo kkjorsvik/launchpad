@@ -294,6 +294,30 @@
             </table>
           </div>
           <p id="releases-empty" class="empty-state" hidden>No release records for this service.</p>
+          <div class="subsection-divider">
+            <p class="eyebrow">Deployment intent</p>
+            <h3>Request a deployment</h3>
+          </div>
+          <p class="muted">A request records intent and applies the environment approval policy. It does not enqueue work or deploy anything.</p>
+          <form id="deployment-request-form" class="deployment-request-form">
+            <div class="field">
+              <label for="request-release">Release</label>
+              <select id="request-release" name="release_id" required></select>
+            </div>
+            <div class="field">
+              <label for="request-environment">Authorized environment</label>
+              <select id="request-environment" name="environment_id" required></select>
+            </div>
+            <button class="button button-primary" type="submit">Create request</button>
+          </form>
+          <p id="deployment-request-hint" class="empty-state" hidden>Record a release and grant this account deployment request access to a bound environment before creating a request.</p>
+          <div class="table-wrap team-table">
+            <table>
+              <thead><tr><th>Environment</th><th>Release</th><th>Requested</th><th>Approval</th><th>Status</th><th></th></tr></thead>
+              <tbody id="deployment-request-rows"></tbody>
+            </table>
+          </div>
+          <p id="deployment-requests-empty" class="empty-state" hidden>No deployment requests for this service.</p>
         </section>
 
         <section class="panel section-panel">

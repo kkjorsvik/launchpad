@@ -14,7 +14,10 @@ for local configuration and account bootstrapping.
 | `POST /v1/services` | Registers service metadata for an owning team and optionally binds environments. |
 | `GET /v1/services/{serviceID}/releases` | Lists immutable release records for a service the caller may view. |
 | `POST /v1/services/{serviceID}/releases` | Records a full source commit and SHA-256 image digest for a service the caller may manage. |
-| `GET /v1/deployment-requests/{requestID}/approval-status` | Requires deployment-request capability, verifies the release belongs to the service, and reports approval policy status. It never starts a job. |
+| `GET /v1/services/{serviceID}/deployment-requests` | Lists request and approval state for a service the caller may view. |
+| `POST /v1/services/{serviceID}/deployment-requests` | Records an idempotent request for a service-bound environment using a release owned by the service. Requires an explicit request grant. |
+| `POST /v1/deployment-requests/{requestID}/approval` | Records one immutable approval or rejection after explicit approver grant and policy checks. |
+| `GET /v1/deployment-requests/{requestID}/approval-status` | Requires service visibility, request, or approval access; reports whether the request satisfies environment policy. It never starts a job. |
 | Organization, team, project, environment, and invitation routes | Authenticated management operations; access varies by route. See the platform setup guide. |
 
 Responses are JSON, disable caching, and set `nosniff`. Unauthorized deployment
@@ -39,6 +42,7 @@ Go domain authorization and approval policy functions. It never trusts
 request-supplied roles, teams, owners, environment bindings, or approval decisions.
 Privileged writes recheck current authorization in their transaction.
 
-Deployment request creation, job execution, and cloud operations are not exposed
-by this API yet. A future worker must recheck authorization at job start and use
-the recorded immutable release and service/environment binding.
+Deployment requests and decisions are persisted, but approval does not enqueue a
+job. Job execution and cloud operations are not exposed by this API yet. A future
+worker must recheck authorization at job start and use the recorded immutable
+release and service/environment binding.

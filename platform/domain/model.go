@@ -216,6 +216,12 @@ type Approval struct {
 	DecidedAt time.Time
 }
 
+type DeploymentRequestSummary struct {
+	Request     DeploymentRequest
+	Environment Environment
+	Approval    *Approval
+}
+
 type JobStatus string
 
 type Job struct {

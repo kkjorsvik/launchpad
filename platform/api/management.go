@@ -28,7 +28,7 @@ type ManagementRepository interface {
 	CreateService(context.Context, domain.UserID, domain.OrganizationID, domain.TeamID, *domain.ProjectID, []domain.EnvironmentID, string, string) (domain.Service, error)
 	ListServiceReleases(context.Context, domain.OrganizationID, domain.ServiceID) ([]domain.Release, error)
 	CreateRelease(context.Context, domain.UserID, domain.OrganizationID, domain.ServiceID, string, string) (domain.Release, error)
-	ListDeploymentRequests(context.Context, domain.OrganizationID, domain.ServiceID) ([]domain.DeploymentRequest, error)
+	ListDeploymentRequests(context.Context, domain.OrganizationID, domain.ServiceID) ([]domain.DeploymentRequestSummary, error)
 	CreateDeploymentRequest(context.Context, domain.UserID, domain.OrganizationID, domain.ServiceID, domain.EnvironmentID, domain.ReleaseID, string) (domain.DeploymentRequest, bool, error)
 	CreateApproval(context.Context, domain.UserID, domain.OrganizationID, domain.DeploymentRequestID, domain.ApprovalDecision) (domain.Approval, error)
 	ListEnvironments(context.Context, domain.UserID, domain.OrganizationID) ([]domain.Environment, error)
@@ -68,12 +68,13 @@ type projectResponse struct {
 }
 
 type serviceResponse struct {
-	ID           domain.ServiceID       `json:"id"`
-	Slug         string                 `json:"slug"`
-	Name         string                 `json:"name"`
-	OwningTeamID domain.TeamID          `json:"owning_team_id"`
-	ProjectID    *domain.ProjectID      `json:"project_id,omitempty"`
-	Environments []domain.EnvironmentID `json:"environment_ids"`
+	ID                        domain.ServiceID       `json:"id"`
+	Slug                      string                 `json:"slug"`
+	Name                      string                 `json:"name"`
+	OwningTeamID              domain.TeamID          `json:"owning_team_id"`
+	ProjectID                 *domain.ProjectID      `json:"project_id,omitempty"`
+	Environments              []domain.EnvironmentID `json:"environment_ids"`
+	RequestableEnvironmentIDs []domain.EnvironmentID `json:"requestable_environment_ids"`
 }
 
 type releaseResponse struct {
