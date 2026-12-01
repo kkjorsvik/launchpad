@@ -65,6 +65,36 @@ func (store *Store) ListDeploymentRequests(ctx context.Context, organizationID d
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("read deployment requests: %w", err)
 	}
+	rows.Close()
+	requestIDs := make([]string, 0, len(requests))
+	requestIndexes := make(map[domain.DeploymentRequestID]int, len(requests))
+	for index, request := range requests {
+		requestIDs = append(requestIDs, string(request.Request.ID))
+		requestIndexes[request.Request.ID] = index
+	}
+	attemptRows, err := tx.Query(ctx, `SELECT id, request_id, job_id, attempt, status, started_at, finished_at, outcome_code
+		FROM deployments WHERE organization_id=$1 AND request_id = ANY($2::text[]) ORDER BY started_at, attempt`, organizationID, requestIDs)
+	if err != nil {
+		return nil, fmt.Errorf("list deployment attempts: %w", err)
+	}
+	for attemptRows.Next() {
+		var attempt domain.Deployment
+		var attemptNumber int32
+		if err := attemptRows.Scan(&attempt.ID, &attempt.RequestID, &attempt.JobID, &attemptNumber, &attempt.Status,
+			&attempt.StartedAt, &attempt.FinishedAt, &attempt.OutcomeCode); err != nil {
+			attemptRows.Close()
+			return nil, fmt.Errorf("scan deployment attempt: %w", err)
+		}
+		attempt.Attempt = uint32(attemptNumber)
+		if index, ok := requestIndexes[attempt.RequestID]; ok {
+			requests[index].Attempts = append(requests[index].Attempts, attempt)
+		}
+	}
+	if err := attemptRows.Err(); err != nil {
+		attemptRows.Close()
+		return nil, fmt.Errorf("read deployment attempts: %w", err)
+	}
+	attemptRows.Close()
 	if err := tx.Commit(ctx); err != nil {
 		return nil, fmt.Errorf("finish deployment request listing: %w", err)
 	}

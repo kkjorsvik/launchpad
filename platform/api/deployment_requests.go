@@ -22,8 +22,17 @@ type deploymentRequestResponse struct {
 	CanApprove        bool                            `json:"can_approve"`
 	JobID             *domain.JobID                   `json:"job_id,omitempty"`
 	JobStatus         *domain.JobStatus               `json:"job_status,omitempty"`
+	Attempts          []deploymentAttemptResponse     `json:"attempts"`
 	Status            string                          `json:"status"`
 	CreatedAt         string                          `json:"created_at"`
+}
+
+type deploymentAttemptResponse struct {
+	Attempt     uint32                  `json:"attempt"`
+	Status      domain.DeploymentStatus `json:"status"`
+	StartedAt   string                  `json:"started_at"`
+	FinishedAt  *string                 `json:"finished_at,omitempty"`
+	OutcomeCode string                  `json:"outcome_code,omitempty"`
 }
 
 func (h *Handler) listDeploymentRequests(w http.ResponseWriter, r *http.Request) {
@@ -100,6 +109,16 @@ func formatDeploymentRequest(summary domain.DeploymentRequestSummary, viewerID d
 		ReleaseID: request.ReleaseID, RequestedBy: request.RequestedBy, ApprovalPolicy: summary.Environment.ApprovalPolicy,
 		ApprovalSatisfied: domain.HasRequiredApproval(summary.Environment, request, approvalList(summary.Approval)),
 		Status:            "awaiting_approval", CreatedAt: request.CreatedAt.UTC().Format(time.RFC3339Nano)}
+	response.Attempts = make([]deploymentAttemptResponse, 0, len(summary.Attempts))
+	for _, attempt := range summary.Attempts {
+		formatted := deploymentAttemptResponse{Attempt: attempt.Attempt, Status: attempt.Status,
+			StartedAt: attempt.StartedAt.UTC().Format(time.RFC3339Nano), OutcomeCode: attempt.OutcomeCode}
+		if attempt.FinishedAt != nil {
+			finishedAt := attempt.FinishedAt.UTC().Format(time.RFC3339Nano)
+			formatted.FinishedAt = &finishedAt
+		}
+		response.Attempts = append(response.Attempts, formatted)
+	}
 	if summary.Environment.ApprovalPolicy == domain.ApprovalNotRequired {
 		response.Status = "recorded"
 	}
