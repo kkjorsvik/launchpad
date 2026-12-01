@@ -173,6 +173,17 @@ it or deploy.
 `POST /v1/environments` accepts a `slug`, `name`, and `approval_policy`. Valid
 policies are `required_by_different_user`, `required`, and `not_required`; the
 first requires a future approver to differ from the requester.
+
+The internal worker API is enabled only when `LAUNCHPAD_WORKER_TOKEN` is set to
+a unique value at least 32 bytes long. It has a separate bearer credential from
+WorkOS user authentication. `POST /internal/v1/jobs/claim` returns one leased job
+or 204 when none is available; heartbeat and completion routes require the
+one-time lease token. Claims last 60 seconds, expired claims can be recovered,
+and retryable failures use bounded backoff for up to five attempts. The service
+binds to loopback by default and rejects non-loopback listeners. These endpoints
+only manage database job state: no worker executable or cloud deployment adapter
+is included, and they do not contact AWS. See [the Go API notes](../docs/go-api.md)
+for request and response fields.
 `PUT` membership routes accept the role and status fields documented by their
 names. The team membership route accepts `{"role":"developer","status":"active"}`.
 Environment grant creation accepts exactly one of `user_id` or `team_id` plus a

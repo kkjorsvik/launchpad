@@ -20,6 +20,34 @@ for local configuration and account bootstrapping.
 | `GET /v1/deployment-requests/{requestID}/approval-status` | Requires service visibility, request, or approval access; reports whether the request satisfies environment policy. It never starts a job. |
 | Organization, team, project, environment, and invitation routes | Authenticated management operations; access varies by route. See the platform setup guide. |
 
+## Internal worker routes
+
+The local service enables these routes only when `LAUNCHPAD_WORKER_TOKEN` is
+configured with at least 32 bytes. They use a separate bearer credential; a
+WorkOS user session does not authorize worker actions. The server currently
+binds to loopback only.
+
+| Route | Behavior |
+| --- | --- |
+| `POST /internal/v1/jobs/claim` | Atomically claims one eligible job, or returns 204 when the queue is empty. The body supplies a bounded `worker_id`. |
+| `POST /internal/v1/jobs/{jobID}/heartbeat` | Extends a current 60-second lease using the `worker_id` and one-time `lease_token`. |
+| `POST /internal/v1/jobs/{jobID}/complete` | Finishes an attempt as `succeeded`, `retry`, or `failed`, requiring its live lease. |
+
+Each claim returns the immutable request/service/environment/release identifiers,
+source commit and image digest, attempt number, lease token, and expiry. The raw
+lease token is returned once; PostgreSQL stores only its SHA-256 hash. Claiming
+uses `FOR UPDATE SKIP LOCKED`, so concurrent workers do not receive the same
+live job. A missed heartbeat makes the job claimable again. Retryable outcomes
+use capped exponential backoff and stop after five attempts. Stale workers
+cannot extend or complete a reclaimed job.
+
+These routes only lease and record job state. They do not resolve an AWS target,
+assume a cloud role, run a deployment, or contact AWS. A future executor must
+recheck current authorization and resolve the destination from trusted binding
+configuration before taking any cloud action. Do not expose the static worker
+token over an untrusted network; replace the local shared-token mechanism with
+workload identity before remote worker deployment.
+
 Responses are JSON, disable caching, and set `nosniff`. Unauthorized deployment
 request lookups return 404 so the endpoint does not reveal whether a request ID
 exists. Internal storage errors are sanitized. Approval status does not claim

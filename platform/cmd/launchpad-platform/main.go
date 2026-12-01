@@ -22,6 +22,7 @@ import (
 var (
 	_ api.Repository           = (*postgres.Store)(nil)
 	_ api.ManagementRepository = (*postgres.Store)(nil)
+	_ api.WorkerRepository     = (*postgres.Store)(nil)
 	_ api.IdentityResolver     = (*postgres.Store)(nil)
 )
 
@@ -147,7 +148,17 @@ func serve() error {
 		}
 		authenticator = browserAuth
 	}
-	handler, err := api.NewHandler(domain.OrganizationID(organizationID), store, authenticator)
+	workerToken := strings.TrimSpace(os.Getenv("LAUNCHPAD_WORKER_TOKEN"))
+	var handler http.Handler
+	if workerToken != "" {
+		workerAuthenticator, err := api.NewStaticWorkerAuthenticator(workerToken)
+		if err != nil {
+			return err
+		}
+		handler, err = api.NewHandlerWithWorker(domain.OrganizationID(organizationID), store, authenticator, workerAuthenticator)
+	} else {
+		handler, err = api.NewHandler(domain.OrganizationID(organizationID), store, authenticator)
+	}
 	if err != nil {
 		return err
 	}

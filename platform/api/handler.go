@@ -52,6 +52,7 @@ type Handler struct {
 	repository     Repository
 	management     ManagementRepository
 	authenticator  Authenticator
+	workerJobs     WorkerRepository
 }
 
 // NewHandler builds the platform API handler. It registers no listener; the
@@ -59,6 +60,21 @@ type Handler struct {
 // authenticator, and management routes require a repository that supports
 // user, team, project, service, environment, and grant operations.
 func NewHandler(organizationID domain.OrganizationID, repository Repository, authenticator Authenticator) (http.Handler, error) {
+	return newHandler(organizationID, repository, authenticator, nil)
+}
+
+// NewHandlerWithWorker enables the internal queue API when a separate worker
+// authenticator is configured. User-facing routes continue using Authenticator.
+func NewHandlerWithWorker(organizationID domain.OrganizationID, repository Repository, authenticator Authenticator,
+	workerAuthenticator WorkerAuthenticator) (http.Handler, error) {
+	if workerAuthenticator == nil {
+		return nil, ErrInvalidHandlerConfig
+	}
+	return newHandler(organizationID, repository, authenticator, workerAuthenticator)
+}
+
+func newHandler(organizationID domain.OrganizationID, repository Repository, authenticator Authenticator,
+	workerAuthenticator WorkerAuthenticator) (http.Handler, error) {
 	if organizationID == "" || repository == nil || authenticator == nil {
 		return nil, ErrInvalidHandlerConfig
 	}
@@ -72,6 +88,14 @@ func NewHandler(organizationID domain.OrganizationID, repository Repository, aut
 	mux.Handle("GET /v1/services", RequireAuthentication(authenticator, http.HandlerFunc(h.listServices)))
 	mux.Handle("GET /v1/deployment-requests/{requestID}/approval-status", RequireAuthentication(authenticator, http.HandlerFunc(h.requestApprovalStatus)))
 	h.registerManagementRoutes(mux, authenticator)
+	if workerAuthenticator != nil {
+		workerJobs, ok := repository.(WorkerRepository)
+		if !ok {
+			return nil, ErrInvalidHandlerConfig
+		}
+		h.workerJobs = workerJobs
+		h.registerWorkerRoutes(mux, workerAuthenticator)
+	}
 	mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) {
 		writeError(w, http.StatusNotFound, "not_found")
 	})
