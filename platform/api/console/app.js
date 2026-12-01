@@ -187,6 +187,29 @@ function renderServices(services, teams, projects) {
   }
 }
 
+function formatApprovalPolicy(policy) {
+  switch (policy) {
+    case "required_by_different_user": return "Approval from another person";
+    case "required": return "Approval required";
+    case "not_required": return "No approval required";
+    default: return policy || "Unknown";
+  }
+}
+
+function renderEnvironments(environments) {
+  const body = byId("environment-rows");
+  body.replaceChildren();
+  byId("environments-empty").hidden = environments.length !== 0;
+  byId("environment-count").textContent = String(environments.length);
+  for (const environment of environments) {
+    const row = document.createElement("tr");
+    row.append(createCell(environment.name));
+    row.append(createCell(environment.slug));
+    row.append(createCell(formatApprovalPolicy(environment.approval_policy)));
+    body.append(row);
+  }
+}
+
 function makeSelect(options, selected, label) {
   const select = document.createElement("select");
   select.setAttribute("aria-label", label);
@@ -282,8 +305,8 @@ async function updateTeamMember(team, member, role, status, button) {
 
 async function loadAdminView() {
   try {
-    const [usersResult, invitationsResult, teamsResult, projectsResult, servicesResult] = await Promise.all([
-      api("/v1/users"), api("/v1/invitations"), api("/v1/teams"), api("/v1/projects"), api("/v1/services"),
+    const [usersResult, invitationsResult, teamsResult, projectsResult, servicesResult, environmentsResult] = await Promise.all([
+      api("/v1/users"), api("/v1/invitations"), api("/v1/teams"), api("/v1/projects"), api("/v1/services"), api("/v1/environments"),
     ]);
     organizationUsers = Array.isArray(usersResult) ? usersResult : [];
     const teams = Array.isArray(teamsResult) ? teamsResult : [];
@@ -294,6 +317,7 @@ async function loadAdminView() {
     renderProjects(projects);
     renderServiceFormOptions(teams, projects);
     renderServices(Array.isArray(servicesResult) ? servicesResult : [], teams, projects);
+    renderEnvironments(Array.isArray(environmentsResult) ? environmentsResult : []);
     showView("admin-view");
     byId("account-actions").hidden = false;
   } catch (error) {
@@ -453,6 +477,30 @@ async function createService(event) {
   }
 }
 
+async function createEnvironment(event) {
+  event.preventDefault();
+  const form = byId("environment-form");
+  const submit = form.querySelector("button[type=submit]");
+  submit.disabled = true;
+  try {
+    const environment = await api("/v1/environments", {
+      method: "POST",
+      body: JSON.stringify({
+        name: byId("environment-name").value.trim(),
+        slug: byId("environment-slug").value.trim(),
+        approval_policy: byId("environment-policy").value,
+      }),
+    });
+    form.reset();
+    showNotice(`Environment ${environment.name} created. No infrastructure was provisioned.`, "success");
+    await loadAdminView();
+  } catch (error) {
+    showNotice(`Could not create environment: ${error.message}`, "error");
+  } finally {
+    submit.disabled = false;
+  }
+}
+
 async function addTeamMember(event) {
   event.preventDefault();
   if (!selectedTeam) return;
@@ -502,6 +550,7 @@ byId("invite-form").addEventListener("submit", createInvitation);
 byId("team-form").addEventListener("submit", createTeam);
 byId("project-form").addEventListener("submit", createProject);
 byId("service-form").addEventListener("submit", createService);
+byId("environment-form").addEventListener("submit", createEnvironment);
 byId("team-member-form").addEventListener("submit", addTeamMember);
 byId("close-team-detail").addEventListener("click", () => { byId("team-detail").hidden = true; });
 byId("accept-form").addEventListener("submit", acceptInvitation);
