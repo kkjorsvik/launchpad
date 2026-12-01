@@ -18,7 +18,7 @@ permissions:
 
 jobs:
   build:
-    name: Go Domain Build
+    name: Go Platform Build
     runs-on: ubuntu-latest
     defaults:
       run:
