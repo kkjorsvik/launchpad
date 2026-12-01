@@ -80,8 +80,12 @@ remain read-only; this backend does not start workers or perform cloud actions.
    configure the `LAUNCHPAD_OIDC_*` values; internal users stay keyed by issuer
    and subject rather than provider-specific account IDs or email addresses.
 
-   The local console lists organization users, invitations, teams, projects,
-   registered services, and environments.
+The local console lists organization users, invitations, teams, projects,
+registered services, and environments. Service registration can optionally bind
+one or more existing organization environments. The binding says which targets
+the service may use; it does not grant a user permission to deploy there. Admins
+manage environment grants separately. A service and its initial bindings are
+stored in one transaction.
    Organization admins can create and revoke invitations, create teams, and
    add active organization members to teams with owner, developer, or viewer
    roles. They can suspend team membership as well. Every team must retain at
@@ -135,8 +139,10 @@ The authenticated management routes are:
 
 `POST /v1/users` accepts `{"subject":"<OIDC subject>","organization_role":"member"}`.
 `POST /v1/services` accepts a service `slug`, `name`, and `owning_team_id`, plus
-an optional `project_id`. It registers catalog metadata and does not deploy a
-workload.
+an optional `project_id` and `environment_ids` array. Every selected environment
+must exist in the same organization; repeated or empty IDs are rejected. The
+environment list may be empty. It registers catalog metadata and does not deploy
+a workload.
 `POST /v1/environments` accepts a `slug`, `name`, and `approval_policy`. Valid
 policies are `required_by_different_user`, `required`, and `not_required`; the
 first requires a future approver to differ from the requester.

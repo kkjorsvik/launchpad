@@ -107,9 +107,19 @@ func (h *Handler) listServices(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		visible = append(visible, serviceResponse{ID: service.ID, Slug: service.Slug, Name: service.Name,
-			OwningTeamID: service.OwningTeamID, ProjectID: service.ProjectID})
+			OwningTeamID: service.OwningTeamID, ProjectID: service.ProjectID, Environments: serviceEnvironmentIDs(snapshot, service.ID)})
 	}
 	writeJSON(w, http.StatusOK, visible)
+}
+
+func serviceEnvironmentIDs(snapshot domain.AuthorizationContext, serviceID domain.ServiceID) []domain.EnvironmentID {
+	ids := make([]domain.EnvironmentID, 0)
+	for _, binding := range snapshot.ServiceEnvironments {
+		if binding.ServiceID == serviceID {
+			ids = append(ids, binding.EnvironmentID)
+		}
+	}
+	return ids
 }
 
 func (h *Handler) requestApprovalStatus(w http.ResponseWriter, r *http.Request) {
