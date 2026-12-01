@@ -31,7 +31,7 @@ fields and filters are not authorization.
 | ServiceEnvironment | Explicit record connecting a service to an environment it may target; the connection alone is not a user grant. |
 | Release | Immutable source commit and artifact identity, including image digest; belongs to a service. |
 | DeploymentRequest | User's intent to deploy a specific release to a specific service and environment. |
-| Approval | Decision on the exact deployment request, release, service, and environment; records approver and time. |
+| Approval | A single decision record for the exact deployment request, release, service, and environment; records approver and time. |
 | Job | Durable execution record for a request, with state, retries, idempotency key, and timestamps. |
 | Deployment | Outcome/history record for an execution attempt, including target, release, actor, status, and result. |
 | AuditEvent | Append-only record of actor, action, target, time, and outcome for security-relevant changes. |
@@ -98,20 +98,21 @@ The following choices are intentionally deferred:
 - Identity provider, login/session design, invitations, and account recovery.
 - Database, migration tool, repository interfaces, and ID encoding.
 - Whether audit events share the primary database or use a separate durable sink.
-- Deployment-request approval policy, retry limits/cancel timing for jobs, and
-  how concurrent work is serialized per service and environment.
+- Approval expiry/revocation and multi-approver policies; retry limits/cancel
+  timing for jobs; and how concurrent work is serialized per service/environment.
 - Retention periods, archival behavior, and the schema evolution policy.
 - Project lifecycle and future cross-team collaboration grants.
 
 ## Next design increment
 
 The Go domain package now defines typed record shapes, job transitions, environment
-grants, and a pure deny-by-default authorization evaluator. `Authorize` uses a
-trusted snapshot and checks active membership, ownership, scope, bindings, and
-explicit environment grants. It does not authenticate callers, load storage,
-validate a deployment's approval policy, or integrate with an API. Next, define
-when approval is required and whether the requester may approve, then add the
-repository/API layer that constructs trusted snapshots and uses atomic writes.
+grants, a pure deny-by-default authorization evaluator, and environment approval
+policies. `Authorize` uses a trusted snapshot and checks active membership,
+ownership, scope, bindings, and explicit environment grants. `HasRequiredApproval`
+checks whether a request has the single decision required by its environment.
+Neither function authenticates callers, loads storage, or integrates with an API.
+Next, add the repository/API layer that constructs trusted snapshots and uses
+atomic writes.
 
 ## Job lifecycle
 

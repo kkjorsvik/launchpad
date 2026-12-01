@@ -127,6 +127,7 @@ type Environment struct {
 	OrganizationID OrganizationID
 	Slug           string
 	Name           string
+	ApprovalPolicy DeploymentApprovalPolicy
 	CreatedAt      time.Time
 }
 
@@ -168,7 +169,7 @@ const (
 )
 
 // Approval refers to the exact request, which fixes its service, release, and
-// environment. Authorization and approval-policy checks are not implemented.
+// environment. Authorize the approver separately before recording a decision.
 type Approval struct {
 	ID        ApprovalID
 	RequestID DeploymentRequestID
