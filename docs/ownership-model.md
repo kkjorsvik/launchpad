@@ -62,7 +62,7 @@ A grant is necessary but not sufficient for deployment: the service must also be
 bound to the environment, the user and memberships must be active, and the exact
 release/request must pass the deployment policy. Request and approval capabilities
 are separate. Whether an approver must differ from the requester is an
-environment-level policy still to be implemented.
+environment-level policy.
 
 The Go `EnvironmentGrant.Validate` method checks only the record's local shape.
 It does not validate references or authorize the grantor. No API currently issues
@@ -87,9 +87,29 @@ Organization-admin status alone never supplies these environment capabilities.
 
 The evaluator is not authentication and does not load its own snapshot. The API or
 worker must derive the snapshot from trusted storage, never client-supplied role or
-owner claims. It does not yet check that a deployment request is approved or that
-the requester and approver are different; those rules belong to the deployment
-policy layer. No API currently calls this evaluator.
+owner claims. It does not check whether a deployment request has its required
+approval; `domain.HasRequiredApproval` performs that separate policy check. No API
+currently calls either function.
+
+### Deployment approval policy
+
+Each environment has one explicit `DeploymentApprovalPolicy`; an empty or unknown
+value is invalid and fails closed:
+
+| Policy | Requirement |
+| --- | --- |
+| `not_required` | No approval record is needed or accepted for the request. |
+| `required` | Exactly one approved decision is needed; an authorized requester may approve their own request if they also have the separate approval capability. |
+| `required_by_different_user` | Exactly one approved decision from a user other than the requester is needed. |
+
+An authorized rejection does not satisfy either required policy; submit a new
+immutable request to try again. The decision timestamp must be at or after request
+creation. The approver must pass `domain.Authorize` for
+`deployment.approve` before their decision is recorded. `domain.HasRequiredApproval`
+checks the policy and decision record shape, but does not authorize the approver,
+expire or revoke approvals, or validate the associated release beyond the
+immutable request reference. Multi-approver quorums and emergency overrides are
+out of scope for this first version.
 
 Secrets are never returned as plaintext by normal catalog or manifest APIs.
 Secret-use permission, log access, deployment access and membership administration

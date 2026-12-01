@@ -17,9 +17,9 @@ output. Live status is explicitly not checked; ownership is not authorization.
 
 ## Platform core (Go)
 
-The storage-neutral domain records, job lifecycle, environment grants, and pure
-authorization evaluator are in `platform/domain`. They are not yet wired to an
-authenticated API or persistent storage. From the repository root:
+The storage-neutral domain records, job lifecycle, environment grants, approval
+policy, and pure authorization evaluator are in `platform/domain`. They are not
+yet wired to an authenticated API or persistent storage. From the repository root:
 
 ```sh
 cd platform
