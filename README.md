@@ -18,8 +18,9 @@ output. Live status is explicitly not checked; ownership is not authorization.
 ## Platform core (Go)
 
 The storage-neutral domain records, job lifecycle, environment grants, approval
-policy, and pure authorization evaluator are in `platform/domain`. They are not
-yet wired to an authenticated API or persistent storage. From the repository root:
+policy, and pure authorization evaluator are in `platform/domain`. Read-only HTTP
+handlers are in `platform/api`; a provider-specific authenticator, persistent
+repository, and network listener are still to be built. From the repository root:
 
 ```sh
 cd platform
@@ -28,6 +29,8 @@ go build ./...
 
 See the [platform data model](docs/platform-data-model.md) for the entity
 relationships and the next design decisions.
+
+Read-only Go handler contracts are described in the [Go API guide](docs/go-api.md).
 
 ## Goals
 

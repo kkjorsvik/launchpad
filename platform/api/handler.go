@@ -1,0 +1,228 @@
+// Package api provides read-only HTTP handlers over trusted platform records.
+// It does not authenticate callers or start a network listener.
+package api
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+
+	"github.com/kkjorsvik/launchpad/platform/domain"
+)
+
+var (
+	ErrNotFound             = errors.New("record not found")
+	ErrInvalidHandlerConfig = errors.New("API organization, repository, and authenticator are required")
+)
+
+// Repository loads authoritative records for one API request. Implementations
+// must enforce the supplied organization scope and return immutable snapshots
+// from trusted storage; request parameters must not be used as role claims.
+// Returned approvals must have been recorded only after a separate approver
+// authorization check.
+type Repository interface {
+	LoadAuthorizationContext(context.Context, domain.UserID, domain.OrganizationID) (domain.AuthorizationContext, error)
+	LoadDeploymentRequest(context.Context, domain.DeploymentRequestID) (domain.DeploymentRequest, []domain.Approval, error)
+	LoadRelease(context.Context, domain.ReleaseID) (domain.Release, error)
+}
+
+// Principal is the authenticated internal identity attached by trusted
+// authentication middleware. Never populate it from a request header or query.
+type Principal struct {
+	UserID domain.UserID
+}
+
+// Authenticator verifies credentials and resolves them to a stable internal
+// user identity. Provider-specific signature, issuer, audience, expiry, and
+// revocation checks belong in its implementation.
+type Authenticator interface {
+	Authenticate(context.Context, *http.Request) (Principal, error)
+}
+
+// WithPrincipal attaches an already-verified identity to a request context.
+// Only authentication middleware should call this function.
+func WithPrincipal(ctx context.Context, principal Principal) context.Context {
+	return context.WithValue(ctx, principalContextKey{}, principal)
+}
+
+type Handler struct {
+	organizationID domain.OrganizationID
+	repository     Repository
+}
+
+// NewHandler builds a read-only handler. It registers no listener; a future
+// development server must bind only to loopback. Data routes require the
+// supplied authenticator.
+func NewHandler(organizationID domain.OrganizationID, repository Repository, authenticator Authenticator) (http.Handler, error) {
+	if organizationID == "" || repository == nil || authenticator == nil {
+		return nil, ErrInvalidHandlerConfig
+	}
+	h := &Handler{organizationID: organizationID, repository: repository}
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /health", h.health)
+	mux.Handle("GET /v1/services", RequireAuthentication(authenticator, http.HandlerFunc(h.listServices)))
+	mux.Handle("GET /v1/deployment-requests/{requestID}/approval-status", RequireAuthentication(authenticator, http.HandlerFunc(h.requestApprovalStatus)))
+	mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) {
+		writeError(w, http.StatusNotFound, "not_found")
+	})
+	return secureHeaders(mux), nil
+}
+
+type serviceResponse struct {
+	ID   domain.ServiceID `json:"id"`
+	Slug string           `json:"slug"`
+	Name string           `json:"name"`
+}
+
+type approvalStatusResponse struct {
+	RequestID         domain.DeploymentRequestID      `json:"request_id"`
+	ApprovalPolicy    domain.DeploymentApprovalPolicy `json:"approval_policy"`
+	ApprovalRequired  bool                            `json:"approval_required"`
+	ApprovalSatisfied bool                            `json:"approval_satisfied"`
+}
+
+type errorResponse struct {
+	Error string `json:"error"`
+}
+
+func (h *Handler) health(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+func (h *Handler) listServices(w http.ResponseWriter, r *http.Request) {
+	snapshot, ok := h.loadAuthorizationContext(w, r)
+	if !ok {
+		return
+	}
+	visible := make([]serviceResponse, 0)
+	for _, service := range snapshot.Services {
+		if domain.Authorize(snapshot, domain.AuthorizationRequest{
+			Capability: domain.CapabilityViewService,
+			ServiceID:  service.ID,
+		}) != nil {
+			continue
+		}
+		visible = append(visible, serviceResponse{ID: service.ID, Slug: service.Slug, Name: service.Name})
+	}
+	writeJSON(w, http.StatusOK, visible)
+}
+
+func (h *Handler) requestApprovalStatus(w http.ResponseWriter, r *http.Request) {
+	principal, ok := principalFromContext(r.Context())
+	if !ok || principal.UserID == "" {
+		writeError(w, http.StatusUnauthorized, "authentication_required")
+		return
+	}
+	requestID := domain.DeploymentRequestID(r.PathValue("requestID"))
+	if requestID == "" {
+		writeError(w, http.StatusNotFound, "not_found")
+		return
+	}
+	request, approvals, err := h.repository.LoadDeploymentRequest(r.Context(), requestID)
+	if err != nil || request.ID != requestID {
+		if errors.Is(err, ErrNotFound) || err == nil {
+			writeError(w, http.StatusNotFound, "not_found")
+		} else {
+			writeError(w, http.StatusInternalServerError, "internal_error")
+		}
+		return
+	}
+	snapshot, ok := h.loadAuthorizationContext(w, r)
+	if !ok {
+		return
+	}
+	if domain.Authorize(snapshot, domain.AuthorizationRequest{
+		Capability:    domain.CapabilityRequestDeployment,
+		ServiceID:     request.ServiceID,
+		EnvironmentID: request.EnvironmentID,
+	}) != nil {
+		// Do not disclose whether an unauthorized request ID exists.
+		writeError(w, http.StatusNotFound, "not_found")
+		return
+	}
+	release, err := h.repository.LoadRelease(r.Context(), request.ReleaseID)
+	if err != nil || release.ID != request.ReleaseID || release.ServiceID != request.ServiceID {
+		if errors.Is(err, ErrNotFound) || err == nil {
+			writeError(w, http.StatusNotFound, "not_found")
+		} else {
+			writeError(w, http.StatusInternalServerError, "internal_error")
+		}
+		return
+	}
+	environment, ok := findEnvironment(snapshot, request.EnvironmentID)
+	if !ok {
+		writeError(w, http.StatusNotFound, "not_found")
+		return
+	}
+	approvalSatisfied := domain.HasRequiredApproval(environment, request, approvals)
+	writeJSON(w, http.StatusOK, approvalStatusResponse{
+		RequestID:         request.ID,
+		ApprovalPolicy:    environment.ApprovalPolicy,
+		ApprovalRequired:  environment.ApprovalPolicy != domain.ApprovalNotRequired,
+		ApprovalSatisfied: approvalSatisfied,
+	})
+}
+
+func (h *Handler) loadAuthorizationContext(w http.ResponseWriter, r *http.Request) (domain.AuthorizationContext, bool) {
+	principal, ok := principalFromContext(r.Context())
+	if !ok || principal.UserID == "" {
+		writeError(w, http.StatusUnauthorized, "authentication_required")
+		return domain.AuthorizationContext{}, false
+	}
+	snapshot, err := h.repository.LoadAuthorizationContext(r.Context(), principal.UserID, h.organizationID)
+	if err != nil {
+		if errors.Is(err, ErrNotFound) {
+			writeError(w, http.StatusUnauthorized, "authentication_required")
+		} else {
+			writeError(w, http.StatusInternalServerError, "internal_error")
+		}
+		return domain.AuthorizationContext{}, false
+	}
+	if snapshot.User.ID != principal.UserID || snapshot.Organization.ID != h.organizationID {
+		writeError(w, http.StatusUnauthorized, "authentication_required")
+		return domain.AuthorizationContext{}, false
+	}
+	return snapshot, true
+}
+
+func principalFromContext(ctx context.Context) (Principal, bool) {
+	principal, ok := ctx.Value(principalContextKey{}).(Principal)
+	return principal, ok
+}
+
+func findEnvironment(snapshot domain.AuthorizationContext, id domain.EnvironmentID) (domain.Environment, bool) {
+	var found *domain.Environment
+	for index := range snapshot.Environments {
+		environment := &snapshot.Environments[index]
+		if environment.ID != id || environment.OrganizationID != snapshot.Organization.ID {
+			continue
+		}
+		if found != nil {
+			return domain.Environment{}, false
+		}
+		found = environment
+	}
+	if found == nil {
+		return domain.Environment{}, false
+	}
+	return *found, true
+}
+
+func secureHeaders(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		next.ServeHTTP(w, r)
+	})
+}
+
+func writeError(w http.ResponseWriter, status int, message string) {
+	writeJSON(w, status, errorResponse{Error: message})
+}
+
+func writeJSON(w http.ResponseWriter, status int, value any) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(value)
+}
