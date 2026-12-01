@@ -176,7 +176,6 @@ type Approval struct {
 	DecidedAt time.Time
 }
 
-// JobStatus is a placeholder until the platform's job state machine is agreed.
 type JobStatus string
 
 type Job struct {
