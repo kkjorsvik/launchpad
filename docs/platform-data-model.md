@@ -1,7 +1,7 @@
 # Platform data model — first design
 
-Status: agreed conceptual model; no persistence schema or authorization code is
-implemented by this document.
+Status: agreed conceptual model, with initial storage-neutral Go record types in
+`platform/domain`. Persistence and authorization enforcement are not implemented.
 
 ## Scope and assumptions
 
@@ -21,6 +21,7 @@ fields and filters are not authorization.
 | --- | --- |
 | Organization | Administrative boundary. The initial deployment has one organization. |
 | User | Person identified by an external identity-provider subject; has lifecycle state. |
+| OrganizationMembership | Links a user to the organization and assigns organization-level role and membership state. |
 | Team | Organization-owned group of people responsible for services. |
 | Membership | Links one user to one team with a team role and active/suspended state. |
 | Project | Optional organization-owned grouping of services; grants no permissions. |
@@ -37,11 +38,14 @@ fields and filters are not authorization.
 Relationships at a glance:
 
 ```text
-Organization ──< Team ──< Membership >── User
-      │              └──< Service >── Project (optional)
-      └──< Environment       │
-                             ├──< Release
-                             └──< ServiceEnvironment >── Environment
+Organization ──< OrganizationMembership >── User
+      ├──< Team ──< Membership >── User
+      ├──< Environment
+      └──< Project (optional)
+
+Team ──< Service >── Project (optional)
+Service ──< Release
+Service ──< ServiceEnvironment >── Environment
 
 DeploymentRequest ──> Service + Release + Environment
         ├──< Approval
@@ -85,7 +89,7 @@ rules are in [the ownership model](ownership-model.md).
 
 ## Still open
 
-The following choices are intentionally deferred until the model is reviewed:
+The following choices are intentionally deferred:
 
 - Identity provider, login/session design, invitations, and account recovery.
 - Database, migration tool, repository interfaces, and ID encoding.
@@ -97,6 +101,8 @@ The following choices are intentionally deferred until the model is reviewed:
 
 ## Next design increment
 
-Review this conceptual model and settle the request/job/deployment state transitions
-and authorization capability matrix. Then choose persistence and migration
-approach before implementing database tables or authenticated write operations.
+The first Go package captures record shapes and typed ID distinctions without
+choosing a database, ID encoding, or wire format. It does not validate cross-record
+references, enforce authorization, or perform state transitions. Next, settle the
+request/job/deployment state transitions and authorization capability matrix;
+then choose persistence and migrations before implementing database-backed writes.

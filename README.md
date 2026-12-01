@@ -15,6 +15,20 @@ uv run --project tools/release --locked launchpad-release catalog --repo-root .
 See the [catalog guide](docs/service-catalog.md) for registration, filters and JSON
 output. Live status is explicitly not checked; ownership is not authorization.
 
+## Platform core (Go)
+
+The storage-neutral domain records and typed IDs are in `platform/domain`. This is
+the first Go implementation slice; it does not yet provide persistence, an
+authenticated API, or authorization enforcement. From the repository root:
+
+```sh
+cd platform
+go build ./...
+```
+
+See the [platform data model](docs/platform-data-model.md) for the entity
+relationships and the next design decisions.
+
 ## Goals
 
 - Reduce repetitive developer and operational tasks
@@ -26,6 +40,7 @@ output. Live status is explicitly not checked; ownership is not authorization.
 
 ## Technology Stack
 
+- Go (platform API and workers)
 - Python
 - GitHub Actions
 - Docker
