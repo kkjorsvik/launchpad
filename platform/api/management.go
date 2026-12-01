@@ -26,6 +26,8 @@ type ManagementRepository interface {
 	ListProjects(context.Context, domain.UserID, domain.OrganizationID) ([]domain.Project, error)
 	CreateProject(context.Context, domain.UserID, domain.OrganizationID, string, string) (domain.Project, error)
 	CreateService(context.Context, domain.UserID, domain.OrganizationID, domain.TeamID, *domain.ProjectID, []domain.EnvironmentID, string, string) (domain.Service, error)
+	ListServiceReleases(context.Context, domain.OrganizationID, domain.ServiceID) ([]domain.Release, error)
+	CreateRelease(context.Context, domain.UserID, domain.OrganizationID, domain.ServiceID, string, string) (domain.Release, error)
 	ListEnvironments(context.Context, domain.UserID, domain.OrganizationID) ([]domain.Environment, error)
 	CreateEnvironment(context.Context, domain.UserID, domain.OrganizationID, string, string, domain.DeploymentApprovalPolicy) (domain.Environment, error)
 	ListEnvironmentGrants(context.Context, domain.UserID, domain.OrganizationID, domain.EnvironmentID) ([]domain.EnvironmentGrant, error)
@@ -69,6 +71,15 @@ type serviceResponse struct {
 	OwningTeamID domain.TeamID          `json:"owning_team_id"`
 	ProjectID    *domain.ProjectID      `json:"project_id,omitempty"`
 	Environments []domain.EnvironmentID `json:"environment_ids"`
+}
+
+type releaseResponse struct {
+	ID           domain.ReleaseID `json:"id"`
+	ServiceID    domain.ServiceID `json:"service_id"`
+	SourceCommit string           `json:"source_commit"`
+	ImageDigest  string           `json:"image_digest"`
+	CreatedBy    domain.UserID    `json:"created_by"`
+	CreatedAt    string           `json:"created_at"`
 }
 
 type environmentResponse struct {
@@ -126,6 +137,8 @@ func (h *Handler) registerManagementRoutes(mux *http.ServeMux, authenticator Aut
 	mux.Handle("GET /v1/teams/{teamID}/members", RequireAuthentication(authenticator, http.HandlerFunc(h.listTeamUsers)))
 	mux.Handle("PUT /v1/teams/{teamID}/members/{userID}", RequireAuthentication(authenticator, http.HandlerFunc(h.updateTeamMembership)))
 	mux.Handle("POST /v1/services", RequireAuthentication(authenticator, http.HandlerFunc(h.createService)))
+	mux.Handle("GET /v1/services/{serviceID}/releases", RequireAuthentication(authenticator, http.HandlerFunc(h.listServiceReleases)))
+	mux.Handle("POST /v1/services/{serviceID}/releases", RequireAuthentication(authenticator, http.HandlerFunc(h.createRelease)))
 	mux.Handle("GET /v1/environments", RequireAuthentication(authenticator, http.HandlerFunc(h.listEnvironments)))
 	mux.Handle("POST /v1/environments", RequireAuthentication(authenticator, http.HandlerFunc(h.createEnvironment)))
 	mux.Handle("GET /v1/projects", RequireAuthentication(authenticator, http.HandlerFunc(h.listProjects)))
@@ -407,6 +420,58 @@ func (h *Handler) createService(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+func (h *Handler) listServiceReleases(w http.ResponseWriter, r *http.Request) {
+	serviceID := domain.ServiceID(r.PathValue("serviceID"))
+	_, _, ok := h.authorizedSnapshot(w, r, domain.AuthorizationRequest{
+		Capability: domain.CapabilityViewService,
+		ServiceID:  serviceID,
+	})
+	if !ok {
+		return
+	}
+	releases, err := h.management.ListServiceReleases(r.Context(), h.organizationID, serviceID)
+	if err != nil {
+		writeManagementError(w, err)
+		return
+	}
+	response := make([]releaseResponse, 0, len(releases))
+	for _, release := range releases {
+		response = append(response, formatRelease(release))
+	}
+	writeJSON(w, http.StatusOK, response)
+}
+
+func (h *Handler) createRelease(w http.ResponseWriter, r *http.Request) {
+	serviceID := domain.ServiceID(r.PathValue("serviceID"))
+	principal, _, ok := h.authorizedSnapshot(w, r, domain.AuthorizationRequest{
+		Capability: domain.CapabilityManageService,
+		ServiceID:  serviceID,
+	})
+	if !ok {
+		return
+	}
+	var input struct {
+		SourceCommit string `json:"source_commit"`
+		ImageDigest  string `json:"image_digest"`
+	}
+	if !decodeJSONBody(w, r, &input) {
+		return
+	}
+	input.SourceCommit = strings.ToLower(strings.TrimSpace(input.SourceCommit))
+	input.ImageDigest = strings.TrimSpace(input.ImageDigest)
+	if domain.ValidateReleaseArtifact(input.SourceCommit, input.ImageDigest) != nil {
+		writeError(w, http.StatusBadRequest, "invalid_release")
+		return
+	}
+	release, err := h.management.CreateRelease(r.Context(), principal.UserID, h.organizationID,
+		serviceID, input.SourceCommit, input.ImageDigest)
+	if err != nil {
+		writeManagementError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, formatRelease(release))
+}
+
 func (h *Handler) listEnvironments(w http.ResponseWriter, r *http.Request) {
 	principal, _, ok := h.authorizedSnapshot(w, r, domain.AuthorizationRequest{Capability: domain.CapabilityManageOrganization})
 	if !ok {
@@ -656,6 +721,12 @@ func formatEnvironmentGrant(grant domain.EnvironmentGrant) environmentGrantRespo
 		response.RevokedAt = &revokedAt
 	}
 	return response
+}
+
+func formatRelease(release domain.Release) releaseResponse {
+	return releaseResponse{ID: release.ID, ServiceID: release.ServiceID, SourceCommit: release.SourceCommit,
+		ImageDigest: release.ImageDigest, CreatedBy: release.CreatedBy,
+		CreatedAt: release.CreatedAt.UTC().Format(time.RFC3339Nano)}
 }
 
 func formatInvitation(invitation domain.Invitation) invitationResponse {

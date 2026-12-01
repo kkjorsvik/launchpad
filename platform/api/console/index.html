@@ -260,11 +260,40 @@
           <p id="service-team-hint" class="empty-state" hidden>Create a team before registering a service.</p>
           <div class="table-wrap team-table">
             <table>
-              <thead><tr><th>Name</th><th>Slug</th><th>Owning team</th><th>Project</th><th>Environments</th></tr></thead>
+              <thead><tr><th>Name</th><th>Slug</th><th>Owning team</th><th>Project</th><th>Environments</th><th></th></tr></thead>
               <tbody id="service-rows"></tbody>
             </table>
           </div>
           <p id="services-empty" class="empty-state" hidden>No services registered yet.</p>
+        </section>
+
+        <section id="service-release-detail" class="panel section-panel" hidden>
+          <div class="panel-heading">
+            <div>
+              <p class="eyebrow">Immutable artifacts</p>
+              <h2 id="selected-service-name">Service releases</h2>
+            </div>
+            <button id="close-service-releases" class="button button-quiet" type="button">Close</button>
+          </div>
+          <p class="muted">Record the full commit and immutable image digest reported by your build. Launchpad stores these references; it does not build, publish, verify that they exist, or deploy the image.</p>
+          <form id="release-form" class="release-form">
+            <div class="field">
+              <label for="release-source-commit">Full source commit</label>
+              <input id="release-source-commit" name="source_commit" type="text" minlength="40" maxlength="64" pattern="([a-fA-F0-9]{40}|[a-fA-F0-9]{64})" autocomplete="off" placeholder="40 or 64 character commit hash" required>
+            </div>
+            <div class="field">
+              <label for="release-image-digest">Image digest</label>
+              <input id="release-image-digest" name="image_digest" type="text" pattern="sha256:[a-f0-9]{64}" autocomplete="off" placeholder="sha256:…" required>
+            </div>
+            <button class="button button-primary" type="submit">Record release</button>
+          </form>
+          <div class="table-wrap team-table">
+            <table>
+              <thead><tr><th>Source commit</th><th>Image digest</th><th>Recorded by</th><th>Recorded</th></tr></thead>
+              <tbody id="release-rows"></tbody>
+            </table>
+          </div>
+          <p id="releases-empty" class="empty-state" hidden>No release records for this service.</p>
         </section>
 
         <section class="panel section-panel">

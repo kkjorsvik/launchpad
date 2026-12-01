@@ -6,6 +6,7 @@ let organizationUsers = [];
 let organizationTeams = [];
 let selectedTeam = null;
 let selectedEnvironment = null;
+let selectedService = null;
 
 function showView(id) {
   for (const viewId of views) byId(viewId).hidden = viewId !== id;
@@ -196,7 +197,69 @@ function renderServices(services, teams, projects, environments) {
     row.append(createCell(teamNames.get(service.owning_team_id) || service.owning_team_id));
     row.append(createCell(service.project_id ? projectNames.get(service.project_id) || service.project_id : "—"));
     row.append(createCell((service.environment_ids || []).map((id) => environmentNames.get(id) || id).join(", ") || "—"));
+    const actions = document.createElement("td");
+    const releases = document.createElement("button");
+    releases.className = "button button-small button-manage";
+    releases.type = "button";
+    releases.textContent = "Releases";
+    releases.addEventListener("click", () => openServiceReleases(service));
+    actions.append(releases);
+    row.append(actions);
     body.append(row);
+  }
+}
+
+function renderReleases(releases) {
+  const body = byId("release-rows");
+  body.replaceChildren();
+  byId("releases-empty").hidden = releases.length !== 0;
+  const usersByID = new Map(organizationUsers.map((user) => [user.id, user]));
+  for (const release of releases) {
+    const row = document.createElement("tr");
+    row.append(createCell(release.source_commit));
+    row.append(createCell(release.image_digest));
+    row.append(createCell(usersByID.get(release.created_by)?.email || release.created_by));
+    row.append(createCell(formatDate(release.created_at)));
+    body.append(row);
+  }
+}
+
+async function openServiceReleases(service, preserveNotice = false) {
+  selectedService = service;
+  byId("selected-service-name").textContent = `${service.name} releases`;
+  byId("service-release-detail").hidden = false;
+  if (!preserveNotice) showNotice("");
+  try {
+    const releases = await api(`/v1/services/${encodeURIComponent(service.id)}/releases`);
+    renderReleases(Array.isArray(releases) ? releases : []);
+    byId("service-release-detail").scrollIntoView({ behavior: "smooth", block: "start" });
+    return true;
+  } catch (error) {
+    showNotice(`Could not load ${service.name} releases: ${error.message}`, "error");
+    return false;
+  }
+}
+
+async function createRelease(event) {
+  event.preventDefault();
+  if (!selectedService) return;
+  const form = byId("release-form");
+  const submit = form.querySelector("button[type=submit]");
+  submit.disabled = true;
+  try {
+    await api(`/v1/services/${encodeURIComponent(selectedService.id)}/releases`, {
+      method: "POST",
+      body: JSON.stringify({
+        source_commit: byId("release-source-commit").value.trim(),
+        image_digest: byId("release-image-digest").value.trim(),
+      }),
+    });
+    form.reset();
+    if (await openServiceReleases(selectedService, true)) showNotice("Release reference recorded. No image was built or deployed.", "success");
+  } catch (error) {
+    showNotice(`Could not record release: ${error.message}`, "error");
+  } finally {
+    submit.disabled = false;
   }
 }
 
@@ -702,10 +765,12 @@ byId("project-form").addEventListener("submit", createProject);
 byId("service-form").addEventListener("submit", createService);
 byId("environment-form").addEventListener("submit", createEnvironment);
 byId("environment-grant-form").addEventListener("submit", addEnvironmentGrant);
+byId("release-form").addEventListener("submit", createRelease);
 byId("grant-principal-kind").addEventListener("change", renderGrantPrincipalOptions);
 byId("team-member-form").addEventListener("submit", addTeamMember);
 byId("close-team-detail").addEventListener("click", () => { byId("team-detail").hidden = true; });
 byId("close-environment-grants").addEventListener("click", () => { byId("environment-grant-detail").hidden = true; });
+byId("close-service-releases").addEventListener("click", () => { byId("service-release-detail").hidden = true; });
 byId("accept-form").addEventListener("submit", acceptInvitation);
 byId("copy-token").addEventListener("click", copyToken);
 byId("sign-out").addEventListener("click", signOut);

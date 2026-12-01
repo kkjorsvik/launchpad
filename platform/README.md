@@ -133,6 +133,8 @@ The authenticated management routes are:
 | `GET /v1/projects`, `POST /v1/projects` | Organization admin |
 | `GET /v1/services` | Active members with service view access; organization admins see all |
 | `POST /v1/services` | Owning team owner/developer or organization admin |
+| `GET /v1/services/{serviceID}/releases` | Active service viewers |
+| `POST /v1/services/{serviceID}/releases` | Owning team owner/developer or organization admin |
 | `GET /v1/environments`, `POST /v1/environments` | Organization admin |
 | `GET/POST /v1/environments/{environmentID}/grants` | Organization admin |
 | `DELETE /v1/environments/{environmentID}/grants/{grantID}` | Organization admin |
@@ -145,6 +147,11 @@ an optional `project_id` and `environment_ids` array. Every selected environment
 must exist in the same organization; repeated or empty IDs are rejected. The
 environment list may be empty. It registers catalog metadata and does not deploy
 a workload.
+`POST /v1/services/{serviceID}/releases` accepts a full 40- or 64-character
+source commit hash and an immutable `sha256:<64 lowercase hex>` image digest.
+It records artifact metadata only; Launchpad does not verify that the commit or
+image exists, build or publish an image, or start a deployment. The same
+commit/digest pair cannot be recorded twice for one service.
 `POST /v1/environments` accepts a `slug`, `name`, and `approval_policy`. Valid
 policies are `required_by_different_user`, `required`, and `not_required`; the
 first requires a future approver to differ from the requester.
