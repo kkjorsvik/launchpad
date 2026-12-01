@@ -56,6 +56,10 @@ workers or perform cloud actions.
   records successful administration actions in the append-only audit table.
 - Provider groups and email claims do not grant Launchpad permissions. Team roles
   and environment grants are stored and evaluated by Launchpad.
+- Launchpad user suspension/deactivation and membership changes take effect on
+  the next request because identity and membership are resolved from PostgreSQL
+  each time. The API does not query the identity provider for out-of-band token
+  revocation; otherwise an access token is accepted until its expiry.
 
 The authenticated management routes are:
 
