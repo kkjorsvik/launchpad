@@ -1,0 +1,102 @@
+# Platform data model — first design
+
+Status: agreed conceptual model; no persistence schema or authorization code is
+implemented by this document.
+
+## Scope and assumptions
+
+The first complete platform serves one organization with multiple teams. Stable
+internal IDs identify records; names and slugs are renameable labels. Teams are
+the single group concept for the first version. Projects may group services but
+do not grant access or add a second permission-inheritance system.
+
+This model describes product records and their relationships. It does not select
+an identity provider, database, API framework, or deployment runtime. The current
+local catalog and API remain file-backed development tools; their declared owner
+fields and filters are not authorization.
+
+## Records and relationships
+
+| Record | Purpose and key relationships |
+| --- | --- |
+| Organization | Administrative boundary. The initial deployment has one organization. |
+| User | Person identified by an external identity-provider subject; has lifecycle state. |
+| Team | Organization-owned group of people responsible for services. |
+| Membership | Links one user to one team with a team role and active/suspended state. |
+| Project | Optional organization-owned grouping of services; grants no permissions. |
+| Service | Organization-unique stable identity, owned by exactly one team; may belong to a project. |
+| Environment | Centrally managed deployment destination with its own grants and approval policy. |
+| ServiceEnvironment | Explicit record connecting a service to an environment it may target; the connection alone is not a user grant. |
+| Release | Immutable source commit and artifact identity, including image digest; belongs to a service. |
+| DeploymentRequest | User's intent to deploy a specific release to a specific service and environment. |
+| Approval | Decision on the exact deployment request, release, service, and environment; records approver and time. |
+| Job | Durable execution record for a request, with state, retries, idempotency key, and timestamps. |
+| Deployment | Outcome/history record for an execution attempt, including target, release, actor, status, and result. |
+| AuditEvent | Append-only record of actor, action, target, time, and outcome for security-relevant changes. |
+
+Relationships at a glance:
+
+```text
+Organization ──< Team ──< Membership >── User
+      │              └──< Service >── Project (optional)
+      └──< Environment       │
+                             ├──< Release
+                             └──< ServiceEnvironment >── Environment
+
+DeploymentRequest ──> Service + Release + Environment
+        ├──< Approval
+        └──< Job ──< Deployment
+
+AuditEvent ──> actor + action target
+```
+
+The request captures what was asked for, the job captures work lifecycle and
+recovery, and the deployment captures the attempted/resulting release in the
+environment. These are separate records so retries, cancellation, and failures do
+not overwrite the user's intent or immutable release identity.
+
+## Identity and authorization requirements
+
+- Use stable internal IDs for domain records. Keep slugs and display names
+  renameable and unique only within their defined scope.
+- A manifest's owner and requested environment are claims to validate, not grants
+  of ownership or deployment access.
+- Deny by default. Check active user status, current team membership, service
+  ownership, and explicit environment capability for each action.
+- Recheck authorization when a queued job starts. Membership removal or
+  suspension must prevent not-yet-started unauthorized work from running.
+- Bind approval to the exact service, release, environment, and request. Material
+  changes invalidate the approval. An administrator does not silently bypass a
+  protected-environment approval rule.
+- Keep deployment, approval, log reading, secret use, and membership management
+  as distinct capabilities. Secrets are never returned in ordinary catalog or
+  manifest responses.
+- Ownership transfer requires authorization by the current owner or organization
+  administrator and acceptance by the destination team's owner. Record both sides
+  and recalculate access before accepting new work.
+- Preserve audit history when users, teams, services, or environments are
+  suspended or archived. Prevent removing the last organization administrator
+  or leaving services without an accountable team.
+
+Initial role names are organization admin, team owner, developer, and viewer.
+Environment capabilities such as deploy and approve are additional grants rather
+than implied powers of a team role. The detailed capability matrix and enforcement
+rules are in [the ownership model](ownership-model.md).
+
+## Still open
+
+The following choices are intentionally deferred until the model is reviewed:
+
+- Identity provider, login/session design, invitations, and account recovery.
+- Database, migration tool, repository interfaces, and ID encoding.
+- Whether audit events share the primary database or use a separate durable sink.
+- Exact deployment-request and job state machines, retry/cancel semantics, and
+  how concurrent work is serialized per service and environment.
+- Retention periods, archival behavior, and the schema evolution policy.
+- Project lifecycle and future cross-team collaboration grants.
+
+## Next design increment
+
+Review this conceptual model and settle the request/job/deployment state transitions
+and authorization capability matrix. Then choose persistence and migration
+approach before implementing database tables or authenticated write operations.

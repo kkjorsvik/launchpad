@@ -2,6 +2,9 @@
 
 Status: initial design contract, not implemented authorization.
 
+See [the first platform data model](platform-data-model.md) for explicit record
+relationships and the distinction between a deployment request, job, and result.
+
 ## Objects and responsibility
 
 - Organization: the single Launchpad installation's administrative boundary.
