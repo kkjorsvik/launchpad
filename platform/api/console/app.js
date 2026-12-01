@@ -2,6 +2,8 @@ const byId = (id) => document.getElementById(id);
 
 const views = ["login-view", "access-view", "member-view", "admin-view"];
 const notice = byId("notice");
+let organizationUsers = [];
+let selectedTeam = null;
 
 function showView(id) {
   for (const viewId of views) byId(viewId).hidden = viewId !== id;
@@ -98,11 +100,127 @@ function renderInvitations(invitations) {
   }
 }
 
+function renderTeams(teams) {
+  const body = byId("team-rows");
+  body.replaceChildren();
+  byId("teams-empty").hidden = teams.length !== 0;
+  byId("team-count").textContent = String(teams.length);
+  for (const team of teams) {
+    const row = document.createElement("tr");
+    row.append(createCell(team.name));
+    row.append(createCell(team.slug));
+    const actions = document.createElement("td");
+    const manage = document.createElement("button");
+    manage.className = "button button-small button-manage";
+    manage.type = "button";
+    manage.textContent = "Manage members";
+    manage.addEventListener("click", () => openTeam(team));
+    actions.append(manage);
+    row.append(actions);
+    body.append(row);
+  }
+}
+
+function makeSelect(options, selected, label) {
+  const select = document.createElement("select");
+  select.setAttribute("aria-label", label);
+  for (const [value, text] of options) {
+    const option = document.createElement("option");
+    option.value = value;
+    option.textContent = text;
+    option.selected = value === selected;
+    select.append(option);
+  }
+  return select;
+}
+
+function renderTeamMembers(team, members) {
+  const body = byId("team-member-rows");
+  body.replaceChildren();
+  byId("team-members-empty").hidden = members.length !== 0;
+  const memberIDs = new Set(members.map((member) => member.user_id));
+  const available = organizationUsers.filter((user) => user.status === "active" && user.membership_status === "active" && !memberIDs.has(user.id));
+  const userSelect = byId("team-member-user");
+  userSelect.replaceChildren();
+  if (available.length === 0) {
+    const option = document.createElement("option");
+    option.value = "";
+    option.textContent = "No eligible organization members";
+    userSelect.append(option);
+    userSelect.disabled = true;
+    byId("team-member-form").querySelector("button[type=submit]").disabled = true;
+  } else {
+    userSelect.disabled = false;
+    byId("team-member-form").querySelector("button[type=submit]").disabled = false;
+    for (const user of available) {
+      const option = document.createElement("option");
+      option.value = user.id;
+      option.textContent = user.email || user.id;
+      userSelect.append(option);
+    }
+  }
+
+  for (const member of members) {
+    const row = document.createElement("tr");
+    row.append(createCell(member.email || member.user_id));
+    row.append(createPill(member.user_status));
+    const roleCell = document.createElement("td");
+    const role = makeSelect([["owner", "Owner"], ["developer", "Developer"], ["viewer", "Viewer"]], member.role, `Team role for ${member.email || member.user_id}`);
+    roleCell.append(role);
+    row.append(roleCell);
+    const statusCell = document.createElement("td");
+    const status = makeSelect([["active", "Active"], ["suspended", "Suspended"]], member.membership_status, `Membership state for ${member.email || member.user_id}`);
+    statusCell.append(status);
+    row.append(statusCell);
+    const actionCell = document.createElement("td");
+    const save = document.createElement("button");
+    save.className = "button button-small button-save";
+    save.type = "button";
+    save.textContent = "Save";
+    save.addEventListener("click", () => updateTeamMember(team, member, role.value, status.value, save));
+    actionCell.append(save);
+    row.append(actionCell);
+    body.append(row);
+  }
+}
+
+async function openTeam(team, preserveNotice = false) {
+  selectedTeam = team;
+  byId("selected-team-name").textContent = team.name;
+  byId("team-detail").hidden = false;
+  if (!preserveNotice) showNotice("");
+  try {
+    const members = await api(`/v1/teams/${encodeURIComponent(team.id)}/members`);
+    renderTeamMembers(team, Array.isArray(members) ? members : []);
+    byId("team-detail").scrollIntoView({ behavior: "smooth", block: "start" });
+    return true;
+  } catch (error) {
+    showNotice(`Could not load ${team.name} members: ${error.message}`, "error");
+    return false;
+  }
+}
+
+async function updateTeamMember(team, member, role, status, button) {
+  button.disabled = true;
+  try {
+    await api(`/v1/teams/${encodeURIComponent(team.id)}/members/${encodeURIComponent(member.user_id)}`, {
+      method: "PUT",
+      body: JSON.stringify({ role, status }),
+    });
+    if (await openTeam(team, true)) showNotice("Team membership updated.", "success");
+  } catch (error) {
+    showNotice(`Could not update team membership: ${error.message}`, "error");
+    button.disabled = false;
+  }
+}
+
 async function loadAdminView() {
   try {
-    const [usersResult, invitationsResult] = await Promise.all([api("/v1/users"), api("/v1/invitations")]);
+    const [usersResult, invitationsResult, teamsResult] = await Promise.all([api("/v1/users"), api("/v1/invitations"), api("/v1/teams")]);
+    organizationUsers = Array.isArray(usersResult) ? usersResult : [];
     renderPeople(Array.isArray(usersResult) ? usersResult : []);
     renderInvitations(Array.isArray(invitationsResult) ? invitationsResult : []);
+    renderTeams(Array.isArray(teamsResult) ? teamsResult : []);
     showView("admin-view");
     byId("account-actions").hidden = false;
   } catch (error) {
@@ -196,6 +314,48 @@ async function acceptInvitation(event) {
   }
 }
 
+async function createTeam(event) {
+  event.preventDefault();
+  const form = byId("team-form");
+  const submit = form.querySelector("button[type=submit]");
+  submit.disabled = true;
+  try {
+    const team = await api("/v1/teams", {
+      method: "POST",
+      body: JSON.stringify({ name: byId("team-name").value.trim(), slug: byId("team-slug").value.trim() }),
+    });
+    form.reset();
+    showNotice(`Team ${team.name} created. Assign at least one active owner.`, "success");
+    await loadAdminView();
+    await openTeam(team, true);
+  } catch (error) {
+    showNotice(`Could not create team: ${error.message}`, "error");
+  } finally {
+    submit.disabled = false;
+  }
+}
+
+async function addTeamMember(event) {
+  event.preventDefault();
+  if (!selectedTeam) return;
+  const form = byId("team-member-form");
+  const submit = form.querySelector("button[type=submit]");
+  const userID = byId("team-member-user").value;
+  if (!userID) return;
+  submit.disabled = true;
+  try {
+    await api(`/v1/teams/${encodeURIComponent(selectedTeam.id)}/members/${encodeURIComponent(userID)}`, {
+      method: "PUT",
+      body: JSON.stringify({ role: byId("team-member-role").value, status: "active" }),
+    });
+    if (await openTeam(selectedTeam, true)) showNotice("Member added to the team.", "success");
+  } catch (error) {
+    showNotice(`Could not add team member: ${error.message}`, "error");
+  } finally {
+    submit.disabled = !byId("team-member-user").value;
+  }
+}
+
 async function copyToken() {
   const token = byId("created-token").value;
   try {
@@ -221,6 +381,9 @@ async function signOut() {
 }
 
 byId("invite-form").addEventListener("submit", createInvitation);
+byId("team-form").addEventListener("submit", createTeam);
+byId("team-member-form").addEventListener("submit", addTeamMember);
+byId("close-team-detail").addEventListener("click", () => { byId("team-detail").hidden = true; });
 byId("accept-form").addEventListener("submit", acceptInvitation);
 byId("copy-token").addEventListener("click", copyToken);
 byId("sign-out").addEventListener("click", signOut);
