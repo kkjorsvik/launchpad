@@ -9,6 +9,8 @@ relationships and the distinction between a deployment request, job, and result.
 
 - Organization: the single Launchpad installation's administrative boundary.
 - User: an authenticated person with lifecycle status and team memberships.
+- Organization membership: assigns organization-level roles, including admin;
+  kept separate from team membership.
 - Team/group: one concept for v1; membership groups people and assigns roles.
 - Project: an optional future grouping of services, not a second permissions
   inheritance system in this first slice.

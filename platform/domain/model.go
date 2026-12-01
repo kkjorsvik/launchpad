@@ -1,0 +1,222 @@
+package domain
+
+import "time"
+
+// IDs are distinct string types so code cannot accidentally use an ID from a
+// different record type. Their encoding and generation strategy remain open.
+type (
+	OrganizationID       string
+	UserID               string
+	TeamID               string
+	OrganizationMemberID string
+	MembershipID         string
+	ProjectID            string
+	ServiceID            string
+	EnvironmentID        string
+	ServiceEnvironmentID string
+	ReleaseID            string
+	DeploymentRequestID  string
+	ApprovalID           string
+	JobID                string
+	DeploymentID         string
+	AuditEventID         string
+)
+
+type OrganizationStatus string
+
+const (
+	OrganizationActive   OrganizationStatus = "active"
+	OrganizationArchived OrganizationStatus = "archived"
+)
+
+type UserStatus string
+
+const (
+	UserActive      UserStatus = "active"
+	UserSuspended   UserStatus = "suspended"
+	UserDeactivated UserStatus = "deactivated"
+)
+
+type MembershipStatus string
+
+const (
+	MembershipActive    MembershipStatus = "active"
+	MembershipSuspended MembershipStatus = "suspended"
+)
+
+type OrganizationRole string
+
+const (
+	OrganizationAdmin  OrganizationRole = "admin"
+	OrganizationMember OrganizationRole = "member"
+)
+
+type TeamRole string
+
+const (
+	TeamOwner     TeamRole = "owner"
+	TeamDeveloper TeamRole = "developer"
+	TeamViewer    TeamRole = "viewer"
+)
+
+type Organization struct {
+	ID        OrganizationID
+	Slug      string
+	Name      string
+	Status    OrganizationStatus
+	CreatedAt time.Time
+}
+
+// User identity is keyed by the issuer and subject supplied by an external
+// identity provider. Email is deliberately not an identity key.
+type User struct {
+	ID              UserID
+	IdentityIssuer  string
+	IdentitySubject string
+	Status          UserStatus
+	CreatedAt       time.Time
+}
+
+type OrganizationMembership struct {
+	ID             OrganizationMemberID
+	OrganizationID OrganizationID
+	UserID         UserID
+	Role           OrganizationRole
+	Status         MembershipStatus
+	CreatedAt      time.Time
+}
+
+type Team struct {
+	ID             TeamID
+	OrganizationID OrganizationID
+	Slug           string
+	Name           string
+	CreatedAt      time.Time
+}
+
+type Membership struct {
+	ID        MembershipID
+	TeamID    TeamID
+	UserID    UserID
+	Role      TeamRole
+	Status    MembershipStatus
+	CreatedAt time.Time
+}
+
+type Project struct {
+	ID             ProjectID
+	OrganizationID OrganizationID
+	Slug           string
+	Name           string
+	CreatedAt      time.Time
+}
+
+type Service struct {
+	ID             ServiceID
+	OrganizationID OrganizationID
+	OwningTeamID   TeamID
+	ProjectID      *ProjectID
+	Slug           string
+	Name           string
+	CreatedAt      time.Time
+}
+
+type Environment struct {
+	ID             EnvironmentID
+	OrganizationID OrganizationID
+	Slug           string
+	Name           string
+	CreatedAt      time.Time
+}
+
+// ServiceEnvironment records that a service may target an environment. It is
+// not a user or team permission grant.
+type ServiceEnvironment struct {
+	ID            ServiceEnvironmentID
+	ServiceID     ServiceID
+	EnvironmentID EnvironmentID
+	CreatedAt     time.Time
+}
+
+// Release identifies immutable source and artifact inputs for a service.
+type Release struct {
+	ID           ReleaseID
+	ServiceID    ServiceID
+	SourceCommit string
+	ImageDigest  string
+	CreatedBy    UserID
+	CreatedAt    time.Time
+}
+
+// DeploymentRequest captures a user's intent to deploy one release to one
+// service and environment. Workflow status semantics are not defined yet.
+type DeploymentRequest struct {
+	ID            DeploymentRequestID
+	ServiceID     ServiceID
+	EnvironmentID EnvironmentID
+	ReleaseID     ReleaseID
+	RequestedBy   UserID
+	CreatedAt     time.Time
+}
+
+type ApprovalDecision string
+
+const (
+	ApprovalApproved ApprovalDecision = "approved"
+	ApprovalRejected ApprovalDecision = "rejected"
+)
+
+// Approval refers to the exact request, which fixes its service, release, and
+// environment. Authorization and approval-policy checks are not implemented.
+type Approval struct {
+	ID        ApprovalID
+	RequestID DeploymentRequestID
+	Decision  ApprovalDecision
+	DecidedBy UserID
+	DecidedAt time.Time
+}
+
+// JobStatus is a placeholder until the platform's job state machine is agreed.
+type JobStatus string
+
+type Job struct {
+	ID             JobID
+	RequestID      DeploymentRequestID
+	Status         JobStatus
+	AttemptCount   uint32
+	IdempotencyKey string
+	CreatedAt      time.Time
+	UpdatedAt      time.Time
+}
+
+type DeploymentStatus string
+
+// Deployment records one attempt and its outcome. It is separate from the
+// request and job so retries do not overwrite intent or release identity.
+type Deployment struct {
+	ID            DeploymentID
+	RequestID     DeploymentRequestID
+	JobID         JobID
+	Attempt       uint32
+	ServiceID     ServiceID
+	EnvironmentID EnvironmentID
+	ReleaseID     ReleaseID
+	Status        DeploymentStatus
+	StartedAt     time.Time
+	FinishedAt    *time.Time
+	OutcomeCode   string
+}
+
+type AuditOutcome string
+
+// AuditEvent is append-only by contract; immutable storage is not implemented.
+type AuditEvent struct {
+	ID             AuditEventID
+	OrganizationID OrganizationID
+	ActorID        *UserID
+	Action         string
+	TargetKind     string
+	TargetID       string
+	Outcome        AuditOutcome
+	OccurredAt     time.Time
+}
