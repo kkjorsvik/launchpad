@@ -223,6 +223,43 @@
         <section class="panel section-panel">
           <div class="panel-heading">
             <div>
+              <p class="eyebrow">Catalog</p>
+              <h2>Services</h2>
+            </div>
+          </div>
+          <p class="muted">Register a service and assign it to an owning team. A project is optional. This creates Launchpad catalog metadata only; it does not deploy anything.</p>
+          <form id="service-form" class="invite-form">
+            <div class="field">
+              <label for="service-name">Service name</label>
+              <input id="service-name" name="name" maxlength="120" placeholder="Platform API" required>
+            </div>
+            <div class="field">
+              <label for="service-slug">Service slug</label>
+              <input id="service-slug" name="slug" maxlength="63" pattern="[a-z0-9]([a-z0-9-]*[a-z0-9])?" placeholder="platform-api" required>
+            </div>
+            <div class="field">
+              <label for="service-team">Owning team</label>
+              <select id="service-team" name="owning_team_id" required></select>
+            </div>
+            <div class="field">
+              <label for="service-project">Project (optional)</label>
+              <select id="service-project" name="project_id"></select>
+            </div>
+            <button class="button button-primary invite-submit" type="submit">Register service</button>
+          </form>
+          <p id="service-team-hint" class="empty-state" hidden>Create a team before registering a service.</p>
+          <div class="table-wrap team-table">
+            <table>
+              <thead><tr><th>Name</th><th>Slug</th><th>Owning team</th><th>Project</th></tr></thead>
+              <tbody id="service-rows"></tbody>
+            </table>
+          </div>
+          <p id="services-empty" class="empty-state" hidden>No services registered yet.</p>
+        </section>
+
+        <section class="panel section-panel">
+          <div class="panel-heading">
+            <div>
               <p class="eyebrow">Organization</p>
               <h2>People</h2>
             </div>

@@ -76,6 +76,7 @@ h3 { margin: 0; font-size: 15px; }
 .button-small:hover { background: #fff5f4; }
 
 .invite-form { display: grid; grid-template-columns: minmax(180px, 1.6fr) minmax(150px, .8fr) auto; align-items: end; gap: 14px; margin-top: 22px; }
+#service-form { grid-template-columns: repeat(4, minmax(130px, 1fr)) auto; }
 .field { display: grid; gap: 7px; }
 label { color: #344054; font-size: 12px; font-weight: 650; }
 input, select, textarea { width: 100%; min-height: 42px; padding: 10px 12px; color: var(--ink); background: #fff; border: 1px solid #d0d5dd; border-radius: 8px; outline: none; }
@@ -126,8 +127,13 @@ td:last-child, th:last-child { text-align: right; }
   .panel { padding: 18px; }
   .welcome-panel { padding: 24px 19px; gap: 14px; }
   .invite-form { grid-template-columns: 1fr; }
+  #service-form { grid-template-columns: 1fr; }
   .team-form, .team-member-form { grid-template-columns: 1fr; }
   .invite-submit { justify-self: start; }
   .token-heading { align-items: flex-start; flex-direction: column; }
   th, td { padding-right: 9px; padding-left: 9px; }
+}
+
+@media (min-width: 701px) and (max-width: 900px) {
+  #service-form { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }

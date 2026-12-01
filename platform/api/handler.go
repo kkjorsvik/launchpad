@@ -57,7 +57,7 @@ type Handler struct {
 // NewHandler builds the platform API handler. It registers no listener; the
 // local executable binds only to loopback. Data routes require the supplied
 // authenticator, and management routes require a repository that supports
-// user, team, project, and grant operations.
+// user, team, project, service, and grant operations.
 func NewHandler(organizationID domain.OrganizationID, repository Repository, authenticator Authenticator) (http.Handler, error) {
 	if organizationID == "" || repository == nil || authenticator == nil {
 		return nil, ErrInvalidHandlerConfig
@@ -76,12 +76,6 @@ func NewHandler(organizationID domain.OrganizationID, repository Repository, aut
 		writeError(w, http.StatusNotFound, "not_found")
 	})
 	return secureHeaders(mux), nil
-}
-
-type serviceResponse struct {
-	ID   domain.ServiceID `json:"id"`
-	Slug string           `json:"slug"`
-	Name string           `json:"name"`
 }
 
 type approvalStatusResponse struct {
@@ -112,7 +106,8 @@ func (h *Handler) listServices(w http.ResponseWriter, r *http.Request) {
 		}) != nil {
 			continue
 		}
-		visible = append(visible, serviceResponse{ID: service.ID, Slug: service.Slug, Name: service.Name})
+		visible = append(visible, serviceResponse{ID: service.ID, Slug: service.Slug, Name: service.Name,
+			OwningTeamID: service.OwningTeamID, ProjectID: service.ProjectID})
 	}
 	writeJSON(w, http.StatusOK, visible)
 }
