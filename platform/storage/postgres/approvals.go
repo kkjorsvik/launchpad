@@ -79,6 +79,11 @@ func (store *Store) CreateApproval(ctx context.Context, actorID domain.UserID, o
 		VALUES ($1,$2,$3,$4,$5,$6)`, approval.ID, organizationID, requestID, decision, actorID, now); err != nil {
 		return domain.Approval{}, translateConstraintError(err)
 	}
+	if decision == domain.ApprovalApproved {
+		if _, err := queueDeploymentJob(ctx, tx, actorID, organizationID, request, now); err != nil {
+			return domain.Approval{}, err
+		}
+	}
 	action := "deployment.approval.reject"
 	if decision == domain.ApprovalApproved {
 		action = "deployment.approval.approve"

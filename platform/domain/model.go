@@ -220,6 +220,7 @@ type DeploymentRequestSummary struct {
 	Request     DeploymentRequest
 	Environment Environment
 	Approval    *Approval
+	Job         *Job
 }
 
 type JobStatus string
