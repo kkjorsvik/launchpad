@@ -1,6 +1,7 @@
 # Ownership model — one organization, multiple teams
 
-Status: initial design contract, not implemented authorization.
+Status: initial capability contract with a local Go evaluator; no authenticated
+API currently invokes it.
 
 See [the first platform data model](platform-data-model.md) for explicit record
 relationships and the distinction between a deployment request, job, and result.
@@ -66,6 +67,29 @@ environment-level policy still to be implemented.
 The Go `EnvironmentGrant.Validate` method checks only the record's local shape.
 It does not validate references or authorize the grantor. No API currently issues
 or enforces these grants.
+
+### Go authorization evaluator
+
+`domain.Authorize` evaluates a capability against a trusted snapshot loaded from
+authoritative records. It denies by default and requires an active user, active
+organization, and exactly one valid active organization membership. Missing,
+unknown, cross-organization, or ambiguous team/service/environment records deny.
+It grants organization management only to organization admins; team owners manage
+their team's memberships; owners and developers register/manage their team's
+services; and active members can view their team's services.
+
+Environment operations require an active, matching environment grant. Deploy and
+approval requests also require the service to be explicitly bound to that
+environment. A team grant for deploy/approval is effective for owners/developers,
+not viewers. An explicit user grant is a narrow org-admin-approved exception and
+can cover a viewer. Log and secret grants can apply to any active team member.
+Organization-admin status alone never supplies these environment capabilities.
+
+The evaluator is not authentication and does not load its own snapshot. The API or
+worker must derive the snapshot from trusted storage, never client-supplied role or
+owner claims. It does not yet check that a deployment request is approved or that
+the requester and approver are different; those rules belong to the deployment
+policy layer. No API currently calls this evaluator.
 
 Secrets are never returned as plaintext by normal catalog or manifest APIs.
 Secret-use permission, log access, deployment access and membership administration

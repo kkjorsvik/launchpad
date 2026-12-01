@@ -105,17 +105,13 @@ The following choices are intentionally deferred:
 
 ## Next design increment
 
-The first Go package captures record shapes and typed ID distinctions without
-choosing a database, ID encoding, or wire format. It does not validate cross-record
-references or enforce authorization. The Go domain package now defines the job
-state transitions; request records remain immutable intent, approvals capture
-decisions, and deployments record execution attempts/results. A repository still
-needs to persist job transitions atomically before workers can safely share them.
-The initial capability matrix and grant shape are now documented in
-`ownership-model.md` and represented by `Capability`, `GrantPrincipal`, and
-`EnvironmentGrant` in Go. The grant validator checks record shape only. Next,
-define when an approval is required and how requester/approver separation works,
-then implement authorization evaluation and persistence.
+The Go domain package now defines typed record shapes, job transitions, environment
+grants, and a pure deny-by-default authorization evaluator. `Authorize` uses a
+trusted snapshot and checks active membership, ownership, scope, bindings, and
+explicit environment grants. It does not authenticate callers, load storage,
+validate a deployment's approval policy, or integrate with an API. Next, define
+when approval is required and whether the requester may approve, then add the
+repository/API layer that constructs trusted snapshots and uses atomic writes.
 
 ## Job lifecycle
 
