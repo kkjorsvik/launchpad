@@ -87,6 +87,11 @@ type OrganizationMembership struct {
 	CreatedAt      time.Time
 }
 
+type OrganizationUser struct {
+	User       User
+	Membership OrganizationMembership
+}
+
 type Team struct {
 	ID             TeamID
 	OrganizationID OrganizationID
@@ -102,6 +107,11 @@ type Membership struct {
 	Role      TeamRole
 	Status    MembershipStatus
 	CreatedAt time.Time
+}
+
+type TeamUser struct {
+	User       User
+	Membership Membership
 }
 
 type Project struct {
