@@ -56,8 +56,8 @@ type Handler struct {
 
 // NewHandler builds the platform API handler. It registers no listener; the
 // local executable binds only to loopback. Data routes require the supplied
-// authenticator, and management routes require a repository that supports the
-// user, team, and grant operations.
+// authenticator, and management routes require a repository that supports
+// user, team, project, and grant operations.
 func NewHandler(organizationID domain.OrganizationID, repository Repository, authenticator Authenticator) (http.Handler, error) {
 	if organizationID == "" || repository == nil || authenticator == nil {
 		return nil, ErrInvalidHandlerConfig

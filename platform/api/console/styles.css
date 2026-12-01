@@ -59,7 +59,7 @@ h3 { margin: 0; font-size: 15px; }
 .panel-heading { display: flex; justify-content: space-between; align-items: center; gap: 16px; margin-bottom: 12px; }
 .section-panel { margin-top: 22px; }
 
-.summary-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
+.summary-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; }
 .summary-card { min-height: 138px; padding: 20px 22px; }
 .summary-label { margin: 0; color: var(--muted); font-size: 13px; font-weight: 600; }
 .summary-value { margin: 12px 0 2px; font-size: 30px; font-weight: 700; letter-spacing: -.04em; }

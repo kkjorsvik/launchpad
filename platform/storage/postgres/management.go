@@ -23,6 +23,8 @@ type UserManagement interface {
 	CreateTeam(context.Context, domain.UserID, domain.OrganizationID, string, string) (domain.Team, error)
 	ListTeamUsers(context.Context, domain.UserID, domain.OrganizationID, domain.TeamID) ([]domain.TeamUser, error)
 	SetTeamMembership(context.Context, domain.UserID, domain.OrganizationID, domain.TeamID, domain.UserID, domain.TeamRole, domain.MembershipStatus) error
+	ListProjects(context.Context, domain.UserID, domain.OrganizationID) ([]domain.Project, error)
+	CreateProject(context.Context, domain.UserID, domain.OrganizationID, string, string) (domain.Project, error)
 	ListEnvironmentGrants(context.Context, domain.UserID, domain.OrganizationID, domain.EnvironmentID) ([]domain.EnvironmentGrant, error)
 	CreateEnvironmentGrant(context.Context, domain.UserID, domain.OrganizationID, domain.EnvironmentID, domain.GrantPrincipal, domain.Capability) (domain.EnvironmentGrant, error)
 	RevokeEnvironmentGrant(context.Context, domain.UserID, domain.OrganizationID, domain.EnvironmentID, domain.EnvironmentGrantID) error

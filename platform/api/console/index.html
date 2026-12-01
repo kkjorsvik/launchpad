@@ -89,6 +89,11 @@
             <p id="team-count" class="summary-value">—</p>
             <p class="summary-detail">Organization teams</p>
           </article>
+          <article class="summary-card">
+            <p class="summary-label">Projects</p>
+            <p id="project-count" class="summary-value">—</p>
+            <p class="summary-detail">Organization projects</p>
+          </article>
         </div>
 
         <section class="panel section-panel">
@@ -185,6 +190,34 @@
             </table>
           </div>
           <p id="team-members-empty" class="empty-state" hidden>No members yet. Add an active organization member and assign an owner.</p>
+        </section>
+
+        <section class="panel section-panel">
+          <div class="panel-heading">
+            <div>
+              <p class="eyebrow">Organization</p>
+              <h2>Projects</h2>
+            </div>
+          </div>
+          <p class="muted">Projects group related services for discovery. Team membership continues to control who can view and manage each service.</p>
+          <form id="project-form" class="team-form">
+            <div class="field">
+              <label for="project-name">Project name</label>
+              <input id="project-name" name="name" maxlength="120" placeholder="Developer Platform" required>
+            </div>
+            <div class="field">
+              <label for="project-slug">Project slug</label>
+              <input id="project-slug" name="slug" maxlength="63" pattern="[a-z0-9]([a-z0-9-]*[a-z0-9])?" placeholder="developer-platform" required>
+            </div>
+            <button class="button button-primary" type="submit">Create project</button>
+          </form>
+          <div class="table-wrap team-table">
+            <table>
+              <thead><tr><th>Name</th><th>Slug</th></tr></thead>
+              <tbody id="project-rows"></tbody>
+            </table>
+          </div>
+          <p id="projects-empty" class="empty-state" hidden>No projects yet. Create one to group related services.</p>
         </section>
 
         <section class="panel section-panel">

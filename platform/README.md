@@ -80,19 +80,21 @@ does not start workers or perform cloud actions.
    configure the `LAUNCHPAD_OIDC_*` values; internal users stay keyed by issuer
    and subject rather than provider-specific account IDs or email addresses.
 
-   The local console lists organization users, invitations, and teams.
+   The local console lists organization users, invitations, teams, and projects.
    Organization admins can create and revoke invitations, create teams, and
    add active organization members to teams with owner, developer, or viewer
    roles. They can suspend team membership as well. Every team must retain at
-   least one active owner. A new invitation token is shown once for private
-   delivery; automatic email delivery is not configured. Invitees sign in,
-   paste their token into the console, and accept the invitation.
+   least one active owner. Admins can also create projects to group related
+   services. Project-level access is not separate from team roles. A new
+   invitation token is shown once for private delivery; automatic email
+   delivery is not configured. Invitees sign in, paste their token into the
+   console, and accept the invitation.
 
 ## User and authorization operations
 
 - Organization admins can list/provision users, change organization roles and
   membership status, suspend/deactivate users, create teams, and grant/revoke
-  environment capabilities.
+  environment capabilities. They can also list and create projects.
 - Team owners and organization admins can list and change team memberships.
 - Every protected operation runs the domain authorization evaluator. The
   persistence layer rechecks privileged writes in a transaction, prevents
@@ -114,6 +116,7 @@ The authenticated management routes are:
 | `GET /v1/teams` | Active organization member; returns only their teams unless admin |
 | `POST /v1/teams` | Organization admin |
 | `GET /v1/teams/{teamID}/members`, `PUT /v1/teams/{teamID}/members/{userID}` | Team owner or organization admin |
+| `GET /v1/projects`, `POST /v1/projects` | Organization admin |
 | `GET/POST /v1/environments/{environmentID}/grants` | Organization admin |
 | `DELETE /v1/environments/{environmentID}/grants/{grantID}` | Organization admin |
 | `GET/POST /v1/invitations`, `DELETE /v1/invitations/{invitationID}` | Organization admin |
