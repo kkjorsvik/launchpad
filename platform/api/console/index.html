@@ -1,0 +1,161 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#f4f6f8">
+    <title>Launchpad · Platform console</title>
+    <link rel="stylesheet" href="/console/styles.css">
+    <script src="/console/app.js" defer></script>
+  </head>
+  <body>
+    <header class="topbar">
+      <a class="brand" href="/console/" aria-label="Launchpad console home">
+        <span class="brand-mark" aria-hidden="true">L</span>
+        <span>Launchpad</span>
+        <span class="brand-divider" aria-hidden="true"></span>
+        <span class="brand-context">Platform</span>
+      </a>
+      <div id="account-actions" class="account-actions" hidden>
+        <span class="signed-in"><span class="status-dot"></span> Signed in</span>
+        <button id="sign-out" class="button button-quiet" type="button">Sign out</button>
+      </div>
+    </header>
+
+    <main class="page-shell">
+      <div class="page-heading">
+        <div>
+          <p class="eyebrow">Control plane</p>
+          <h1>Workspace</h1>
+          <p class="subtitle">Manage access to your Launchpad organization.</p>
+        </div>
+      </div>
+
+      <div id="notice" class="notice" role="status" aria-live="polite" hidden></div>
+
+      <section id="login-view" class="panel welcome-panel" hidden>
+        <div class="welcome-icon" aria-hidden="true">↗</div>
+        <div>
+          <p class="eyebrow">Welcome to Launchpad</p>
+          <h2>Sign in to your workspace</h2>
+          <p class="muted">Use your organization’s Google account to continue.</p>
+          <a class="button button-primary" href="/auth/login?return_to=%2Fconsole%2F">Continue with Google</a>
+        </div>
+      </section>
+
+      <section id="access-view" class="panel access-panel" hidden>
+        <div class="panel-heading">
+          <div>
+            <p class="eyebrow">Workspace access</p>
+            <h2 id="access-title">Accept an invitation</h2>
+          </div>
+          <span class="pill pill-muted">Signed in</span>
+        </div>
+        <p id="access-description" class="muted">Your identity is verified, but it is not linked to a Launchpad organization yet. Paste the invitation token you received to join.</p>
+        <form id="accept-form" class="stack-form">
+          <label for="acceptance-token">Invitation token</label>
+          <textarea id="acceptance-token" name="token" rows="3" autocomplete="off" required></textarea>
+          <div class="form-actions">
+            <button class="button button-primary" type="submit">Accept invitation</button>
+          </div>
+        </form>
+      </section>
+
+      <section id="member-view" class="panel access-panel" hidden>
+        <div class="panel-heading">
+          <div>
+            <p class="eyebrow">Workspace access</p>
+            <h2>You’re part of Launchpad</h2>
+          </div>
+          <span class="pill pill-active">Member</span>
+        </div>
+        <p class="muted">Your account is active. This first version of the console is for organization administrators; ask an administrator if you need a role change.</p>
+      </section>
+
+      <section id="admin-view" hidden>
+        <div class="summary-grid">
+          <article class="summary-card">
+            <p class="summary-label">People</p>
+            <p id="people-count" class="summary-value">—</p>
+            <p class="summary-detail">Organization members</p>
+          </article>
+          <article class="summary-card">
+            <p class="summary-label">Invitations</p>
+            <p id="invitation-count" class="summary-value">—</p>
+            <p class="summary-detail">Pending invitations</p>
+          </article>
+        </div>
+
+        <section class="panel section-panel">
+          <div class="panel-heading">
+            <div>
+              <p class="eyebrow">Access</p>
+              <h2>Invite someone</h2>
+            </div>
+          </div>
+          <p class="muted">Create a seven-day invitation. Launchpad does not send email yet, so copy the one-time token and deliver it privately.</p>
+          <form id="invite-form" class="invite-form">
+            <div class="field field-email">
+              <label for="invite-email">Email address</label>
+              <input id="invite-email" name="email" type="email" autocomplete="email" maxlength="320" placeholder="name@example.com" required>
+            </div>
+            <div class="field field-role">
+              <label for="invite-role">Organization role</label>
+              <select id="invite-role" name="organization_role">
+                <option value="member">Member</option>
+                <option value="admin">Administrator</option>
+              </select>
+            </div>
+            <button class="button button-primary invite-submit" type="submit">Create invitation</button>
+          </form>
+          <div id="token-result" class="token-result" hidden>
+            <div class="token-heading">
+              <div>
+                <h3>Invitation token</h3>
+                <p>This token is shown once. Anyone with it can accept this invitation.</p>
+              </div>
+              <button id="copy-token" class="button button-secondary" type="button">Copy token</button>
+            </div>
+            <textarea id="created-token" rows="3" readonly aria-label="One-time invitation token"></textarea>
+            <p id="copy-status" class="copy-status" aria-live="polite"></p>
+          </div>
+        </section>
+
+        <section class="panel section-panel">
+          <div class="panel-heading">
+            <div>
+              <p class="eyebrow">Organization</p>
+              <h2>People</h2>
+            </div>
+            <button id="refresh" class="button button-quiet" type="button">Refresh</button>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Email</th><th>Role</th><th>Status</th></tr></thead>
+              <tbody id="people-rows"></tbody>
+            </table>
+          </div>
+          <p id="people-empty" class="empty-state" hidden>No people found.</p>
+        </section>
+
+        <section class="panel section-panel">
+          <div class="panel-heading">
+            <div>
+              <p class="eyebrow">Onboarding</p>
+              <h2>Invitations</h2>
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Email</th><th>Role</th><th>Status</th><th>Expires</th><th></th></tr></thead>
+              <tbody id="invitation-rows"></tbody>
+            </table>
+          </div>
+          <p id="invitations-empty" class="empty-state" hidden>No invitations yet.</p>
+        </section>
+      </section>
+    </main>
+
+    <footer class="page-footer">Launchpad platform · Local control plane</footer>
+  </body>
+</html>
