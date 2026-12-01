@@ -26,25 +26,46 @@ registered service or expand its deployment rights. Transfer requires acceptance
 by a destination team owner and authorization by the current owner or organization
 admin; record both sides and recompute access before accepting new jobs.
 
-## Proposed initial permissions
+## Initial capability matrix
 
 All permissions below are server-side product requirements, not current behavior.
 
 | Capability | Organization admin | Team owner | Developer | Viewer |
 | --- | --- | --- | --- | --- |
-| Manage organization settings/users | Yes | No | No | No |
-| Manage team membership | Yes | Own team; no org-admin grants | No | No |
-| Register/edit service metadata | Yes | Own team | Own team | No |
-| View service/releases | Yes | Own team | Own team | Own team |
-| Request deploy or rollback | Explicit environment grant | Explicit environment grant | Explicit environment grant | No |
-| Approve protected deployment | Explicit approver grant | Explicit approver grant | Explicit approver grant | No |
-| Read logs | Explicit log-access grant | Explicit log-access grant | Explicit log-access grant | Explicit log-access grant |
-| Configure runtime bindings/quotas | Yes | No | No | No |
+| Manage organization settings, users, teams | Organization-wide | No | No | No |
+| Manage team membership | Any team | Own team | No | No |
+| Register/manage service metadata | Any service/team | Own team | Own team | No |
+| View service/releases | Organization-wide | Own team | Own team | Own team |
+| Configure environments and issue/revoke grants | Organization-wide | No | No | No |
+| Request deployment or rollback | Explicit environment grant | Explicit environment grant | Explicit environment grant | No |
+| Approve protected deployment | Explicit environment grant | Explicit environment grant | Explicit environment grant | No |
+| Read environment logs | Explicit environment grant | Explicit environment grant | Explicit environment grant | Explicit environment grant |
+| Use environment secrets | Explicit environment grant | Explicit environment grant | Explicit environment grant | Explicit environment grant |
 
 Admin status does not automatically bypass a protected deployment approval. An
 emergency override, if later supported, must be explicit and audited. Separate
 requester/approver enforcement is environment policy; do not silently change the
 existing single-user GitHub environment's self-review setting.
+
+### Environment grant rules
+
+Environment capabilities are individual grants for `deployment.request`,
+`deployment.approve`, `logs.read`, or `secrets.use`. A grant targets exactly one
+user or one team. Team grants are effective only while the user has an active
+membership in that team; direct user grants support exceptions without creating
+another group or role hierarchy. Organization admins may issue and revoke grants;
+team owners cannot grant themselves environment access. Project membership never
+implies access.
+
+A grant is necessary but not sufficient for deployment: the service must also be
+bound to the environment, the user and memberships must be active, and the exact
+release/request must pass the deployment policy. Request and approval capabilities
+are separate. Whether an approver must differ from the requester is an
+environment-level policy still to be implemented.
+
+The Go `EnvironmentGrant.Validate` method checks only the record's local shape.
+It does not validate references or authorize the grantor. No API currently issues
+or enforces these grants.
 
 Secrets are never returned as plaintext by normal catalog or manifest APIs.
 Secret-use permission, log access, deployment access and membership administration

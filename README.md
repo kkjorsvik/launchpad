@@ -17,9 +17,10 @@ output. Live status is explicitly not checked; ownership is not authorization.
 
 ## Platform core (Go)
 
-The storage-neutral domain records and typed IDs are in `platform/domain`. This is
-the first Go implementation slice; it does not yet provide persistence, an
-authenticated API, or authorization enforcement. From the repository root:
+The storage-neutral domain records, typed IDs, and environment grant shape are in
+`platform/domain`. These are the first Go implementation slices; they do not yet
+provide persistence, an authenticated API, or authorization enforcement. From the
+repository root:
 
 ```sh
 cd platform

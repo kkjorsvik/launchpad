@@ -14,6 +14,7 @@ type (
 	ServiceID            string
 	EnvironmentID        string
 	ServiceEnvironmentID string
+	EnvironmentGrantID   string
 	ReleaseID            string
 	DeploymentRequestID  string
 	ApprovalID           string
