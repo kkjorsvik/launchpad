@@ -1,5 +1,5 @@
-// Package api provides read-only HTTP handlers over trusted platform records.
-// It does not authenticate callers or start a network listener.
+// Package api provides authenticated HTTP handlers over trusted platform records.
+// It does not start a network listener.
 package api
 
 import (
@@ -12,7 +12,7 @@ import (
 )
 
 var (
-	ErrNotFound             = errors.New("record not found")
+	ErrNotFound             = domain.ErrNotFound
 	ErrInvalidHandlerConfig = errors.New("API organization, repository, and authenticator are required")
 )
 
@@ -49,20 +49,28 @@ func WithPrincipal(ctx context.Context, principal Principal) context.Context {
 type Handler struct {
 	organizationID domain.OrganizationID
 	repository     Repository
+	management     ManagementRepository
+	authenticator  Authenticator
 }
 
-// NewHandler builds a read-only handler. It registers no listener; a future
-// development server must bind only to loopback. Data routes require the
-// supplied authenticator.
+// NewHandler builds the platform API handler. It registers no listener; the
+// local executable binds only to loopback. Data routes require the supplied
+// authenticator, and management routes require a repository that supports the
+// user, team, and grant operations.
 func NewHandler(organizationID domain.OrganizationID, repository Repository, authenticator Authenticator) (http.Handler, error) {
 	if organizationID == "" || repository == nil || authenticator == nil {
 		return nil, ErrInvalidHandlerConfig
 	}
-	h := &Handler{organizationID: organizationID, repository: repository}
+	management, ok := repository.(ManagementRepository)
+	if !ok {
+		return nil, ErrInvalidHandlerConfig
+	}
+	h := &Handler{organizationID: organizationID, repository: repository, management: management, authenticator: authenticator}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /health", h.health)
 	mux.Handle("GET /v1/services", RequireAuthentication(authenticator, http.HandlerFunc(h.listServices)))
 	mux.Handle("GET /v1/deployment-requests/{requestID}/approval-status", RequireAuthentication(authenticator, http.HandlerFunc(h.requestApprovalStatus)))
+	h.registerManagementRoutes(mux, authenticator)
 	mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) {
 		writeError(w, http.StatusNotFound, "not_found")
 	})

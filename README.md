@@ -17,20 +17,22 @@ output. Live status is explicitly not checked; ownership is not authorization.
 
 ## Platform core (Go)
 
-The storage-neutral domain records, job lifecycle, environment grants, approval
-policy, and pure authorization evaluator are in `platform/domain`. Read-only HTTP
-handlers are in `platform/api`; a provider-specific authenticator, persistent
-repository, and network listener are still to be built. From the repository root:
+The Go platform backend now includes OIDC bearer-token verification, a
+PostgreSQL-backed repository, user/team/membership administration, environment
+grant administration, and the deny-by-default domain authorization evaluator.
+The local executable binds only to loopback. Deployment requests remain
+read-only, and no AWS resources or identity provider have been created. From the
+repository root:
 
 ```sh
 cd platform
 go build ./...
 ```
 
-See the [platform data model](docs/platform-data-model.md) for the entity
-relationships and the next design decisions.
+See the [platform backend guide](platform/README.md) for local setup and the
+[platform data model](docs/platform-data-model.md) for entity relationships.
 
-Read-only Go handler contracts are described in the [Go API guide](docs/go-api.md).
+The existing read API contract is described in the [Go API guide](docs/go-api.md).
 
 ## Goals
 
