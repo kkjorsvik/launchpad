@@ -14,9 +14,9 @@ for local configuration and account bootstrapping.
 | `POST /v1/services` | Registers service metadata for an owning team and optionally binds environments. |
 | `GET /v1/services/{serviceID}/releases` | Lists immutable release records for a service the caller may view. |
 | `POST /v1/services/{serviceID}/releases` | Records a full source commit and SHA-256 image digest for a service the caller may manage. |
-| `GET /v1/services/{serviceID}/deployment-requests` | Lists request and approval state for a service the caller may view. |
-| `POST /v1/services/{serviceID}/deployment-requests` | Records an idempotent request for a service-bound environment using a release owned by the service. Requires an explicit request grant. |
-| `POST /v1/deployment-requests/{requestID}/approval` | Records one immutable approval or rejection after explicit approver grant and policy checks. |
+| `GET /v1/services/{serviceID}/deployment-requests` | Lists request, approval, and queued job state for a service the caller may view. |
+| `POST /v1/services/{serviceID}/deployment-requests` | Records an idempotent request for a service-bound environment using a release owned by the service. Requires an explicit request grant and queues a job when approval is not required. |
+| `POST /v1/deployment-requests/{requestID}/approval` | Records one immutable approval or rejection after explicit approver grant and policy checks; an approval queues a job. |
 | `GET /v1/deployment-requests/{requestID}/approval-status` | Requires service visibility, request, or approval access; reports whether the request satisfies environment policy. It never starts a job. |
 | Organization, team, project, environment, and invitation routes | Authenticated management operations; access varies by route. See the platform setup guide. |
 
@@ -42,7 +42,9 @@ Go domain authorization and approval policy functions. It never trusts
 request-supplied roles, teams, owners, environment bindings, or approval decisions.
 Privileged writes recheck current authorization in their transaction.
 
-Deployment requests and decisions are persisted, but approval does not enqueue a
-job. Job execution and cloud operations are not exposed by this API yet. A future
-worker must recheck authorization at job start and use the recorded immutable
-release and service/environment binding.
+Deployment requests and decisions are persisted. When approval is satisfied,
+Launchpad atomically records one `queued` job and exposes its ID and status with
+the request. The queue is storage only: no worker claims jobs, and job execution
+and cloud operations are not exposed by this API yet. A future worker must
+recheck authorization at job start and use the recorded immutable release and
+service/environment binding.

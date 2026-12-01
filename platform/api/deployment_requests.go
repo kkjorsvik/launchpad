@@ -20,6 +20,8 @@ type deploymentRequestResponse struct {
 	DecidedAt         *string                         `json:"decided_at,omitempty"`
 	ApprovalSatisfied bool                            `json:"approval_satisfied"`
 	CanApprove        bool                            `json:"can_approve"`
+	JobID             *domain.JobID                   `json:"job_id,omitempty"`
+	JobStatus         *domain.JobStatus               `json:"job_status,omitempty"`
 	Status            string                          `json:"status"`
 	CreatedAt         string                          `json:"created_at"`
 }
@@ -78,8 +80,18 @@ func (h *Handler) createDeploymentRequest(w http.ResponseWriter, r *http.Request
 		status = http.StatusOK
 		w.Header().Set("Idempotent-Replay", "true")
 	}
-	environment, _ := findEnvironment(snapshot, request.EnvironmentID)
-	writeJSON(w, status, formatDeploymentRequest(domain.DeploymentRequestSummary{Request: request, Environment: environment}, principal.UserID, snapshot))
+	requests, err := h.management.ListDeploymentRequests(r.Context(), h.organizationID, serviceID)
+	if err != nil {
+		writeManagementError(w, err)
+		return
+	}
+	for _, summary := range requests {
+		if summary.Request.ID == request.ID {
+			writeJSON(w, status, formatDeploymentRequest(summary, principal.UserID, snapshot))
+			return
+		}
+	}
+	writeError(w, http.StatusInternalServerError, "internal_error")
 }
 
 func formatDeploymentRequest(summary domain.DeploymentRequestSummary, viewerID domain.UserID, snapshot domain.AuthorizationContext) deploymentRequestResponse {
@@ -99,6 +111,10 @@ func formatDeploymentRequest(summary domain.DeploymentRequestSummary, viewerID d
 		} else {
 			response.Status = "rejected"
 		}
+	}
+	if summary.Job != nil {
+		jobID, jobStatus := summary.Job.ID, summary.Job.Status
+		response.JobID, response.JobStatus, response.Status = &jobID, &jobStatus, string(jobStatus)
 	}
 	response.CanApprove = summary.Approval == nil && response.ApprovalPolicy != domain.ApprovalNotRequired &&
 		domain.Authorize(snapshot, domain.AuthorizationRequest{Capability: domain.CapabilityApproveDeployment,

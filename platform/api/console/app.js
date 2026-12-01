@@ -297,6 +297,7 @@ function renderDeploymentRequests(requests) {
     row.append(createCell(release ? release.source_commit.slice(0, 12) : request.release_id));
     row.append(createCell(usersByID.get(request.requested_by)?.email || request.requested_by));
     row.append(createCell(request.approval_decision ? `${request.approval_decision} · ${usersByID.get(request.decided_by)?.email || request.decided_by}` : formatApprovalPolicy(request.approval_policy)));
+    row.append(createCell(request.job_id ? request.job_id.slice(0, 12) : "—"));
     row.append(createPill(request.status));
     const actions = document.createElement("td");
     if (request.can_approve) {
@@ -374,7 +375,11 @@ async function recordApproval(request, decision, button) {
       method: "POST",
       body: JSON.stringify({ decision }),
     });
-    if (await openServiceReleases(selectedService, true)) showNotice(`Deployment request ${decision}. No deployment was started.`, "success");
+    if (await openServiceReleases(selectedService, true)) {
+      showNotice(decision === "approved"
+        ? "Request approved and queued. No worker has run it; no deployment was started."
+        : "Deployment request rejected. No deployment was started.", "success");
+    }
   } catch (error) {
     showNotice(`Could not ${description} deployment request: ${error.message}`, "error");
     button.disabled = false;

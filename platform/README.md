@@ -160,12 +160,16 @@ commit/digest pair cannot be recorded twice for one service.
 characters. Repeating the same key and payload returns the original request; a
 different payload with that key conflicts. The service must be bound to the
 environment, the release must belong to the service, and the actor must have an
-active explicit deployment request grant. The request is persisted and audited;
-no job is created.
+active explicit deployment request grant. The request is persisted and audited.
+If approval is not required, Launchpad also records one `queued` job in the same
+transaction. Requests needing approval receive a queued job only after approval.
+The queue is currently storage only: no worker claims jobs or performs cloud
+actions.
 `POST /v1/deployment-requests/{requestID}/approval` accepts `{"decision":"approved"}`
 or `{"decision":"rejected"}`. It records one immutable decision after checking
 the approver grant and environment policy. A rejected request cannot be changed;
-create a new request to try again. Approval does not enqueue a job or deploy.
+create a new request to try again. Approval records a queued job but does not run
+it or deploy.
 `POST /v1/environments` accepts a `slug`, `name`, and `approval_policy`. Valid
 policies are `required_by_different_user`, `required`, and `not_required`; the
 first requires a future approver to differ from the requester.
