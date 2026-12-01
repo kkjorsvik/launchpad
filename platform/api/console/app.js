@@ -73,6 +73,12 @@ function formatDate(value) {
   return Number.isNaN(date.getTime()) ? "—" : new Intl.DateTimeFormat(undefined, { dateStyle: "medium" }).format(date);
 }
 
+function formatTimestamp(value) {
+  if (!value) return "—";
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? "—" : new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" }).format(date);
+}
+
 function newDeploymentIdempotencyKey() {
   const bytes = new Uint8Array(16);
   crypto.getRandomValues(bytes);
@@ -299,6 +305,7 @@ function renderDeploymentRequests(requests) {
     row.append(createCell(request.approval_decision ? `${request.approval_decision} · ${usersByID.get(request.decided_by)?.email || request.decided_by}` : formatApprovalPolicy(request.approval_policy)));
     row.append(createCell(request.job_id ? request.job_id.slice(0, 12) : "—"));
     row.append(createPill(request.status));
+    row.append(renderDeploymentAttemptHistory(request));
     const actions = document.createElement("td");
     if (request.can_approve) {
       for (const decision of ["approved", "rejected"]) {
@@ -313,6 +320,60 @@ function renderDeploymentRequests(requests) {
     row.append(actions);
     body.append(row);
   }
+}
+
+function renderDeploymentAttemptHistory(request) {
+  const cell = document.createElement("td");
+  const attempts = Array.isArray(request.attempts) ? request.attempts : [];
+  if (!attempts.length) {
+    cell.textContent = request.job_id ? "No attempts yet" : "No job queued";
+    return cell;
+  }
+  const details = document.createElement("details");
+  details.className = "job-history";
+  const summary = document.createElement("summary");
+  summary.textContent = `${attempts.length} ${attempts.length === 1 ? "attempt" : "attempts"}`;
+  details.append(summary);
+  const list = document.createElement("ol");
+  list.className = "job-history-list";
+  for (const attempt of attempts) {
+    const item = document.createElement("li");
+    item.className = "job-history-entry";
+    const heading = document.createElement("strong");
+    heading.textContent = `Attempt ${attempt.attempt}: ${attempt.status}`;
+    item.append(heading);
+    const timestamp = document.createElement("span");
+    timestamp.textContent = `Started ${formatTimestamp(attempt.started_at)}`;
+    item.append(timestamp);
+    if (attempt.finished_at) {
+      const finished = document.createElement("span");
+      finished.textContent = ` · finished ${formatTimestamp(attempt.finished_at)}`;
+      item.append(finished);
+    }
+    if (attempt.outcome_code) {
+      const reason = document.createElement("span");
+      reason.className = "job-history-reason";
+      reason.textContent = formatOutcomeCode(attempt.outcome_code);
+      item.append(reason);
+    }
+    list.append(item);
+  }
+  details.append(list);
+  cell.append(details);
+  return cell;
+}
+
+function formatOutcomeCode(code) {
+  const labels = {
+    cloud_execution_disabled: "Cloud execution is disabled",
+    invalid_release_metadata: "Release metadata failed validation",
+    invalid_job_lease: "The worker lease was invalid",
+    worker_lease_expired: "The worker lease expired",
+    attempt_limit_exceeded: "The attempt limit was reached",
+    retryable_failure: "The worker reported a retryable failure",
+    worker_failure: "The worker reported a failure",
+  };
+  return Object.prototype.hasOwnProperty.call(labels, code) ? labels[code] : String(code).replaceAll("_", " ");
 }
 
 async function openServiceReleases(service, preserveNotice = false) {
