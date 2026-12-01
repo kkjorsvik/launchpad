@@ -121,6 +121,19 @@ function renderTeams(teams) {
   }
 }
 
+function renderProjects(projects) {
+  const body = byId("project-rows");
+  body.replaceChildren();
+  byId("projects-empty").hidden = projects.length !== 0;
+  byId("project-count").textContent = String(projects.length);
+  for (const project of projects) {
+    const row = document.createElement("tr");
+    row.append(createCell(project.name));
+    row.append(createCell(project.slug));
+    body.append(row);
+  }
+}
+
 function makeSelect(options, selected, label) {
   const select = document.createElement("select");
   select.setAttribute("aria-label", label);
@@ -216,11 +229,12 @@ async function updateTeamMember(team, member, role, status, button) {
 
 async function loadAdminView() {
   try {
-    const [usersResult, invitationsResult, teamsResult] = await Promise.all([api("/v1/users"), api("/v1/invitations"), api("/v1/teams")]);
+    const [usersResult, invitationsResult, teamsResult, projectsResult] = await Promise.all([api("/v1/users"), api("/v1/invitations"), api("/v1/teams"), api("/v1/projects")]);
     organizationUsers = Array.isArray(usersResult) ? usersResult : [];
     renderPeople(Array.isArray(usersResult) ? usersResult : []);
     renderInvitations(Array.isArray(invitationsResult) ? invitationsResult : []);
     renderTeams(Array.isArray(teamsResult) ? teamsResult : []);
+    renderProjects(Array.isArray(projectsResult) ? projectsResult : []);
     showView("admin-view");
     byId("account-actions").hidden = false;
   } catch (error) {
@@ -335,6 +349,26 @@ async function createTeam(event) {
   }
 }
 
+async function createProject(event) {
+  event.preventDefault();
+  const form = byId("project-form");
+  const submit = form.querySelector("button[type=submit]");
+  submit.disabled = true;
+  try {
+    const project = await api("/v1/projects", {
+      method: "POST",
+      body: JSON.stringify({ name: byId("project-name").value.trim(), slug: byId("project-slug").value.trim() }),
+    });
+    form.reset();
+    showNotice(`Project ${project.name} created.`, "success");
+    await loadAdminView();
+  } catch (error) {
+    showNotice(`Could not create project: ${error.message}`, "error");
+  } finally {
+    submit.disabled = false;
+  }
+}
+
 async function addTeamMember(event) {
   event.preventDefault();
   if (!selectedTeam) return;
@@ -382,6 +416,7 @@ async function signOut() {
 
 byId("invite-form").addEventListener("submit", createInvitation);
 byId("team-form").addEventListener("submit", createTeam);
+byId("project-form").addEventListener("submit", createProject);
 byId("team-member-form").addEventListener("submit", addTeamMember);
 byId("close-team-detail").addEventListener("click", () => { byId("team-detail").hidden = true; });
 byId("accept-form").addEventListener("submit", acceptInvitation);

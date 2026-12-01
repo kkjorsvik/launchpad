@@ -23,6 +23,8 @@ type ManagementRepository interface {
 	CreateTeam(context.Context, domain.UserID, domain.OrganizationID, string, string) (domain.Team, error)
 	ListTeamUsers(context.Context, domain.UserID, domain.OrganizationID, domain.TeamID) ([]domain.TeamUser, error)
 	SetTeamMembership(context.Context, domain.UserID, domain.OrganizationID, domain.TeamID, domain.UserID, domain.TeamRole, domain.MembershipStatus) error
+	ListProjects(context.Context, domain.UserID, domain.OrganizationID) ([]domain.Project, error)
+	CreateProject(context.Context, domain.UserID, domain.OrganizationID, string, string) (domain.Project, error)
 	ListEnvironmentGrants(context.Context, domain.UserID, domain.OrganizationID, domain.EnvironmentID) ([]domain.EnvironmentGrant, error)
 	CreateEnvironmentGrant(context.Context, domain.UserID, domain.OrganizationID, domain.EnvironmentID, domain.GrantPrincipal, domain.Capability) (domain.EnvironmentGrant, error)
 	RevokeEnvironmentGrant(context.Context, domain.UserID, domain.OrganizationID, domain.EnvironmentID, domain.EnvironmentGrantID) error
@@ -49,6 +51,12 @@ type teamResponse struct {
 	ID   domain.TeamID `json:"id"`
 	Slug string        `json:"slug"`
 	Name string        `json:"name"`
+}
+
+type projectResponse struct {
+	ID   domain.ProjectID `json:"id"`
+	Slug string           `json:"slug"`
+	Name string           `json:"name"`
 }
 
 type teamMemberResponse struct {
@@ -98,6 +106,8 @@ func (h *Handler) registerManagementRoutes(mux *http.ServeMux, authenticator Aut
 	mux.Handle("POST /v1/teams", RequireAuthentication(authenticator, http.HandlerFunc(h.createTeam)))
 	mux.Handle("GET /v1/teams/{teamID}/members", RequireAuthentication(authenticator, http.HandlerFunc(h.listTeamUsers)))
 	mux.Handle("PUT /v1/teams/{teamID}/members/{userID}", RequireAuthentication(authenticator, http.HandlerFunc(h.updateTeamMembership)))
+	mux.Handle("GET /v1/projects", RequireAuthentication(authenticator, http.HandlerFunc(h.listProjects)))
+	mux.Handle("POST /v1/projects", RequireAuthentication(authenticator, http.HandlerFunc(h.createProject)))
 	mux.Handle("GET /v1/environments/{environmentID}/grants", RequireAuthentication(authenticator, http.HandlerFunc(h.listEnvironmentGrants)))
 	mux.Handle("POST /v1/environments/{environmentID}/grants", RequireAuthentication(authenticator, http.HandlerFunc(h.createEnvironmentGrant)))
 	mux.Handle("DELETE /v1/environments/{environmentID}/grants/{grantID}", RequireAuthentication(authenticator, http.HandlerFunc(h.revokeEnvironmentGrant)))
@@ -313,6 +323,43 @@ func (h *Handler) updateTeamMembership(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+func (h *Handler) listProjects(w http.ResponseWriter, r *http.Request) {
+	principal, _, ok := h.authorizedSnapshot(w, r, domain.AuthorizationRequest{Capability: domain.CapabilityManageOrganization})
+	if !ok {
+		return
+	}
+	projects, err := h.management.ListProjects(r.Context(), principal.UserID, h.organizationID)
+	if err != nil {
+		writeManagementError(w, err)
+		return
+	}
+	response := make([]projectResponse, 0, len(projects))
+	for _, project := range projects {
+		response = append(response, projectResponse{ID: project.ID, Slug: project.Slug, Name: project.Name})
+	}
+	writeJSON(w, http.StatusOK, response)
+}
+
+func (h *Handler) createProject(w http.ResponseWriter, r *http.Request) {
+	principal, _, ok := h.authorizedSnapshot(w, r, domain.AuthorizationRequest{Capability: domain.CapabilityManageOrganization})
+	if !ok {
+		return
+	}
+	var input struct {
+		Slug string `json:"slug"`
+		Name string `json:"name"`
+	}
+	if !decodeJSONBody(w, r, &input) {
+		return
+	}
+	project, err := h.management.CreateProject(r.Context(), principal.UserID, h.organizationID, input.Slug, input.Name)
+	if err != nil {
+		writeManagementError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, projectResponse{ID: project.ID, Slug: project.Slug, Name: project.Name})
 }
 
 func (h *Handler) listEnvironmentGrants(w http.ResponseWriter, r *http.Request) {
