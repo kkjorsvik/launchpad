@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"errors"
+	"log"
 	"net/http"
 
 	"github.com/kkjorsvik/launchpad/platform/domain"
@@ -21,6 +22,18 @@ type ExternalAuthenticator interface {
 	AuthenticateExternal(context.Context, *http.Request) (domain.VerifiedExternalIdentity, error)
 }
 
+// HTTPAuthenticator can update response cookies when refreshing a browser
+// session. Bearer-only authenticators can keep implementing Authenticator.
+type HTTPAuthenticator interface {
+	AuthenticateHTTP(context.Context, http.ResponseWriter, *http.Request) (Principal, error)
+}
+
+// ExternalHTTPAuthenticator is the response-aware form used by invitation
+// acceptance when the caller authenticated with a browser session cookie.
+type ExternalHTTPAuthenticator interface {
+	AuthenticateExternalHTTP(context.Context, http.ResponseWriter, *http.Request) (domain.VerifiedExternalIdentity, error)
+}
+
 func externalIdentityFromContext(ctx context.Context) (domain.VerifiedExternalIdentity, bool) {
 	identity, ok := ctx.Value(externalIdentityContextKey{}).(domain.VerifiedExternalIdentity)
 	return identity, ok
@@ -35,7 +48,13 @@ func RequireExternalAuthentication(authenticator ExternalAuthenticator, next htt
 			writeError(w, http.StatusServiceUnavailable, "authentication_unavailable")
 			return
 		}
-		identity, err := authenticator.AuthenticateExternal(r.Context(), r)
+		var identity domain.VerifiedExternalIdentity
+		var err error
+		if httpAuthenticator, ok := authenticator.(ExternalHTTPAuthenticator); ok {
+			identity, err = httpAuthenticator.AuthenticateExternalHTTP(r.Context(), w, r)
+		} else {
+			identity, err = authenticator.AuthenticateExternal(r.Context(), r)
+		}
 		if errors.Is(err, ErrUnauthenticated) || (err == nil && (identity.Issuer == "" || identity.Subject == "" || identity.Email == "")) {
 			writeError(w, http.StatusUnauthorized, "authentication_required")
 			return
@@ -58,12 +77,19 @@ func RequireAuthentication(authenticator Authenticator, next http.Handler) http.
 			writeError(w, http.StatusServiceUnavailable, "authentication_unavailable")
 			return
 		}
-		principal, err := authenticator.Authenticate(r.Context(), r)
+		var principal Principal
+		var err error
+		if httpAuthenticator, ok := authenticator.(HTTPAuthenticator); ok {
+			principal, err = httpAuthenticator.AuthenticateHTTP(r.Context(), w, r)
+		} else {
+			principal, err = authenticator.Authenticate(r.Context(), r)
+		}
 		if errors.Is(err, ErrUnauthenticated) || (err == nil && principal.UserID == "") {
 			writeError(w, http.StatusUnauthorized, "authentication_required")
 			return
 		}
 		if err != nil {
+			log.Printf("platform authentication failed internally")
 			writeError(w, http.StatusInternalServerError, "internal_error")
 			return
 		}

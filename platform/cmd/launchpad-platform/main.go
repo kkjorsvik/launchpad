@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -68,7 +69,7 @@ func bootstrap() error {
 	if err != nil {
 		return err
 	}
-	issuer, err := requiredEnv("LAUNCHPAD_OIDC_ISSUER")
+	issuer, err := configuredIdentityIssuer()
 	if err != nil {
 		return err
 	}
@@ -106,29 +107,52 @@ func serve() error {
 	if err := store.Migrate(rootCtx); err != nil {
 		return err
 	}
-	issuer, err := requiredEnv("LAUNCHPAD_OIDC_ISSUER")
+	config, err := configuredAuth()
 	if err != nil {
 		return err
 	}
-	audience, err := requiredEnv("LAUNCHPAD_OIDC_AUDIENCE")
+	tokenAuthenticator, err := api.NewOIDCAuthenticator(rootCtx, config, store)
 	if err != nil {
 		return err
 	}
-	jwksURL, err := requiredEnv("LAUNCHPAD_OIDC_JWKS_URL")
-	if err != nil {
-		return err
-	}
-	userInfoURL, err := requiredEnv("LAUNCHPAD_OIDC_USERINFO_URL")
-	if err != nil {
-		return err
-	}
-	authenticator, err := api.NewOIDCAuthenticator(rootCtx, api.OIDCConfig{Issuer: issuer, Audience: audience, JWKSURL: jwksURL, UserInfoURL: userInfoURL}, store)
-	if err != nil {
-		return err
+	var authenticator api.Authenticator = tokenAuthenticator
+	var browserAuth *api.WorkOSAuthenticator
+	if strings.EqualFold(strings.TrimSpace(os.Getenv("LAUNCHPAD_AUTH_PROVIDER")), "workos") {
+		cookieSecure, err := optionalBoolEnv("LAUNCHPAD_COOKIE_SECURE", false)
+		if err != nil {
+			return err
+		}
+		browserOrigin, err := requiredEnv("LAUNCHPAD_BROWSER_ORIGIN")
+		if err != nil {
+			return err
+		}
+		redirectURI, err := requiredEnv("WORKOS_REDIRECT_URI")
+		if err != nil {
+			return err
+		}
+		logoutRedirectURI, err := requiredEnv("WORKOS_LOGOUT_REDIRECT_URI")
+		if err != nil {
+			return err
+		}
+		cookiePassword, err := requiredEnv("WORKOS_COOKIE_PASSWORD")
+		if err != nil {
+			return err
+		}
+		browserAuth, err = api.NewWorkOSAuthenticator(api.WorkOSAuthConfig{
+			ClientID: config.ClientID, RedirectURI: redirectURI, LogoutRedirectURI: logoutRedirectURI,
+			Issuer: config.Issuer, CookiePassword: cookiePassword, CookieSecure: cookieSecure, BrowserOrigin: browserOrigin,
+		}, tokenAuthenticator)
+		if err != nil {
+			return err
+		}
+		authenticator = browserAuth
 	}
 	handler, err := api.NewHandler(domain.OrganizationID(organizationID), store, authenticator)
 	if err != nil {
 		return err
+	}
+	if browserAuth != nil {
+		handler = browserAuth.Wrap(handler)
 	}
 	server := &http.Server{
 		Addr:              listenAddress,
@@ -158,6 +182,60 @@ func serve() error {
 	}
 }
 
+func configuredIdentityIssuer() (string, error) {
+	provider := strings.ToLower(strings.TrimSpace(os.Getenv("LAUNCHPAD_AUTH_PROVIDER")))
+	if provider == "" || provider == "oidc" {
+		return requiredEnv("LAUNCHPAD_OIDC_ISSUER")
+	}
+	if provider == "workos" {
+		return requiredEnv("WORKOS_ISSUER")
+	}
+	return "", errors.New("LAUNCHPAD_AUTH_PROVIDER must be oidc or workos")
+}
+
+func configuredAuth() (api.OIDCConfig, error) {
+	provider := strings.ToLower(strings.TrimSpace(os.Getenv("LAUNCHPAD_AUTH_PROVIDER")))
+	if provider == "" || provider == "oidc" {
+		issuer, err := requiredEnv("LAUNCHPAD_OIDC_ISSUER")
+		if err != nil {
+			return api.OIDCConfig{}, err
+		}
+		audience, err := requiredEnv("LAUNCHPAD_OIDC_AUDIENCE")
+		if err != nil {
+			return api.OIDCConfig{}, err
+		}
+		jwksURL, err := requiredEnv("LAUNCHPAD_OIDC_JWKS_URL")
+		if err != nil {
+			return api.OIDCConfig{}, err
+		}
+		userInfoURL, err := requiredEnv("LAUNCHPAD_OIDC_USERINFO_URL")
+		if err != nil {
+			return api.OIDCConfig{}, err
+		}
+		return api.OIDCConfig{Issuer: issuer, Audience: audience, JWKSURL: jwksURL, UserInfoURL: userInfoURL}, nil
+	}
+	if provider == "workos" {
+		issuer, err := requiredEnv("WORKOS_ISSUER")
+		if err != nil {
+			return api.OIDCConfig{}, err
+		}
+		clientID, err := requiredEnv("WORKOS_CLIENT_ID")
+		if err != nil {
+			return api.OIDCConfig{}, err
+		}
+		jwksURL, err := requiredEnv("WORKOS_JWKS_URL")
+		if err != nil {
+			return api.OIDCConfig{}, err
+		}
+		userInfoURL, err := requiredEnv("WORKOS_USERINFO_URL")
+		if err != nil {
+			return api.OIDCConfig{}, err
+		}
+		return api.OIDCConfig{Issuer: issuer, Audience: clientID, ClientID: clientID, JWKSURL: jwksURL, UserInfoURL: userInfoURL, UserInfoMethod: http.MethodPost}, nil
+	}
+	return api.OIDCConfig{}, errors.New("LAUNCHPAD_AUTH_PROVIDER must be oidc or workos")
+}
+
 func openStore(ctx context.Context) (*postgres.Store, error) {
 	connectionString, err := requiredEnv("LAUNCHPAD_DATABASE_URL")
 	if err != nil {
@@ -172,6 +250,18 @@ func requiredEnv(name string) (string, error) {
 		return "", fmt.Errorf("%s must be set", name)
 	}
 	return value, nil
+}
+
+func optionalBoolEnv(name string, defaultValue bool) (bool, error) {
+	value := strings.TrimSpace(os.Getenv(name))
+	if value == "" {
+		return defaultValue, nil
+	}
+	parsed, err := strconv.ParseBool(value)
+	if err != nil {
+		return false, fmt.Errorf("%s must be true or false", name)
+	}
+	return parsed, nil
 }
 
 func requireLoopbackAddress(address string) error {
