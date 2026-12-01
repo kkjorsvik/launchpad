@@ -118,3 +118,10 @@ from the repository root. Use `--format json` for structured output or filter by
 `platform/catalog.toml`. See [the catalog guide](../../docs/service-catalog.md).
 The view shows declared ownership and configuration; it never checks live status
 or grants permission, and needs no AWS credentials.
+
+### Local read-only catalog API
+
+Run `uv run --project tools/release --locked launchpad-release catalog-api --repo-root .`.
+It binds to loopback at `127.0.0.1:8765` and exposes `/health`, `/v1/services`,
+and `/v1/services/{name}`. No login, network binding, AWS access or mutation
+operations are provided. See [catalog API documentation](../../docs/catalog-api.md).
