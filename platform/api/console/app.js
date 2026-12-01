@@ -3,7 +3,9 @@ const byId = (id) => document.getElementById(id);
 const views = ["login-view", "access-view", "member-view", "admin-view"];
 const notice = byId("notice");
 let organizationUsers = [];
+let organizationTeams = [];
 let selectedTeam = null;
+let selectedEnvironment = null;
 
 function showView(id) {
   for (const viewId of views) byId(viewId).hidden = viewId !== id;
@@ -217,7 +219,141 @@ function renderEnvironments(environments) {
     row.append(createCell(environment.name));
     row.append(createCell(environment.slug));
     row.append(createCell(formatApprovalPolicy(environment.approval_policy)));
+    const actions = document.createElement("td");
+    const manage = document.createElement("button");
+    manage.className = "button button-small button-manage";
+    manage.type = "button";
+    manage.textContent = "Manage access";
+    manage.addEventListener("click", () => openEnvironmentGrants(environment));
+    actions.append(manage);
+    row.append(actions);
     body.append(row);
+  }
+}
+
+function formatCapability(capability) {
+  switch (capability) {
+    case "deployment.request": return "Request deployment";
+    case "deployment.approve": return "Approve deployment";
+    case "logs.read": return "Read logs";
+    case "secrets.use": return "Use secrets";
+    default: return capability || "Unknown";
+  }
+}
+
+function renderGrantPrincipalOptions() {
+  const kind = byId("grant-principal-kind").value;
+  const principalSelect = byId("grant-principal");
+  const submit = byId("environment-grant-form").querySelector("button[type=submit]");
+  const principals = kind === "team"
+    ? organizationTeams.map((team) => [team.id, `${team.name} (${team.slug})`])
+    : organizationUsers
+      .filter((user) => user.status === "active" && user.membership_status === "active")
+      .map((user) => [user.id, user.email || user.id]);
+  principalSelect.replaceChildren();
+  if (principals.length === 0) {
+    const option = document.createElement("option");
+    option.value = "";
+    option.textContent = kind === "team" ? "No teams available" : "No active people available";
+    principalSelect.append(option);
+    principalSelect.disabled = true;
+    submit.disabled = true;
+    return;
+  }
+  principalSelect.disabled = false;
+  submit.disabled = false;
+  for (const [id, label] of principals) {
+    const option = document.createElement("option");
+    option.value = id;
+    option.textContent = label;
+    principalSelect.append(option);
+  }
+}
+
+function renderEnvironmentGrants(environment, grants) {
+  const body = byId("environment-grant-rows");
+  body.replaceChildren();
+  byId("environment-grants-empty").hidden = grants.length !== 0;
+  const usersByID = new Map(organizationUsers.map((user) => [user.id, user]));
+  const teamsByID = new Map(organizationTeams.map((team) => [team.id, team]));
+  for (const grant of grants) {
+    const row = document.createElement("tr");
+    let principalLabel = grant.principal.user_id;
+    if (grant.principal.kind === "team") {
+      const team = teamsByID.get(grant.principal.team_id);
+      principalLabel = team ? team.name : grant.principal.team_id;
+    } else {
+      const user = usersByID.get(grant.principal.user_id);
+      principalLabel = user?.email || grant.principal.user_id;
+    }
+    row.append(createCell(principalLabel));
+    row.append(createCell(formatCapability(grant.capability)));
+    row.append(createCell(formatDate(grant.granted_at)));
+    row.append(createPill(grant.revoked_at ? "revoked" : "active"));
+    const actionCell = document.createElement("td");
+    if (!grant.revoked_at) {
+      const revoke = document.createElement("button");
+      revoke.className = "button button-small";
+      revoke.type = "button";
+      revoke.textContent = "Revoke";
+      revoke.addEventListener("click", () => revokeEnvironmentGrant(environment, grant, principalLabel));
+      actionCell.append(revoke);
+    }
+    row.append(actionCell);
+    body.append(row);
+  }
+}
+
+async function openEnvironmentGrants(environment, preserveNotice = false) {
+  selectedEnvironment = environment;
+  byId("selected-environment-name").textContent = environment.name;
+  byId("environment-grant-detail").hidden = false;
+  renderGrantPrincipalOptions();
+  if (!preserveNotice) showNotice("");
+  try {
+    const grants = await api(`/v1/environments/${encodeURIComponent(environment.id)}/grants`);
+    renderEnvironmentGrants(environment, Array.isArray(grants) ? grants : []);
+    byId("environment-grant-detail").scrollIntoView({ behavior: "smooth", block: "start" });
+    return true;
+  } catch (error) {
+    showNotice(`Could not load access for ${environment.name}: ${error.message}`, "error");
+    return false;
+  }
+}
+
+async function addEnvironmentGrant(event) {
+  event.preventDefault();
+  if (!selectedEnvironment) return;
+  const submit = byId("environment-grant-form").querySelector("button[type=submit]");
+  const principalKind = byId("grant-principal-kind").value;
+  const principalID = byId("grant-principal").value;
+  if (!principalID) return;
+  submit.disabled = true;
+  const principal = principalKind === "team" ? { team_id: principalID } : { user_id: principalID };
+  try {
+    await api(`/v1/environments/${encodeURIComponent(selectedEnvironment.id)}/grants`, {
+      method: "POST",
+      body: JSON.stringify({ ...principal, capability: byId("grant-capability").value }),
+    });
+    if (await openEnvironmentGrants(selectedEnvironment, true)) showNotice("Environment capability granted.", "success");
+  } catch (error) {
+    showNotice(`Could not grant environment capability: ${error.message}`, "error");
+  } finally {
+    submit.disabled = !byId("grant-principal").value;
+  }
+}
+
+async function revokeEnvironmentGrant(environment, grant, principalLabel) {
+  const capability = formatCapability(grant.capability);
+  if (!window.confirm(`Revoke ${capability} for ${principalLabel} in ${environment.name}? Their access will change on their next API request.`)) return;
+  try {
+    await api(`/v1/environments/${encodeURIComponent(environment.id)}/grants/${encodeURIComponent(grant.id)}`, {
+      method: "DELETE",
+      body: "{}",
+    });
+    if (await openEnvironmentGrants(environment, true)) showNotice("Environment grant revoked.", "success");
+  } catch (error) {
+    showNotice(`Could not revoke environment grant: ${error.message}`, "error");
   }
 }
 
@@ -321,6 +457,7 @@ async function loadAdminView() {
     ]);
     organizationUsers = Array.isArray(usersResult) ? usersResult : [];
     const teams = Array.isArray(teamsResult) ? teamsResult : [];
+    organizationTeams = teams;
     const projects = Array.isArray(projectsResult) ? projectsResult : [];
     const environments = Array.isArray(environmentsResult) ? environmentsResult : [];
     renderPeople(Array.isArray(usersResult) ? usersResult : []);
@@ -564,8 +701,11 @@ byId("team-form").addEventListener("submit", createTeam);
 byId("project-form").addEventListener("submit", createProject);
 byId("service-form").addEventListener("submit", createService);
 byId("environment-form").addEventListener("submit", createEnvironment);
+byId("environment-grant-form").addEventListener("submit", addEnvironmentGrant);
+byId("grant-principal-kind").addEventListener("change", renderGrantPrincipalOptions);
 byId("team-member-form").addEventListener("submit", addTeamMember);
 byId("close-team-detail").addEventListener("click", () => { byId("team-detail").hidden = true; });
+byId("close-environment-grants").addEventListener("click", () => { byId("environment-grant-detail").hidden = true; });
 byId("accept-form").addEventListener("submit", acceptInvitation);
 byId("copy-token").addEventListener("click", copyToken);
 byId("sign-out").addEventListener("click", signOut);

@@ -296,11 +296,52 @@
           </form>
           <div class="table-wrap team-table">
             <table>
-              <thead><tr><th>Name</th><th>Slug</th><th>Approval policy</th></tr></thead>
+              <thead><tr><th>Name</th><th>Slug</th><th>Approval policy</th><th></th></tr></thead>
               <tbody id="environment-rows"></tbody>
             </table>
           </div>
           <p id="environments-empty" class="empty-state" hidden>No environments configured yet.</p>
+        </section>
+
+        <section id="environment-grant-detail" class="panel section-panel" hidden>
+          <div class="panel-heading">
+            <div>
+              <p class="eyebrow">Environment access</p>
+              <h2 id="selected-environment-name">Environment</h2>
+            </div>
+            <button id="close-environment-grants" class="button button-quiet" type="button">Close</button>
+          </div>
+          <p class="muted">Grant only the capabilities each person or team needs. Revoking a grant takes effect on their next API request. Service environment bindings are managed separately.</p>
+          <form id="environment-grant-form" class="environment-grant-form">
+            <div class="field field-role">
+              <label for="grant-principal-kind">Grant to</label>
+              <select id="grant-principal-kind" name="principal_kind">
+                <option value="team">Team</option>
+                <option value="user">Person</option>
+              </select>
+            </div>
+            <div class="field field-member">
+              <label for="grant-principal">Team or person</label>
+              <select id="grant-principal" name="principal_id" required></select>
+            </div>
+            <div class="field field-role">
+              <label for="grant-capability">Capability</label>
+              <select id="grant-capability" name="capability">
+                <option value="deployment.request">Request deployment</option>
+                <option value="deployment.approve">Approve deployment</option>
+                <option value="logs.read">Read logs</option>
+                <option value="secrets.use">Use secrets</option>
+              </select>
+            </div>
+            <button class="button button-primary" type="submit">Grant capability</button>
+          </form>
+          <div class="table-wrap team-table">
+            <table>
+              <thead><tr><th>Principal</th><th>Capability</th><th>Granted</th><th>Status</th><th></th></tr></thead>
+              <tbody id="environment-grant-rows"></tbody>
+            </table>
+          </div>
+          <p id="environment-grants-empty" class="empty-state" hidden>No access grants recorded for this environment.</p>
         </section>
 
         <section class="panel section-panel">
