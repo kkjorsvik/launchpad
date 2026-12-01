@@ -11,7 +11,7 @@ import (
 	"github.com/kkjorsvik/launchpad/platform/domain"
 )
 
-func (store *Store) CreateService(ctx context.Context, actorID domain.UserID, organizationID domain.OrganizationID, owningTeamID domain.TeamID, projectID *domain.ProjectID, slug, name string) (domain.Service, error) {
+func (store *Store) CreateService(ctx context.Context, actorID domain.UserID, organizationID domain.OrganizationID, owningTeamID domain.TeamID, projectID *domain.ProjectID, environmentIDs []domain.EnvironmentID, slug, name string) (domain.Service, error) {
 	slug, name = strings.TrimSpace(slug), strings.TrimSpace(name)
 	if !validSlug(slug) || name == "" || owningTeamID == "" {
 		return domain.Service{}, errors.New("service slug, name, and owning team are required")
@@ -33,6 +33,23 @@ func (store *Store) CreateService(ctx context.Context, actorID domain.UserID, or
 			return domain.Service{}, fmt.Errorf("check service project scope: %w", err)
 		}
 	}
+	seenEnvironments := make(map[domain.EnvironmentID]struct{}, len(environmentIDs))
+	for _, environmentID := range environmentIDs {
+		if environmentID == "" {
+			return domain.Service{}, errors.New("environment IDs must not be empty")
+		}
+		if _, exists := seenEnvironments[environmentID]; exists {
+			return domain.Service{}, errors.New("environment IDs must be unique")
+		}
+		seenEnvironments[environmentID] = struct{}{}
+		var found domain.EnvironmentID
+		if err := tx.QueryRow(ctx, `SELECT id FROM environments WHERE id=$1 AND organization_id=$2 FOR KEY SHARE`, environmentID, organizationID).Scan(&found); err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return domain.Service{}, domain.ErrNotFound
+			}
+			return domain.Service{}, fmt.Errorf("check service environment scope: %w", err)
+		}
+	}
 	id, err := newID("svc")
 	if err != nil {
 		return domain.Service{}, err
@@ -42,6 +59,16 @@ func (store *Store) CreateService(ctx context.Context, actorID domain.UserID, or
 	if _, err := tx.Exec(ctx, `INSERT INTO services(id, organization_id, owning_team_id, project_id, slug, name, created_at)
 		VALUES ($1,$2,$3,$4,$5,$6,$7)`, service.ID, organizationID, owningTeamID, projectID, slug, name, service.CreatedAt); err != nil {
 		return domain.Service{}, translateConstraintError(err)
+	}
+	for _, environmentID := range environmentIDs {
+		bindingID, err := newID("svcenv")
+		if err != nil {
+			return domain.Service{}, err
+		}
+		if _, err := tx.Exec(ctx, `INSERT INTO service_environments(id, organization_id, service_id, environment_id, created_at)
+			VALUES ($1,$2,$3,$4,$5)`, bindingID, organizationID, service.ID, environmentID, service.CreatedAt); err != nil {
+			return domain.Service{}, translateConstraintError(err)
+		}
 	}
 	if err := insertAudit(ctx, tx, organizationID, actorID, "service.create", "service", string(service.ID), service.CreatedAt); err != nil {
 		return domain.Service{}, err

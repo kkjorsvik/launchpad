@@ -25,7 +25,7 @@ type ManagementRepository interface {
 	SetTeamMembership(context.Context, domain.UserID, domain.OrganizationID, domain.TeamID, domain.UserID, domain.TeamRole, domain.MembershipStatus) error
 	ListProjects(context.Context, domain.UserID, domain.OrganizationID) ([]domain.Project, error)
 	CreateProject(context.Context, domain.UserID, domain.OrganizationID, string, string) (domain.Project, error)
-	CreateService(context.Context, domain.UserID, domain.OrganizationID, domain.TeamID, *domain.ProjectID, string, string) (domain.Service, error)
+	CreateService(context.Context, domain.UserID, domain.OrganizationID, domain.TeamID, *domain.ProjectID, []domain.EnvironmentID, string, string) (domain.Service, error)
 	ListEnvironments(context.Context, domain.UserID, domain.OrganizationID) ([]domain.Environment, error)
 	CreateEnvironment(context.Context, domain.UserID, domain.OrganizationID, string, string, domain.DeploymentApprovalPolicy) (domain.Environment, error)
 	ListEnvironmentGrants(context.Context, domain.UserID, domain.OrganizationID, domain.EnvironmentID) ([]domain.EnvironmentGrant, error)
@@ -63,11 +63,12 @@ type projectResponse struct {
 }
 
 type serviceResponse struct {
-	ID           domain.ServiceID  `json:"id"`
-	Slug         string            `json:"slug"`
-	Name         string            `json:"name"`
-	OwningTeamID domain.TeamID     `json:"owning_team_id"`
-	ProjectID    *domain.ProjectID `json:"project_id,omitempty"`
+	ID           domain.ServiceID       `json:"id"`
+	Slug         string                 `json:"slug"`
+	Name         string                 `json:"name"`
+	OwningTeamID domain.TeamID          `json:"owning_team_id"`
+	ProjectID    *domain.ProjectID      `json:"project_id,omitempty"`
+	Environments []domain.EnvironmentID `json:"environment_ids"`
 }
 
 type environmentResponse struct {
@@ -365,10 +366,11 @@ func (h *Handler) listProjects(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handler) createService(w http.ResponseWriter, r *http.Request) {
 	var input struct {
-		Slug         string           `json:"slug"`
-		Name         string           `json:"name"`
-		OwningTeamID domain.TeamID    `json:"owning_team_id"`
-		ProjectID    domain.ProjectID `json:"project_id"`
+		Slug           string                 `json:"slug"`
+		Name           string                 `json:"name"`
+		OwningTeamID   domain.TeamID          `json:"owning_team_id"`
+		ProjectID      domain.ProjectID       `json:"project_id"`
+		EnvironmentIDs []domain.EnvironmentID `json:"environment_ids"`
 	}
 	if !decodeJSONBody(w, r, &input) {
 		return
@@ -376,6 +378,10 @@ func (h *Handler) createService(w http.ResponseWriter, r *http.Request) {
 	input.Slug, input.Name = strings.TrimSpace(input.Slug), strings.TrimSpace(input.Name)
 	if input.OwningTeamID == "" || !validResourceSlug(input.Slug) || input.Name == "" {
 		writeError(w, http.StatusBadRequest, "invalid_service")
+		return
+	}
+	if !validServiceEnvironmentIDs(input.EnvironmentIDs) {
+		writeError(w, http.StatusBadRequest, "invalid_service_environments")
 		return
 	}
 	principal, _, ok := h.authorizedSnapshot(w, r, domain.AuthorizationRequest{
@@ -390,14 +396,14 @@ func (h *Handler) createService(w http.ResponseWriter, r *http.Request) {
 		projectID = &input.ProjectID
 	}
 	service, err := h.management.CreateService(r.Context(), principal.UserID, h.organizationID,
-		input.OwningTeamID, projectID, input.Slug, input.Name)
+		input.OwningTeamID, projectID, input.EnvironmentIDs, input.Slug, input.Name)
 	if err != nil {
 		writeManagementError(w, err)
 		return
 	}
 	writeJSON(w, http.StatusCreated, serviceResponse{
 		ID: service.ID, Slug: service.Slug, Name: service.Name,
-		OwningTeamID: service.OwningTeamID, ProjectID: service.ProjectID,
+		OwningTeamID: service.OwningTeamID, ProjectID: service.ProjectID, Environments: input.EnvironmentIDs,
 	})
 }
 
@@ -718,6 +724,20 @@ func validResourceSlug(value string) bool {
 func validEnvironmentApprovalPolicy(policy domain.DeploymentApprovalPolicy) bool {
 	return policy == domain.ApprovalNotRequired || policy == domain.ApprovalRequired ||
 		policy == domain.ApprovalRequiredByDifferentUser
+}
+
+func validServiceEnvironmentIDs(environmentIDs []domain.EnvironmentID) bool {
+	seen := make(map[domain.EnvironmentID]struct{}, len(environmentIDs))
+	for _, environmentID := range environmentIDs {
+		if environmentID == "" {
+			return false
+		}
+		if _, exists := seen[environmentID]; exists {
+			return false
+		}
+		seen[environmentID] = struct{}{}
+	}
+	return true
 }
 
 func decodeJSONBody(w http.ResponseWriter, r *http.Request, destination any) bool {

@@ -232,7 +232,7 @@
               <h2>Services</h2>
             </div>
           </div>
-          <p class="muted">Register a service and assign it to an owning team. A project is optional. This creates Launchpad catalog metadata only; it does not deploy anything.</p>
+          <p class="muted">Register a service and assign it to an owning team. A project and one or more allowed environments are optional. These bindings are metadata only; they do not grant deployment access or deploy anything.</p>
           <form id="service-form" class="invite-form">
             <div class="field">
               <label for="service-name">Service name</label>
@@ -250,12 +250,17 @@
               <label for="service-project">Project (optional)</label>
               <select id="service-project" name="project_id"></select>
             </div>
+            <div class="field">
+              <label for="service-environments">Allowed environments (optional)</label>
+              <select id="service-environments" name="environment_ids" multiple size="3" aria-describedby="service-environments-hint"></select>
+              <small id="service-environments-hint" class="muted">Hold Ctrl (or Command on macOS) to choose more than one. Environment grants are managed separately.</small>
+            </div>
             <button class="button button-primary invite-submit" type="submit">Register service</button>
           </form>
           <p id="service-team-hint" class="empty-state" hidden>Create a team before registering a service.</p>
           <div class="table-wrap team-table">
             <table>
-              <thead><tr><th>Name</th><th>Slug</th><th>Owning team</th><th>Project</th></tr></thead>
+              <thead><tr><th>Name</th><th>Slug</th><th>Owning team</th><th>Project</th><th>Environments</th></tr></thead>
               <tbody id="service-rows"></tbody>
             </table>
           </div>

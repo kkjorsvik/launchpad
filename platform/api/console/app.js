@@ -134,7 +134,7 @@ function renderProjects(projects) {
   }
 }
 
-function renderServiceFormOptions(teams, projects) {
+function renderServiceFormOptions(teams, projects, environments) {
   const teamSelect = byId("service-team");
   teamSelect.replaceChildren();
   const submit = byId("service-form").querySelector("button[type=submit]");
@@ -169,20 +169,31 @@ function renderServiceFormOptions(teams, projects) {
     option.textContent = `${project.name} (${project.slug})`;
     projectSelect.append(option);
   }
+
+  const environmentSelect = byId("service-environments");
+  environmentSelect.replaceChildren();
+  for (const environment of environments) {
+    const option = document.createElement("option");
+    option.value = environment.id;
+    option.textContent = `${environment.name} (${environment.slug})`;
+    environmentSelect.append(option);
+  }
 }
 
-function renderServices(services, teams, projects) {
+function renderServices(services, teams, projects, environments) {
   const body = byId("service-rows");
   body.replaceChildren();
   byId("services-empty").hidden = services.length !== 0;
   const teamNames = new Map(teams.map((team) => [team.id, team.name]));
   const projectNames = new Map(projects.map((project) => [project.id, project.name]));
+  const environmentNames = new Map(environments.map((environment) => [environment.id, environment.name]));
   for (const service of services) {
     const row = document.createElement("tr");
     row.append(createCell(service.name));
     row.append(createCell(service.slug));
     row.append(createCell(teamNames.get(service.owning_team_id) || service.owning_team_id));
     row.append(createCell(service.project_id ? projectNames.get(service.project_id) || service.project_id : "—"));
+    row.append(createCell((service.environment_ids || []).map((id) => environmentNames.get(id) || id).join(", ") || "—"));
     body.append(row);
   }
 }
@@ -311,13 +322,14 @@ async function loadAdminView() {
     organizationUsers = Array.isArray(usersResult) ? usersResult : [];
     const teams = Array.isArray(teamsResult) ? teamsResult : [];
     const projects = Array.isArray(projectsResult) ? projectsResult : [];
+    const environments = Array.isArray(environmentsResult) ? environmentsResult : [];
     renderPeople(Array.isArray(usersResult) ? usersResult : []);
     renderInvitations(Array.isArray(invitationsResult) ? invitationsResult : []);
     renderTeams(teams);
     renderProjects(projects);
-    renderServiceFormOptions(teams, projects);
-    renderServices(Array.isArray(servicesResult) ? servicesResult : [], teams, projects);
-    renderEnvironments(Array.isArray(environmentsResult) ? environmentsResult : []);
+    renderServiceFormOptions(teams, projects, environments);
+    renderServices(Array.isArray(servicesResult) ? servicesResult : [], teams, projects, environments);
+    renderEnvironments(environments);
     showView("admin-view");
     byId("account-actions").hidden = false;
   } catch (error) {
@@ -465,6 +477,7 @@ async function createService(event) {
         slug: byId("service-slug").value.trim(),
         owning_team_id: byId("service-team").value,
         project_id: byId("service-project").value,
+        environment_ids: Array.from(byId("service-environments").selectedOptions, (option) => option.value),
       }),
     });
     form.reset();
