@@ -69,3 +69,7 @@ jobs:
 
       - name: Check registered local service catalog
         run: uv run --locked launchpad-release catalog --repo-root ../.. --format json
+
+      - name: Check catalog API loopback defaults
+        run: |
+          uv run --locked launchpad-release catalog-api --help

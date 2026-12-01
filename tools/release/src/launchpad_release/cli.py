@@ -7,6 +7,7 @@ from pathlib import Path
 
 from .bindings import delivery_outputs, deployment_settings, publishing_settings
 from .catalog import catalog_table, read_catalog, select_catalog
+from .catalog_api import serve as serve_catalog_api
 from .deploy import DeployConfig, deploy
 from .ecs_deploy import EcsDeployConfig, ecs_deploy
 from .manifest import build_settings, load_manifest
@@ -31,6 +32,14 @@ def _parser() -> argparse.ArgumentParser:
     catalog.add_argument("--owner")
     catalog.add_argument("--environment")
     catalog.add_argument("--format", choices=["table", "json"], default="table")
+
+    api = commands.add_parser(
+        "catalog-api", help="serve the read-only local catalog API"
+    )
+    api.add_argument("--repo-root", type=Path, required=True)
+    api.add_argument("--catalog", default="platform/catalog.toml")
+    api.add_argument("--host", default="127.0.0.1")
+    api.add_argument("--port", type=int, default=8765)
 
     manifest = commands.add_parser(
         "validate-service", help="validate local service metadata without deploying"
@@ -160,6 +169,19 @@ def main(argv: list[str] | None = None) -> int:
                 if args.format == "json"
                 else catalog_table(data)
             )
+            return 0
+
+        if args.command == "catalog-api":
+            server = serve_catalog_api(
+                args.repo_root, host=args.host, port=args.port, catalog=args.catalog
+            )
+            print(f"Catalog API listening on {args.host}:{args.port}", file=sys.stderr)
+            try:
+                server.serve_forever()
+            except KeyboardInterrupt:
+                pass
+            finally:
+                server.server_close()
             return 0
 
         if args.command == "validate-service":
