@@ -124,12 +124,12 @@ tbody tr:last-child td { border-bottom: 0; }
 td:last-child, th:last-child { text-align: right; }
 .pill { display: inline-flex; align-items: center; min-height: 24px; padding: 0 9px; border-radius: 99px; font-size: 11px; font-weight: 650; text-transform: capitalize; }
 .pill-active, .pill-accepted { color: #067647; background: #ecfdf3; }
-.pill-ready, .pill-approved { color: #067647; background: #ecfdf3; }
-.pill-queued { color: #1849a9; background: #eff8ff; }
+.pill-ready, .pill-approved, .pill-succeeded { color: #067647; background: #ecfdf3; }
+.pill-queued, .pill-running { color: #1849a9; background: #eff8ff; }
 .pill-pending { color: #b54708; background: #fffaeb; }
-.pill-awaiting_approval { color: #b54708; background: #fffaeb; }
-.pill-rejected { color: #b42318; background: #fef3f2; }
-.pill-suspended, .pill-revoked, .pill-expired, .pill-muted { color: #475467; background: #f2f4f7; }
+.pill-awaiting_approval, .pill-retry_wait { color: #b54708; background: #fffaeb; }
+.pill-rejected, .pill-failed { color: #b42318; background: #fef3f2; }
+.pill-suspended, .pill-revoked, .pill-expired, .pill-cancelled, .pill-muted { color: #475467; background: #f2f4f7; }
 .empty-state { margin: 16px 0 0; color: #98a2b3; font-size: 13px; text-align: center; }
 .notice { margin-bottom: 18px; padding: 12px 15px; color: #175cd3; background: #eff8ff; border: 1px solid #b2ddff; border-radius: 9px; font-size: 13px; }
 .notice-error { color: #b42318; background: #fef3f2; border-color: #fecdca; }
