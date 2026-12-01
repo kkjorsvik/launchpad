@@ -4,9 +4,36 @@ const views = ["login-view", "access-view", "member-view", "admin-view"];
 const notice = byId("notice");
 let organizationUsers = [];
 let organizationTeams = [];
+let organizationEnvironments = [];
 let selectedTeam = null;
 let selectedEnvironment = null;
 let selectedService = null;
+let deploymentIdempotencyKey = newDeploymentIdempotencyKey();
+let activeConsolePage = "overview";
+
+const consolePages = {
+  overview: ["Overview", "Your organization, services, and delivery activity at a glance."],
+  catalog: ["Service catalog", "Organize services, inspect releases, and review deployment requests."],
+  delivery: ["Delivery setup", "Configure environments and the capabilities that can use them."],
+  organization: ["Organization", "Group platform work into teams and projects."],
+  access: ["People & access", "Manage organization members, roles, and invitations."],
+};
+
+function showConsolePage(page) {
+  if (!Object.hasOwn(consolePages, page)) return;
+  activeConsolePage = page;
+  for (const element of document.querySelectorAll("[data-console-page]")) {
+    element.classList.toggle("page-inactive", element.dataset.consolePage !== page);
+  }
+  for (const button of document.querySelectorAll("#console-navigation [data-page]")) {
+    const selected = button.dataset.page === page;
+    button.classList.toggle("is-active", selected);
+    if (selected) button.setAttribute("aria-current", "page");
+    else button.removeAttribute("aria-current");
+  }
+  byId("workspace-title").textContent = consolePages[page][0];
+  byId("workspace-subtitle").textContent = consolePages[page][1];
+}
 
 function showView(id) {
   for (const viewId of views) byId(viewId).hidden = viewId !== id;
@@ -44,6 +71,12 @@ function formatDate(value) {
   if (!value) return "—";
   const date = new Date(value);
   return Number.isNaN(date.getTime()) ? "—" : new Intl.DateTimeFormat(undefined, { dateStyle: "medium" }).format(date);
+}
+
+function newDeploymentIdempotencyKey() {
+  const bytes = new Uint8Array(16);
+  crypto.getRandomValues(bytes);
+  return Array.from(bytes, (value) => value.toString(16).padStart(2, "0")).join("");
 }
 
 function createCell(text) {
@@ -224,19 +257,127 @@ function renderReleases(releases) {
   }
 }
 
+function renderDeploymentRequestOptions(service, releases) {
+  const releaseSelect = byId("request-release");
+  const environmentSelect = byId("request-environment");
+  releaseSelect.replaceChildren();
+  environmentSelect.replaceChildren();
+  for (const release of releases) {
+    const option = document.createElement("option");
+    option.value = release.id;
+    option.textContent = `${release.source_commit.slice(0, 12)} · ${release.image_digest.slice(0, 24)}…`;
+    releaseSelect.append(option);
+  }
+  const environmentsByID = new Map(organizationEnvironments.map((environment) => [environment.id, environment]));
+  for (const environmentID of service.requestable_environment_ids || []) {
+    const environment = environmentsByID.get(environmentID);
+    const option = document.createElement("option");
+    option.value = environmentID;
+    option.textContent = environment ? `${environment.name} (${formatApprovalPolicy(environment.approval_policy)})` : environmentID;
+    environmentSelect.append(option);
+  }
+  const enabled = releases.length > 0 && environmentSelect.options.length > 0;
+  releaseSelect.disabled = releases.length === 0;
+  environmentSelect.disabled = environmentSelect.options.length === 0;
+  byId("deployment-request-form").querySelector("button[type=submit]").disabled = !enabled;
+  byId("deployment-request-hint").hidden = enabled;
+}
+
+function renderDeploymentRequests(requests) {
+  const body = byId("deployment-request-rows");
+  body.replaceChildren();
+  byId("deployment-requests-empty").hidden = requests.length !== 0;
+  const environmentsByID = new Map(organizationEnvironments.map((environment) => [environment.id, environment]));
+  const releasesByID = new Map((selectedService?.releases || []).map((release) => [release.id, release]));
+  const usersByID = new Map(organizationUsers.map((user) => [user.id, user]));
+  for (const request of requests) {
+    const row = document.createElement("tr");
+    row.append(createCell(environmentsByID.get(request.environment_id)?.name || request.environment_id));
+    const release = releasesByID.get(request.release_id);
+    row.append(createCell(release ? release.source_commit.slice(0, 12) : request.release_id));
+    row.append(createCell(usersByID.get(request.requested_by)?.email || request.requested_by));
+    row.append(createCell(request.approval_decision ? `${request.approval_decision} · ${usersByID.get(request.decided_by)?.email || request.decided_by}` : formatApprovalPolicy(request.approval_policy)));
+    row.append(createPill(request.status));
+    const actions = document.createElement("td");
+    if (request.can_approve) {
+      for (const decision of ["approved", "rejected"]) {
+        const button = document.createElement("button");
+        button.className = decision === "approved" ? "button button-small button-save" : "button button-small";
+        button.type = "button";
+        button.textContent = decision === "approved" ? "Approve" : "Reject";
+        button.addEventListener("click", () => recordApproval(request, decision, button));
+        actions.append(button);
+      }
+    }
+    row.append(actions);
+    body.append(row);
+  }
+}
+
 async function openServiceReleases(service, preserveNotice = false) {
+  if (selectedService?.id !== service.id) deploymentIdempotencyKey = newDeploymentIdempotencyKey();
   selectedService = service;
+  selectedService.releases = [];
   byId("selected-service-name").textContent = `${service.name} releases`;
   byId("service-release-detail").hidden = false;
   if (!preserveNotice) showNotice("");
   try {
-    const releases = await api(`/v1/services/${encodeURIComponent(service.id)}/releases`);
+    const [releasesResult, requestsResult] = await Promise.all([
+      api(`/v1/services/${encodeURIComponent(service.id)}/releases`),
+      api(`/v1/services/${encodeURIComponent(service.id)}/deployment-requests`),
+    ]);
+    const releases = Array.isArray(releasesResult) ? releasesResult : [];
+    const requests = Array.isArray(requestsResult) ? requestsResult : [];
+    selectedService.releases = releases;
     renderReleases(Array.isArray(releases) ? releases : []);
+    renderDeploymentRequestOptions(service, releases);
+    renderDeploymentRequests(requests);
     byId("service-release-detail").scrollIntoView({ behavior: "smooth", block: "start" });
     return true;
   } catch (error) {
     showNotice(`Could not load ${service.name} releases: ${error.message}`, "error");
     return false;
+  }
+}
+
+async function createDeploymentRequest(event) {
+  event.preventDefault();
+  if (!selectedService) return;
+  const form = byId("deployment-request-form");
+  const submit = form.querySelector("button[type=submit]");
+  submit.disabled = true;
+  try {
+    const request = await api(`/v1/services/${encodeURIComponent(selectedService.id)}/deployment-requests`, {
+      method: "POST",
+      headers: { "Idempotency-Key": deploymentIdempotencyKey },
+      body: JSON.stringify({
+        release_id: byId("request-release").value,
+        environment_id: byId("request-environment").value,
+      }),
+    });
+    deploymentIdempotencyKey = newDeploymentIdempotencyKey();
+    showNotice(`Deployment request recorded (${request.status}). No deployment was started.`, "success");
+    await openServiceReleases(selectedService, true);
+  } catch (error) {
+    showNotice(`Could not create deployment request: ${error.message}`, "error");
+  } finally {
+    submit.disabled = byId("request-release").disabled || byId("request-environment").disabled;
+  }
+}
+
+async function recordApproval(request, decision, button) {
+  const description = decision === "approved" ? "approve" : "reject";
+  if (!window.confirm(`Are you sure you want to ${description} this deployment request? The decision will be recorded and will not start a deployment.`)) return;
+  button.disabled = true;
+  try {
+    await api(`/v1/deployment-requests/${encodeURIComponent(request.id)}/approval`, {
+      method: "POST",
+      body: JSON.stringify({ decision }),
+    });
+    if (await openServiceReleases(selectedService, true)) showNotice(`Deployment request ${decision}. No deployment was started.`, "success");
+  } catch (error) {
+    showNotice(`Could not ${description} deployment request: ${error.message}`, "error");
+    button.disabled = false;
   }
 }
 
@@ -523,6 +664,7 @@ async function loadAdminView() {
     organizationTeams = teams;
     const projects = Array.isArray(projectsResult) ? projectsResult : [];
     const environments = Array.isArray(environmentsResult) ? environmentsResult : [];
+    organizationEnvironments = environments;
     renderPeople(Array.isArray(usersResult) ? usersResult : []);
     renderInvitations(Array.isArray(invitationsResult) ? invitationsResult : []);
     renderTeams(teams);
@@ -531,14 +673,18 @@ async function loadAdminView() {
     renderServices(Array.isArray(servicesResult) ? servicesResult : [], teams, projects, environments);
     renderEnvironments(environments);
     showView("admin-view");
+    byId("console-navigation").hidden = false;
+    showConsolePage(activeConsolePage);
     byId("account-actions").hidden = false;
   } catch (error) {
     if (error.status === 401) {
+      byId("console-navigation").hidden = true;
       showView("access-view");
       byId("account-actions").hidden = false;
       return;
     }
     if (error.status === 403) {
+      byId("console-navigation").hidden = true;
       showView("member-view");
       byId("account-actions").hidden = false;
       return;
@@ -766,6 +912,7 @@ byId("service-form").addEventListener("submit", createService);
 byId("environment-form").addEventListener("submit", createEnvironment);
 byId("environment-grant-form").addEventListener("submit", addEnvironmentGrant);
 byId("release-form").addEventListener("submit", createRelease);
+byId("deployment-request-form").addEventListener("submit", createDeploymentRequest);
 byId("grant-principal-kind").addEventListener("change", renderGrantPrincipalOptions);
 byId("team-member-form").addEventListener("submit", addTeamMember);
 byId("close-team-detail").addEventListener("click", () => { byId("team-detail").hidden = true; });
@@ -775,4 +922,11 @@ byId("accept-form").addEventListener("submit", acceptInvitation);
 byId("copy-token").addEventListener("click", copyToken);
 byId("sign-out").addEventListener("click", signOut);
 byId("refresh").addEventListener("click", loadAdminView);
+byId("console-navigation").addEventListener("click", (event) => {
+  const button = event.target.closest("[data-page]");
+  if (button) showConsolePage(button.dataset.page);
+});
+document.querySelectorAll("[data-open-page]").forEach((button) => {
+  button.addEventListener("click", () => showConsolePage(button.dataset.openPage));
+});
 void initialize();

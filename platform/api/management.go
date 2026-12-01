@@ -28,6 +28,9 @@ type ManagementRepository interface {
 	CreateService(context.Context, domain.UserID, domain.OrganizationID, domain.TeamID, *domain.ProjectID, []domain.EnvironmentID, string, string) (domain.Service, error)
 	ListServiceReleases(context.Context, domain.OrganizationID, domain.ServiceID) ([]domain.Release, error)
 	CreateRelease(context.Context, domain.UserID, domain.OrganizationID, domain.ServiceID, string, string) (domain.Release, error)
+	ListDeploymentRequests(context.Context, domain.OrganizationID, domain.ServiceID) ([]domain.DeploymentRequestSummary, error)
+	CreateDeploymentRequest(context.Context, domain.UserID, domain.OrganizationID, domain.ServiceID, domain.EnvironmentID, domain.ReleaseID, string) (domain.DeploymentRequest, bool, error)
+	CreateApproval(context.Context, domain.UserID, domain.OrganizationID, domain.DeploymentRequestID, domain.ApprovalDecision) (domain.Approval, error)
 	ListEnvironments(context.Context, domain.UserID, domain.OrganizationID) ([]domain.Environment, error)
 	CreateEnvironment(context.Context, domain.UserID, domain.OrganizationID, string, string, domain.DeploymentApprovalPolicy) (domain.Environment, error)
 	ListEnvironmentGrants(context.Context, domain.UserID, domain.OrganizationID, domain.EnvironmentID) ([]domain.EnvironmentGrant, error)
@@ -65,12 +68,13 @@ type projectResponse struct {
 }
 
 type serviceResponse struct {
-	ID           domain.ServiceID       `json:"id"`
-	Slug         string                 `json:"slug"`
-	Name         string                 `json:"name"`
-	OwningTeamID domain.TeamID          `json:"owning_team_id"`
-	ProjectID    *domain.ProjectID      `json:"project_id,omitempty"`
-	Environments []domain.EnvironmentID `json:"environment_ids"`
+	ID                        domain.ServiceID       `json:"id"`
+	Slug                      string                 `json:"slug"`
+	Name                      string                 `json:"name"`
+	OwningTeamID              domain.TeamID          `json:"owning_team_id"`
+	ProjectID                 *domain.ProjectID      `json:"project_id,omitempty"`
+	Environments              []domain.EnvironmentID `json:"environment_ids"`
+	RequestableEnvironmentIDs []domain.EnvironmentID `json:"requestable_environment_ids"`
 }
 
 type releaseResponse struct {
@@ -139,6 +143,9 @@ func (h *Handler) registerManagementRoutes(mux *http.ServeMux, authenticator Aut
 	mux.Handle("POST /v1/services", RequireAuthentication(authenticator, http.HandlerFunc(h.createService)))
 	mux.Handle("GET /v1/services/{serviceID}/releases", RequireAuthentication(authenticator, http.HandlerFunc(h.listServiceReleases)))
 	mux.Handle("POST /v1/services/{serviceID}/releases", RequireAuthentication(authenticator, http.HandlerFunc(h.createRelease)))
+	mux.Handle("GET /v1/services/{serviceID}/deployment-requests", RequireAuthentication(authenticator, http.HandlerFunc(h.listDeploymentRequests)))
+	mux.Handle("POST /v1/services/{serviceID}/deployment-requests", RequireAuthentication(authenticator, http.HandlerFunc(h.createDeploymentRequest)))
+	mux.Handle("POST /v1/deployment-requests/{requestID}/approval", RequireAuthentication(authenticator, http.HandlerFunc(h.createApproval)))
 	mux.Handle("GET /v1/environments", RequireAuthentication(authenticator, http.HandlerFunc(h.listEnvironments)))
 	mux.Handle("POST /v1/environments", RequireAuthentication(authenticator, http.HandlerFunc(h.createEnvironment)))
 	mux.Handle("GET /v1/projects", RequireAuthentication(authenticator, http.HandlerFunc(h.listProjects)))

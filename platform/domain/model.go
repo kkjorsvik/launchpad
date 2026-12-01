@@ -190,12 +190,13 @@ type Release struct {
 // DeploymentRequest captures a user's intent to deploy one release to one
 // service and environment. Workflow status semantics are not defined yet.
 type DeploymentRequest struct {
-	ID            DeploymentRequestID
-	ServiceID     ServiceID
-	EnvironmentID EnvironmentID
-	ReleaseID     ReleaseID
-	RequestedBy   UserID
-	CreatedAt     time.Time
+	ID             DeploymentRequestID
+	ServiceID      ServiceID
+	EnvironmentID  EnvironmentID
+	ReleaseID      ReleaseID
+	RequestedBy    UserID
+	IdempotencyKey string
+	CreatedAt      time.Time
 }
 
 type ApprovalDecision string
@@ -213,6 +214,12 @@ type Approval struct {
 	Decision  ApprovalDecision
 	DecidedBy UserID
 	DecidedAt time.Time
+}
+
+type DeploymentRequestSummary struct {
+	Request     DeploymentRequest
+	Environment Environment
+	Approval    *Approval
 }
 
 type JobStatus string
