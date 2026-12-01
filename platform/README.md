@@ -163,7 +163,8 @@ environment, the release must belong to the service, and the actor must have an
 active explicit deployment request grant. The request is persisted and audited.
 If approval is not required, Launchpad also records one `queued` job in the same
 transaction. Requests needing approval receive a queued job only after approval.
-The queue is currently storage only: no worker claims jobs or performs cloud
+The local validation-only worker can claim a job, validate its immutable release
+metadata, and record that cloud execution is disabled; it does not perform cloud
 actions.
 `POST /v1/deployment-requests/{requestID}/approval` accepts `{"decision":"approved"}`
 or `{"decision":"rejected"}`. It records one immutable decision after checking
@@ -180,10 +181,27 @@ WorkOS user authentication. `POST /internal/v1/jobs/claim` returns one leased jo
 or 204 when none is available; heartbeat and completion routes require the
 one-time lease token. Claims last 60 seconds, expired claims can be recovered,
 and retryable failures use bounded backoff for up to five attempts. The service
-binds to loopback by default and rejects non-loopback listeners. These endpoints
-only manage database job state: no worker executable or cloud deployment adapter
-is included, and they do not contact AWS. See [the Go API notes](../docs/go-api.md)
-for request and response fields.
+binds to loopback by default and rejects non-loopback listeners.
+
+The first local worker is deliberately validation-only and handles one job per
+run. It accepts only a loopback API URL, validates the claimed commit and image
+digest, and always completes a valid job as `failed` with
+`cloud_execution_disabled`. Invalid release metadata is also completed as a
+failure. This keeps the request, lease, and attempt history observable without
+claiming that a deployment happened. It has no AWS client, cloud executor, or
+success path. Configure the same private `LAUNCHPAD_WORKER_TOKEN` for the local
+API and worker. Add a generated value to `LAUNCHPAD_WORKER_TOKEN` in the private
+`.env` file before starting the API, then load that file and run from `platform/`:
+
+```sh
+set -a
+. ./.env
+set +a
+go run ./cmd/launchpad-worker --validate-only
+```
+
+The command claims at most one queued job and exits; an empty queue is a no-op.
+See [the Go API notes](../docs/go-api.md) for request and response fields.
 `PUT` membership routes accept the role and status fields documented by their
 names. The team membership route accepts `{"role":"developer","status":"active"}`.
 Environment grant creation accepts exactly one of `user_id` or `team_id` plus a

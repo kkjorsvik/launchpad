@@ -19,10 +19,11 @@ output. Live status is explicitly not checked; ownership is not authorization.
 
 The Go platform backend now includes OIDC bearer-token verification, a
 PostgreSQL-backed repository, user/team/membership administration, environment
-grant administration, and the deny-by-default domain authorization evaluator.
-The local executable binds only to loopback. Deployment requests remain
-read-only, and no AWS resources or identity provider have been created. From the
-repository root:
+grant administration, deployment requests and approvals, and the deny-by-default
+domain authorization evaluator. A local validation-only worker can claim a job
+and record that cloud execution is disabled. The local executable binds only to
+loopback; the platform worker does not create AWS resources. From the repository
+root:
 
 ```sh
 cd platform
