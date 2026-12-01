@@ -84,6 +84,11 @@
             <p id="invitation-count" class="summary-value">—</p>
             <p class="summary-detail">Pending invitations</p>
           </article>
+          <article class="summary-card">
+            <p class="summary-label">Teams</p>
+            <p id="team-count" class="summary-value">—</p>
+            <p class="summary-detail">Organization teams</p>
+          </article>
         </div>
 
         <section class="panel section-panel">
@@ -119,6 +124,67 @@
             <textarea id="created-token" rows="3" readonly aria-label="One-time invitation token"></textarea>
             <p id="copy-status" class="copy-status" aria-live="polite"></p>
           </div>
+        </section>
+
+        <section class="panel section-panel">
+          <div class="panel-heading">
+            <div>
+              <p class="eyebrow">Organization</p>
+              <h2>Teams</h2>
+            </div>
+          </div>
+          <p class="muted">Create teams and manage who can own, develop, or view team resources. Every team should have at least one active owner.</p>
+          <form id="team-form" class="team-form">
+            <div class="field">
+              <label for="team-name">Team name</label>
+              <input id="team-name" name="name" maxlength="120" placeholder="Platform Engineering" required>
+            </div>
+            <div class="field">
+              <label for="team-slug">Team slug</label>
+              <input id="team-slug" name="slug" maxlength="63" pattern="[a-z0-9]([a-z0-9-]*[a-z0-9])?" placeholder="platform-engineering" required>
+            </div>
+            <button class="button button-primary" type="submit">Create team</button>
+          </form>
+          <div class="table-wrap team-table">
+            <table>
+              <thead><tr><th>Name</th><th>Slug</th><th></th></tr></thead>
+              <tbody id="team-rows"></tbody>
+            </table>
+          </div>
+          <p id="teams-empty" class="empty-state" hidden>No teams yet. Create a team to organize service ownership and access.</p>
+        </section>
+
+        <section id="team-detail" class="panel section-panel" hidden>
+          <div class="panel-heading">
+            <div>
+              <p class="eyebrow">Team membership</p>
+              <h2 id="selected-team-name">Team</h2>
+            </div>
+            <button id="close-team-detail" class="button button-quiet" type="button">Close</button>
+          </div>
+          <p class="muted">Organization administrators can manage team membership here. Every team must retain at least one active owner.</p>
+          <form id="team-member-form" class="team-member-form">
+            <div class="field field-member">
+              <label for="team-member-user">Organization member</label>
+              <select id="team-member-user" required></select>
+            </div>
+            <div class="field field-role">
+              <label for="team-member-role">Team role</label>
+              <select id="team-member-role">
+                <option value="developer">Developer</option>
+                <option value="viewer">Viewer</option>
+                <option value="owner">Owner</option>
+              </select>
+            </div>
+            <button class="button button-primary" type="submit">Add to team</button>
+          </form>
+          <div class="table-wrap team-table">
+            <table>
+              <thead><tr><th>Person</th><th>Account</th><th>Team role</th><th>Membership</th><th></th></tr></thead>
+              <tbody id="team-member-rows"></tbody>
+            </table>
+          </div>
+          <p id="team-members-empty" class="empty-state" hidden>No members yet. Add an active organization member and assign an owner.</p>
         </section>
 
         <section class="panel section-panel">

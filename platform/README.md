@@ -48,7 +48,9 @@ does not start workers or perform cloud actions.
 
 5. Start the API again and open `http://127.0.0.1:8766/console/`. Sign in from
    the console. The browser uses a sealed, HttpOnly session cookie. The callback validates
-   OAuth state, exchanges the PKCE code, and redirects to `/auth/session`;
+   OAuth state, exchanges the PKCE code, and returns to the internal destination
+   selected by the login flow (`/console/` for the console or `/auth/session`
+   for bootstrap).
    expired access tokens are refreshed and the rotated cookie is saved. API
    clients can continue using an `Authorization: Bearer <access token>` header.
    Tokens must
@@ -78,10 +80,13 @@ does not start workers or perform cloud actions.
    configure the `LAUNCHPAD_OIDC_*` values; internal users stay keyed by issuer
    and subject rather than provider-specific account IDs or email addresses.
 
-   The local console lists organization users and invitations. Organization
-   admins can create and revoke invitations there. A new invitation token is
-   shown once for private delivery; automatic email delivery is not configured.
-   Invitees sign in, paste their token into the console, and accept the invitation.
+   The local console lists organization users, invitations, and teams.
+   Organization admins can create and revoke invitations, create teams, and
+   add active organization members to teams with owner, developer, or viewer
+   roles. They can suspend team membership as well. Every team must retain at
+   least one active owner. A new invitation token is shown once for private
+   delivery; automatic email delivery is not configured. Invitees sign in,
+   paste their token into the console, and accept the invitation.
 
 ## User and authorization operations
 
