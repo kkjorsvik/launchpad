@@ -94,7 +94,7 @@ The following choices are intentionally deferred:
 - Identity provider, login/session design, invitations, and account recovery.
 - Database, migration tool, repository interfaces, and ID encoding.
 - Whether audit events share the primary database or use a separate durable sink.
-- Exact deployment-request and job state machines, retry/cancel semantics, and
+- Deployment-request approval policy, retry limits/cancel timing for jobs, and
   how concurrent work is serialized per service and environment.
 - Retention periods, archival behavior, and the schema evolution policy.
 - Project lifecycle and future cross-team collaboration grants.
@@ -103,6 +103,27 @@ The following choices are intentionally deferred:
 
 The first Go package captures record shapes and typed ID distinctions without
 choosing a database, ID encoding, or wire format. It does not validate cross-record
-references, enforce authorization, or perform state transitions. Next, settle the
-request/job/deployment state transitions and authorization capability matrix;
-then choose persistence and migrations before implementing database-backed writes.
+references or enforce authorization. The Go domain package now defines the job
+state transitions; request records remain immutable intent, approvals capture
+decisions, and deployments record execution attempts/results. A repository still
+needs to persist job transitions atomically before workers can safely share them.
+Next, define the authorization capability matrix and the request/approval policy
+that determines when a job may be created, then choose persistence and migrations.
+
+## Job lifecycle
+
+The initial job states and allowed direct transitions are:
+
+- `queued` → `running` or `cancelled`
+- `running` → `retry_wait`, `succeeded`, `failed`, or `cancel_requested`
+- `retry_wait` → `running`, `cancel_requested`, or `cancelled`
+- `cancel_requested` → `cancelled`, `succeeded`, or `failed`; the last two allow
+  the worker's completion to win a cancellation race
+- `succeeded`, `failed`, and `cancelled` are terminal
+
+`TransitionJob` rejects other transitions, requires monotonic nonzero timestamps,
+and increments the attempt count on each transition into `running`. It is a
+storage-neutral domain rule: it does not schedule retries, impose a retry limit,
+signal a worker, or persist changes. A future repository must use an atomic
+version check so two workers cannot both claim or advance the same job. Terminal
+states have no outgoing transitions.
