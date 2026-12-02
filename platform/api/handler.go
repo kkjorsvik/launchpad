@@ -106,6 +106,7 @@ func newHandler(organizationID domain.OrganizationID, repository Repository, aut
 	mux.Handle("GET /v1/deployment-requests/{requestID}/approval-status", RequireAuthentication(authenticator, http.HandlerFunc(h.requestApprovalStatus)))
 	h.registerManagementRoutes(mux, authenticator)
 	h.registerProviderConnectionRoutes(mux, authenticator)
+	h.registerDestinationBindingRoutes(mux, authenticator)
 	mux.Handle("PUT /v1/services/{serviceID}/repositories/{linkID}/provider-connection", RequireAuthentication(authenticator, http.HandlerFunc(h.setRepositoryConnection)))
 	if workerAuthenticator != nil {
 		workerJobs, ok := repository.(WorkerRepository)

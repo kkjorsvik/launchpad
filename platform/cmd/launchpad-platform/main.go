@@ -23,10 +23,11 @@ import (
 )
 
 var (
-	_ api.Repository           = (*postgres.Store)(nil)
-	_ api.ManagementRepository = (*postgres.Store)(nil)
-	_ api.WorkerRepository     = (*postgres.Store)(nil)
-	_ api.IdentityResolver     = (*postgres.Store)(nil)
+	_ api.Repository                   = (*postgres.Store)(nil)
+	_ api.ManagementRepository         = (*postgres.Store)(nil)
+	_ api.WorkerRepository             = (*postgres.Store)(nil)
+	_ api.IdentityResolver             = (*postgres.Store)(nil)
+	_ api.DestinationBindingRepository = (*postgres.Store)(nil)
 )
 
 func main() {
