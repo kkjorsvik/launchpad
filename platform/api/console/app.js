@@ -9,6 +9,7 @@ let catalogServices = [];
 let catalogTeams = [];
 let catalogProjects = [];
 let catalogEnvironments = [];
+let catalogSort = { key: "name", direction: "asc" };
 let selectedTeam = null;
 let selectedEnvironment = null;
 let selectedService = null;
@@ -256,6 +257,20 @@ function renderServices(services, teams, projects, environments) {
     ];
     return searchableValues.some((value) => value?.toLocaleLowerCase().includes(query));
   });
+  const sortValue = (service) => {
+    switch (catalogSort.key) {
+      case "slug": return service.slug;
+      case "team": return teamNames.get(service.owning_team_id) || service.owning_team_id;
+      case "project": return projectNames.get(service.project_id) || "";
+      case "environment": return (service.environment_ids || []).map((id) => environmentNames.get(id) || id).join(", ");
+      default: return service.name;
+    }
+  };
+  filteredServices.sort((left, right) => {
+    const result = sortValue(left).localeCompare(sortValue(right), undefined, { sensitivity: "base", numeric: true });
+    return catalogSort.direction === "asc" ? result : -result;
+  });
+  updateCatalogSortHeaders();
   byId("services-empty").hidden = filteredServices.length !== 0;
   const hasFilters = Boolean(query || teamFilter || projectFilter || environmentFilter);
   byId("clear-service-filters").hidden = !hasFilters;
@@ -278,6 +293,15 @@ function renderServices(services, teams, projects, environments) {
     actions.append(releases);
     row.append(actions);
     body.append(row);
+  }
+}
+
+function updateCatalogSortHeaders() {
+  for (const button of document.querySelectorAll(".catalog-sort")) {
+    const active = button.dataset.sortKey === catalogSort.key;
+    const direction = active ? catalogSort.direction : "none";
+    button.closest("th").setAttribute("aria-sort", direction === "asc" ? "ascending" : direction === "desc" ? "descending" : "none");
+    button.querySelector("span").textContent = active ? (catalogSort.direction === "asc" ? "↑" : "↓") : "";
   }
 }
 
@@ -1038,6 +1062,16 @@ byId("clear-service-filters").addEventListener("click", () => {
   byId("service-team-filter").value = "";
   byId("service-project-filter").value = "";
   byId("service-environment-filter").value = "";
+  renderServices(catalogServices, catalogTeams, catalogProjects, catalogEnvironments);
+});
+byId("service-rows").closest("table").querySelector("thead").addEventListener("click", (event) => {
+  const button = event.target.closest(".catalog-sort");
+  if (!button) return;
+  const key = button.dataset.sortKey;
+  catalogSort = {
+    key,
+    direction: catalogSort.key === key && catalogSort.direction === "asc" ? "desc" : "asc",
+  };
   renderServices(catalogServices, catalogTeams, catalogProjects, catalogEnvironments);
 });
 byId("environment-form").addEventListener("submit", createEnvironment);
