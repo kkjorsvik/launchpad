@@ -25,7 +25,7 @@ func (store *Store) ListServiceRepositories(ctx context.Context, organizationID 
 		return nil, fmt.Errorf("check service repository scope: %w", err)
 	}
 	rows, err := tx.Query(ctx, `SELECT sr.id, sr.service_id, sr.source_path, sr.linked_by, sr.linked_at,
-		r.id, r.organization_id, r.canonical_url, r.provider, r.provider_repository_id, r.provider_default_branch, r.verified_at, r.created_at
+		r.id, r.organization_id, r.canonical_url, r.provider, r.provider_repository_id, r.provider_default_branch, sr.verified_at, r.created_at
 		FROM service_repositories sr JOIN repositories r ON r.organization_id=sr.organization_id AND r.id=sr.repository_id
 		WHERE sr.organization_id=$1 AND sr.service_id=$2 ORDER BY sr.source_path, r.canonical_url`, organizationID, serviceID)
 	if err != nil {
@@ -41,7 +41,7 @@ func (store *Store) ListServiceRepositories(ctx context.Context, organizationID 
 			&link.Repository.ExternalID, &link.Repository.DefaultBranch, &verifiedAt, &link.Repository.CreatedAt); err != nil {
 			return nil, fmt.Errorf("scan service repository: %w", err)
 		}
-		link.Repository.VerifiedAt = verifiedAt
+		link.VerifiedAt = verifiedAt
 		links = append(links, link)
 	}
 	if err := rows.Err(); err != nil {
@@ -81,9 +81,13 @@ func (store *Store) RecordServiceRepositoryVerification(ctx context.Context, act
 		}
 		return domain.ServiceRepository{}, fmt.Errorf("load repository verification link: %w", err)
 	}
-	if _, err := tx.Exec(ctx, `UPDATE repositories SET provider=$3, provider_repository_id=$4, provider_default_branch=$5, verified_at=$6
+	if _, err := tx.Exec(ctx, `UPDATE repositories SET provider=$3, provider_repository_id=$4, provider_default_branch=$5
 		WHERE organization_id=$1 AND id=$2`, organizationID, repositoryID, verification.Provider, verification.ExternalID,
-		verification.DefaultBranch, verification.VerifiedAt.UTC()); err != nil {
+		verification.DefaultBranch); err != nil {
+		return domain.ServiceRepository{}, translateConstraintError(err)
+	}
+	if _, err := tx.Exec(ctx, `UPDATE service_repositories SET verified_at=$4
+		WHERE organization_id=$1 AND service_id=$2 AND id=$3`, organizationID, serviceID, linkID, verification.VerifiedAt.UTC()); err != nil {
 		return domain.ServiceRepository{}, translateConstraintError(err)
 	}
 	if err := insertAudit(ctx, tx, organizationID, actorID, "service.repository.verify", "service_repository", string(linkID), verification.VerifiedAt.UTC()); err != nil {
@@ -92,7 +96,7 @@ func (store *Store) RecordServiceRepositoryVerification(ctx context.Context, act
 	var link domain.ServiceRepository
 	var verifiedAt *time.Time
 	if err := tx.QueryRow(ctx, `SELECT sr.id, sr.service_id, sr.source_path, sr.linked_by, sr.linked_at,
-		r.id, r.organization_id, r.canonical_url, r.provider, r.provider_repository_id, r.provider_default_branch, r.verified_at, r.created_at
+		r.id, r.organization_id, r.canonical_url, r.provider, r.provider_repository_id, r.provider_default_branch, sr.verified_at, r.created_at
 		FROM service_repositories sr JOIN repositories r ON r.organization_id=sr.organization_id AND r.id=sr.repository_id
 		WHERE sr.organization_id=$1 AND sr.service_id=$2 AND sr.id=$3`, organizationID, serviceID, linkID).
 		Scan(&link.ID, &link.ServiceID, &link.SourcePath, &link.LinkedBy, &link.LinkedAt,
@@ -100,7 +104,7 @@ func (store *Store) RecordServiceRepositoryVerification(ctx context.Context, act
 			&link.Repository.ExternalID, &link.Repository.DefaultBranch, &verifiedAt, &link.Repository.CreatedAt); err != nil {
 		return domain.ServiceRepository{}, fmt.Errorf("reload verified repository link: %w", err)
 	}
-	link.Repository.VerifiedAt = verifiedAt
+	link.VerifiedAt = verifiedAt
 	if err := tx.Commit(ctx); err != nil {
 		return domain.ServiceRepository{}, translateConstraintError(err)
 	}

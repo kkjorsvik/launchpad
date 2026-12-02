@@ -573,8 +573,8 @@ func formatServiceRepository(link domain.ServiceRepository) serviceRepositoryRes
 	response := serviceRepositoryResponse{ID: link.ID, RepositoryID: link.Repository.ID, RepositoryURL: link.Repository.CanonicalURL,
 		Provider: link.Repository.Provider, ProviderID: link.Repository.ExternalID, DefaultBranch: link.Repository.DefaultBranch,
 		ServiceID: link.ServiceID, SourcePath: link.SourcePath, LinkedBy: link.LinkedBy, LinkedAt: link.LinkedAt.UTC().Format(time.RFC3339Nano)}
-	if link.Repository.VerifiedAt != nil {
-		verifiedAt := link.Repository.VerifiedAt.UTC().Format(time.RFC3339Nano)
+	if link.VerifiedAt != nil {
+		verifiedAt := link.VerifiedAt.UTC().Format(time.RFC3339Nano)
 		response.VerifiedAt = &verifiedAt
 	}
 	return response
