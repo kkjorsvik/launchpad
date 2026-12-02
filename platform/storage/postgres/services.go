@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/kkjorsvik/launchpad/platform/artifacts"
 	"github.com/kkjorsvik/launchpad/platform/domain"
 )
 
@@ -116,6 +117,10 @@ func (store *Store) ListServiceReleases(ctx context.Context, organizationID doma
 			return nil, fmt.Errorf("load service release sources: %w", err)
 		}
 		releases[index].Sources = sources
+		releases[index].Artifacts, err = loadReleaseArtifacts(ctx, tx, organizationID, serviceID, releases[index].ID)
+		if err != nil {
+			return nil, err
+		}
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return nil, fmt.Errorf("finish service release listing: %w", err)
@@ -124,14 +129,33 @@ func (store *Store) ListServiceReleases(ctx context.Context, organizationID doma
 }
 
 func (store *Store) CreateRelease(ctx context.Context, actorID domain.UserID, organizationID domain.OrganizationID, serviceID domain.ServiceID, sourceCommit string, registrations []domain.ReleaseSourceRegistration, imageDigest string) (domain.Release, error) {
-	sourceCommit, imageDigest = strings.ToLower(strings.TrimSpace(sourceCommit)), strings.TrimSpace(imageDigest)
+	imageDigest = strings.TrimSpace(imageDigest)
+	return store.createRelease(ctx, actorID, organizationID, serviceID, sourceCommit, registrations, []domain.ArtifactSpec{artifacts.LegacyImage(imageDigest)}, false)
+}
+
+// CreateReleaseWithArtifacts is the internal typed entry point. Legacy HTTP
+// clients retain CreateRelease; no request DTO changes are needed.
+func (store *Store) CreateReleaseWithArtifacts(ctx context.Context, actorID domain.UserID, organizationID domain.OrganizationID, serviceID domain.ServiceID, sourceCommit string, registrations []domain.ReleaseSourceRegistration, specs []domain.ArtifactSpec) (domain.Release, error) {
+	if err := artifacts.Validate(specs); err != nil {
+		return domain.Release{}, err
+	}
+	return store.createRelease(ctx, actorID, organizationID, serviceID, sourceCommit, registrations, specs, true)
+}
+
+func (store *Store) createRelease(ctx context.Context, actorID domain.UserID, organizationID domain.OrganizationID, serviceID domain.ServiceID, sourceCommit string, registrations []domain.ReleaseSourceRegistration, specs []domain.ArtifactSpec, typed bool) (domain.Release, error) {
+	sourceCommit = strings.ToLower(strings.TrimSpace(sourceCommit))
+	imageDigest := ""
+	if len(specs) == 1 && specs[0].Type == domain.ArtifactOCIImage {
+		imageDigest = specs[0].Digest
+	}
+
 	for index := range registrations {
 		registrations[index].Commit = strings.ToLower(strings.TrimSpace(registrations[index].Commit))
 		if registrations[index].ServiceRepositoryID == "" || domain.ValidateReleaseSource(registrations[index].Commit) != nil {
 			return domain.Release{}, domain.ErrInvalidReleaseSources
 		}
 	}
-	if domain.ValidateImageDigest(imageDigest) != nil || (len(registrations) == 0 && domain.ValidateReleaseArtifact(sourceCommit, imageDigest) != nil) ||
+	if (!typed && domain.ValidateImageDigest(imageDigest) != nil) || (len(registrations) == 0 && domain.ValidateReleaseSource(sourceCommit) != nil) ||
 		(len(registrations) > 0 && sourceCommit != "") {
 		return domain.Release{}, domain.ErrInvalidReleaseArtifact
 	}
@@ -186,13 +210,16 @@ func (store *Store) CreateRelease(ctx context.Context, actorID domain.UserID, or
 		sourceCommit = sources[0].Commit
 	}
 	fingerprint := releaseFingerprint(sourceCommit, sources, imageDigest)
+	if imageDigest == "" {
+		fingerprint = typedReleaseFingerprint(sourceCommit, sources, specs)
+	}
 	var existingID domain.ReleaseID
 	if err := tx.QueryRow(ctx, `SELECT id FROM releases WHERE service_id=$1 AND source_fingerprint=$2`, serviceID, fingerprint).Scan(&existingID); err == nil {
 		return domain.Release{}, domain.ErrConflict
 	} else if !errors.Is(err, pgx.ErrNoRows) {
 		return domain.Release{}, fmt.Errorf("check duplicate release: %w", err)
 	}
-	if len(sources) == 0 {
+	if len(sources) == 0 && imageDigest != "" {
 		if err := tx.QueryRow(ctx, `SELECT id FROM releases WHERE organization_id=$1 AND service_id=$2 AND source_commit=$3 AND image_digest=$4 AND source_fingerprint IS NULL`,
 			organizationID, serviceID, sourceCommit, imageDigest).Scan(&existingID); err == nil {
 			return domain.Release{}, domain.ErrConflict
@@ -207,8 +234,8 @@ func (store *Store) CreateRelease(ctx context.Context, actorID domain.UserID, or
 	now := time.Now().UTC()
 	release := domain.Release{ID: domain.ReleaseID(id), ServiceID: serviceID, SourceCommit: sourceCommit, Sources: sources,
 		ImageDigest: imageDigest, CreatedBy: actorID, CreatedAt: now}
-	if _, err := tx.Exec(ctx, `INSERT INTO releases(id, organization_id, service_id, source_commit, image_digest, created_by, created_at, source_fingerprint)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`, release.ID, organizationID, serviceID, sourceCommit, imageDigest, actorID, now, fingerprint); err != nil {
+	if _, err := tx.Exec(ctx, `INSERT INTO releases(id, organization_id, service_id, source_commit, image_digest, created_by, created_at, source_fingerprint,artifact_count,typed_artifacts)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`, release.ID, organizationID, serviceID, sourceCommit, imageDigest, actorID, now, fingerprint, len(specs), typed); err != nil {
 		return domain.Release{}, translateConstraintError(err)
 	}
 	for index := range release.Sources {
@@ -223,6 +250,21 @@ func (store *Store) CreateRelease(ctx context.Context, actorID domain.UserID, or
 			source.RepositoryID, source.SourcePath, source.Commit); err != nil {
 			return domain.Release{}, translateConstraintError(err)
 		}
+	}
+	if typed {
+		for _, spec := range specs {
+			artifactID, err := newID("artifact")
+			if err != nil {
+				return domain.Release{}, err
+			}
+			if _, err := tx.Exec(ctx, `INSERT INTO release_artifacts(id,organization_id,service_id,release_id,name,artifact_type,digest,media_type,locator) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)`, artifactID, organizationID, serviceID, release.ID, spec.Name, spec.Type, spec.Digest, spec.MediaType, spec.Locator); err != nil {
+				return domain.Release{}, translateConstraintError(err)
+			}
+		}
+	}
+	release.Artifacts, err = loadReleaseArtifacts(ctx, tx, organizationID, serviceID, release.ID)
+	if err != nil {
+		return domain.Release{}, err
 	}
 	if err := insertAudit(ctx, tx, organizationID, actorID, "release.create", "release", string(release.ID), now); err != nil {
 		return domain.Release{}, err

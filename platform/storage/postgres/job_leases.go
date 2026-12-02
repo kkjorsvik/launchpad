@@ -94,6 +94,10 @@ func (store *Store) ClaimDeploymentJob(ctx context.Context, organizationID domai
 	if err != nil {
 		return domain.JobLease{}, fmt.Errorf("load claimed release sources: %w", err)
 	}
+	lease.Release.Artifacts, err = loadReleaseArtifacts(ctx, tx, organizationID, lease.Request.ServiceID, lease.Request.ReleaseID)
+	if err != nil {
+		return domain.JobLease{}, err
+	}
 	if lease.Job.Status == domain.JobRunning {
 		if _, err := tx.Exec(ctx, `UPDATE deployments SET status='failed', finished_at=$3, outcome_code='worker_lease_expired'
 			WHERE organization_id=$1 AND job_id=$2 AND attempt=$4 AND finished_at IS NULL`,

@@ -209,6 +209,7 @@ type ServiceEnvironment struct {
 // SourceCommit is retained as the compatibility primary commit; Sources is
 // empty only for older or explicitly unattributed single-commit releases.
 type Release struct {
+	Artifacts    []ReleaseArtifact
 	ID           ReleaseID
 	ServiceID    ServiceID
 	SourceCommit string
