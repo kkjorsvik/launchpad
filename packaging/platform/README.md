@@ -28,6 +28,7 @@ execution is disabled.
 | `helper/` | Separate stdlib-only Go module: `get` (health probe), `uid`, and `forward` (temporary loopback relay), with tests |
 | `smoke/idp-stub/main.go` | **Test-only** fake IdP used by the smoke test |
 | `scripts/backup.sh`, `scripts/restore.sh` | Verified, checksummed logical backup; restore through a staging database with rollback |
+| `scripts/oidc-interop-test.sh`, `compose.keycloak-interop.yaml` | Real-provider (Keycloak) login interoperability test; test only |
 | `scripts/smoke-test.sh` | Disposable end-to-end validation (57 assertions), run in CI on Docker Engine |
 | `../../.github/workflows/platform-packaging-ci.yml` | CI: relay tests, shellcheck, Compose validation, smoke test on Docker Engine |
 
@@ -179,14 +180,60 @@ Launchpad does not bundle or create an identity provider. You need:
    subject, not email. The first administrator is created from
    `LAUNCHPAD_BOOTSTRAP_SUBJECT`; the matching account must already exist at the
    provider.
-6. **Browser console (WorkOS only).** The console and `/auth/*` routes are only
-   registered when `LAUNCHPAD_AUTH_PROVIDER=workos`. With `oidc` the deployment
-   is a bearer-token API without a browser UI. Register
-   `WORKOS_REDIRECT_URI` (`<origin>/auth/callback`) and
-   `WORKOS_LOGOUT_REDIRECT_URI` at the provider. No WorkOS API key is needed.
+6. **Browser console.** Two providers can sign people in to the console:
+   `workos` (WorkOS AuthKit) and generic `oidc` with a configured client (see
+   "Generic OIDC browser login" below). With `oidc` and no client ID the
+   deployment is bearer-token only, without a browser UI.
+   For WorkOS, register `WORKOS_REDIRECT_URI` (`<origin>/auth/callback`) and
+   `WORKOS_LOGOUT_REDIRECT_URI` at the provider; no WorkOS API key is needed.
 
 Launchpad does not check provider-side token revocation; an access token is
 valid until it expires, but suspending a Launchpad user takes effect on the next request.
+
+## Generic OIDC browser login (Keycloak, Authentik, ...)
+
+Set `LAUNCHPAD_AUTH_PROVIDER=oidc` and `LAUNCHPAD_OIDC_CLIENT_ID` (plus the
+client secret, redirect URI, `LAUNCHPAD_SESSION_SECRET`; see
+`production.env.example` and `platform/auth/README.md` for every setting, the
+endpoint security policy, the login/session lifecycle and the security
+properties). The console then offers a plain "Sign in" button that runs
+Authorization Code + PKCE (S256) against your provider.
+
+Provider-side setup:
+
+1. Create a confidential client (`launchpad-console`), standard flow only,
+   PKCE method S256.
+2. Valid redirect URI: `<LAUNCHPAD_BROWSER_ORIGIN>/auth/callback`. For logout
+   through the provider, also allow `<LAUNCHPAD_BROWSER_ORIGIN>/` as a
+   post-logout redirect.
+3. Give users a verified email and include the `email` scope if they will accept
+   invitations.
+4. The provider's discovery document and endpoints must be on the issuer's host
+   (or listed in `LAUNCHPAD_OIDC_EXTRA_ENDPOINT_HOSTS`), reachable over HTTPS
+   **from the API container**, and the issuer must equal `LAUNCHPAD_OIDC_ISSUER`.
+
+First administrator: start the stack, sign in once at
+`/auth/login?return_to=%2Fauth%2Fsession`, copy `provider_subject`, set
+`LAUNCHPAD_BOOTSTRAP_SUBJECT`, run the bootstrap job. The same signed-in
+session becomes authorized immediately after bootstrap. A successful sign-in
+never grants Launchpad access by itself; users still need an account,
+invitation or membership.
+
+Tests:
+
+| Test | What it proves |
+| --- | --- |
+| `go test ./auth/... ./api ./cmd/...` (in `platform/`) | **Mock-provider** protocol, security, session, and configuration tests |
+| `scripts/oidc-interop-test.sh` | **Real-provider interoperability** with a disposable Keycloak 26.8.2: discovery, PKCE, login form, RFC 9207 `iss`, ID-token signature, bootstrap, CSRF, logout (22 assertions). Verified on rootless Podman 6.2.1; not run in CI; Docker Engine not tested locally; Authentik not tested |
+
+The interop test needs the Keycloak image (~480 MB, pulled on first run) and
+~1 GB of memory. Keycloak runs in the API's network namespace
+(`compose.keycloak-interop.yaml`) so the issuer URL is the same from the host
+and from the API; production deployments should instead use a real hostname.
+
+Known limitation: Keycloak's default access tokens (`typ: Bearer`) are not
+accepted by the bearer-token API path, which requires RFC 9068 `at+jwt` tokens
+(or the WorkOS/Cognito shapes). Browser login is unaffected.
 
 ## Database migrations and bootstrap
 
@@ -363,6 +410,5 @@ non-loopback transport.
 3. `*_FILE` support for the database URL, cookie password, and worker token.
 4. A separate `migrate` subcommand (and optionally an option to skip auto-migration on `serve`).
 5. A `healthcheck` subcommand in the main binary, to drop `launchpad-helper get`.
-6. Browser console support for generic OIDC (currently WorkOS only).
-7. A long-running, authenticated worker transport before the worker is packaged.
-8. Version/build information in the binary and `/health` for upgrade verification.
+6. A long-running, authenticated worker transport before the worker is packaged.
+7. Version/build information in the binary and `/health` for upgrade verification.

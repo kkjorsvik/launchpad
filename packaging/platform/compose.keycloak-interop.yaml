@@ -1,0 +1,28 @@
+# TEST ONLY overlay used by scripts/oidc-interop-test.sh. Runs a DISPOSABLE
+# Keycloak (dev mode, in-memory H2, generated credentials, imported test realm)
+# inside the platform's network namespace so that the issuer URL
+# http://127.0.0.1:<port>/realms/launchpad is identical for the API container
+# and for the host-side test driver. Never use in production.
+services:
+  edge:
+    ports:
+      - "127.0.0.1:${KC_INTEROP_PORT:?}:${KC_INTEROP_PORT:?}"
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.8.2
+    network_mode: service:edge
+    depends_on:
+      edge: {condition: service_started}
+    command: ["start-dev", "--import-realm"]
+    environment:
+      KC_HTTP_PORT: ${KC_INTEROP_PORT:?}
+      KC_HOSTNAME: http://127.0.0.1:${KC_INTEROP_PORT:?}
+      KC_BOOTSTRAP_ADMIN_USERNAME: kc-admin
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KC_INTEROP_ADMIN_PASSWORD:?}
+      KC_HEALTH_ENABLED: "true"
+    volumes:
+      - type: bind
+        source: ${KC_INTEROP_REALM_FILE:?}
+        target: /opt/keycloak/data/import/launchpad-realm.json
+        read_only: true
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: ["ALL"]

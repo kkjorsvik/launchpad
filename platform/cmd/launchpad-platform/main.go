@@ -120,7 +120,7 @@ func serve() error {
 		return err
 	}
 	var authenticator api.Authenticator = tokenAuthenticator
-	var browserAuth *api.WorkOSAuthenticator
+	var browserWrap func(http.Handler) http.Handler
 	if strings.EqualFold(strings.TrimSpace(os.Getenv("LAUNCHPAD_AUTH_PROVIDER")), "workos") {
 		cookieSecure, err := optionalBoolEnv("LAUNCHPAD_COOKIE_SECURE", false)
 		if err != nil {
@@ -142,14 +142,24 @@ func serve() error {
 		if err != nil {
 			return err
 		}
-		browserAuth, err = api.NewWorkOSAuthenticator(api.WorkOSAuthConfig{
+		workOSAuth, err := api.NewWorkOSAuthenticator(api.WorkOSAuthConfig{
 			ClientID: config.ClientID, RedirectURI: redirectURI, LogoutRedirectURI: logoutRedirectURI,
 			Issuer: config.Issuer, CookiePassword: cookiePassword, CookieSecure: cookieSecure, BrowserOrigin: browserOrigin,
 		}, tokenAuthenticator)
 		if err != nil {
 			return err
 		}
-		authenticator = browserAuth
+		authenticator, browserWrap = workOSAuth, workOSAuth.Wrap
+	} else {
+		// Generic OIDC: bearer tokens always; browser login only when the
+		// operator configured a client for it.
+		oidcBrowser, err := configuredOIDCBrowser(rootCtx, config, tokenAuthenticator, store)
+		if err != nil {
+			return err
+		}
+		if oidcBrowser != nil {
+			authenticator, browserWrap = oidcBrowser, oidcBrowser.Wrap
+		}
 	}
 	workerToken := strings.TrimSpace(os.Getenv("LAUNCHPAD_WORKER_TOKEN"))
 	repositoryVerifier, err := configuredRepositoryVerifier()
@@ -172,8 +182,8 @@ func serve() error {
 	if err != nil {
 		return err
 	}
-	if browserAuth != nil {
-		handler = browserAuth.Wrap(handler)
+	if browserWrap != nil {
+		handler = browserWrap(handler)
 	}
 	server := &http.Server{
 		Addr:              listenAddress,
