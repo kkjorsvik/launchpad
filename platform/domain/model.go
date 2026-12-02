@@ -22,6 +22,8 @@ type (
 	JobID                string
 	DeploymentID         string
 	AuditEventID         string
+	RepositoryID         string
+	ServiceRepositoryID  string
 )
 
 type OrganizationStatus string
@@ -157,6 +159,25 @@ type Service struct {
 	Slug           string
 	Name           string
 	CreatedAt      time.Time
+}
+
+// Repository is an organization-scoped source control location. Credentials
+// and provider access are managed separately and are never stored here.
+type Repository struct {
+	ID             RepositoryID
+	OrganizationID OrganizationID
+	CanonicalURL   string
+	CreatedAt      time.Time
+}
+
+// ServiceRepository links one repository directory to a deployable service.
+type ServiceRepository struct {
+	ID         ServiceRepositoryID
+	Repository Repository
+	ServiceID  ServiceID
+	SourcePath string
+	LinkedBy   UserID
+	LinkedAt   time.Time
 }
 
 type Environment struct {
