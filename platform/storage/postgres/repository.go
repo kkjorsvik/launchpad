@@ -247,5 +247,9 @@ func (store *Store) LoadRelease(ctx context.Context, id domain.ReleaseID) (domai
 	if err != nil {
 		return domain.Release{}, fmt.Errorf("load release sources: %w", err)
 	}
+	release.Artifacts, err = loadReleaseArtifacts(ctx, store.pool, organizationID, release.ServiceID, release.ID)
+	if err != nil {
+		return domain.Release{}, err
+	}
 	return release, nil
 }
