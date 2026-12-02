@@ -19,10 +19,9 @@ let activeConsolePage = "overview";
 
 const consolePages = {
   overview: ["Overview", "Your organization, services, and delivery activity at a glance."],
-  catalog: ["Service catalog", "Organize services, inspect releases, and review deployment requests."],
-  delivery: ["Delivery setup", "Configure environments and the capabilities that can use them."],
-  organization: ["Organization", "Group platform work into teams and projects."],
-  access: ["People & access", "Manage organization members, roles, and invitations."],
+  catalog: ["Catalog", "Browse services and group related work into projects."],
+  delivery: ["Delivery", "Manage releases, deployment requests, environments, and capabilities."],
+  organization: ["Organization & access", "Manage teams, people, roles, and invitations."],
 };
 
 function showConsolePage(page) {
@@ -459,6 +458,7 @@ async function openServiceReleases(service, preserveNotice = false) {
   if (selectedService?.id !== service.id) deploymentIdempotencyKey = newDeploymentIdempotencyKey();
   selectedService = service;
   selectedService.releases = [];
+  showConsolePage("delivery");
   byId("service-repository-detail").hidden = true;
   byId("selected-service-name").textContent = `${service.name} releases`;
   byId("service-release-detail").hidden = false;
@@ -1168,6 +1168,10 @@ byId("grant-principal-kind").addEventListener("change", renderGrantPrincipalOpti
 byId("team-member-form").addEventListener("submit", addTeamMember);
 byId("close-team-detail").addEventListener("click", () => { byId("team-detail").hidden = true; });
 byId("close-environment-grants").addEventListener("click", () => { byId("environment-grant-detail").hidden = true; });
+byId("close-service-releases").addEventListener("click", () => {
+  byId("service-release-detail").hidden = true;
+  showConsolePage("catalog");
+});
 byId("close-service-releases").addEventListener("click", () => { byId("service-release-detail").hidden = true; });
 byId("close-service-repositories").addEventListener("click", () => { byId("service-repository-detail").hidden = true; });
 byId("accept-form").addEventListener("submit", acceptInvitation);
