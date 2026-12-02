@@ -264,9 +264,14 @@
               <select id="service-project" name="project_id"></select>
             </div>
             <div class="field">
-              <label for="service-environments">Allowed environments (optional)</label>
-              <select id="service-environments" name="environment_ids" multiple size="3" aria-describedby="service-environments-hint"></select>
-              <small id="service-environments-hint" class="muted">Hold Ctrl (or Command on macOS) to choose more than one. Environment grants are managed separately.</small>
+              <div class="field-label-with-help">
+                <span id="service-environments-label" class="field-label">Allowed environments (optional)</span>
+                <span class="environment-help">
+                  <button class="environment-help-trigger" type="button" aria-label="About allowed environments" aria-describedby="service-environments-hint">i</button>
+                  <span id="service-environments-hint" class="environment-help-popover" role="tooltip">Choose which environments this service may target. This binding does not grant people permission to deploy.</span>
+                </span>
+              </div>
+              <div id="service-environments" class="environment-options" role="group" aria-labelledby="service-environments-label"></div>
             </div>
             <button class="button button-primary invite-submit" type="submit">Register service</button>
           </form>
