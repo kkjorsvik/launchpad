@@ -53,3 +53,21 @@ jobs:
 
       - name: Build Go packages
         run: go build ./...
+
+  postgres-integration:
+    name: PostgreSQL Integration Tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@v6
+        with:
+          go-version: "1.27.4"
+          check-latest: false
+
+      - name: Run isolated PostgreSQL integration tests
+        run: ./platform/scripts/test-postgres-integration.sh
