@@ -184,8 +184,8 @@ func (store *Store) CompleteDeploymentJob(ctx context.Context, organizationID do
 	defer func() { _ = tx.Rollback(ctx) }()
 	var job domain.Job
 	var attemptCount int32
-	var leaseOwner, leaseHash string
-	var leaseExpiresAt time.Time
+	var leaseOwner, leaseHash *string
+	var leaseExpiresAt *time.Time
 	err = tx.QueryRow(ctx, `SELECT id, request_id, status, attempt_count, idempotency_key, created_at, updated_at,
 		lease_owner, lease_token_hash, lease_expires_at FROM jobs WHERE organization_id=$1 AND id=$2 FOR UPDATE`,
 		organizationID, jobID).Scan(&job.ID, &job.RequestID, &job.Status, &attemptCount, &job.IdempotencyKey,
@@ -201,7 +201,8 @@ func (store *Store) CompleteDeploymentJob(ctx context.Context, organizationID do
 		return domain.Job{}, fmt.Errorf("read deployment completion clock: %w", err)
 	}
 	now = now.UTC()
-	if job.Status != domain.JobRunning || leaseOwner != workerID || leaseHash != hashLeaseToken(leaseToken) || !leaseExpiresAt.After(now) {
+	if job.Status != domain.JobRunning || leaseOwner == nil || leaseHash == nil || leaseExpiresAt == nil ||
+		*leaseOwner != workerID || *leaseHash != hashLeaseToken(leaseToken) || !leaseExpiresAt.After(now) {
 		return domain.Job{}, domain.ErrJobLeaseLost
 	}
 	job.AttemptCount = uint32(attemptCount)
