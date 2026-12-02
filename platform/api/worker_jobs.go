@@ -109,6 +109,12 @@ func (h *Handler) completeDeploymentJob(w http.ResponseWriter, r *http.Request) 
 	if !decodeJSONBody(w, r, &input) {
 		return
 	}
+	// Reject unsupported outcomes before storage, using the same response the
+	// storage layer's own rejection produces.
+	if input.Outcome != domain.JobOutcomeSucceeded && input.Outcome != domain.JobOutcomeRetry && input.Outcome != domain.JobOutcomeFailed {
+		writeError(w, http.StatusBadRequest, "invalid_worker_request")
+		return
+	}
 	job, err := h.workerJobs.CompleteDeploymentJob(r.Context(), h.organizationID, jobID,
 		input.WorkerID, input.LeaseToken, input.Outcome, input.OutcomeCode)
 	if err != nil {
