@@ -1,0 +1,6 @@
+# Real configuration, backups and keys must never be committed.
+*.env
+!*.env.example
+*.dump
+*.pem
+*.key

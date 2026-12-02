@@ -1,0 +1,139 @@
+# Launchpad self-hosted control plane: Go API + console + PostgreSQL 17.
+#
+# Run from this directory with an env file that is NOT committed:
+#   docker compose --env-file production.env up -d --build
+# See README.md for the full procedure. Cloud execution is disabled: no worker
+# is started and LAUNCHPAD_WORKER_TOKEN is never passed to the platform, so the
+# internal worker endpoints stay off regardless of what the env file contains.
+name: launchpad-platform
+
+x-hardening: &hardening
+  security_opt: ["no-new-privileges:true"]
+  cap_drop: ["ALL"]
+  pids_limit: 256
+
+x-image: &platform-image
+  image: ${LAUNCHPAD_IMAGE:-launchpad-platform:local}
+  build:
+    context: ../..
+    dockerfile: packaging/platform/Dockerfile
+    target: platform
+
+# Identity-provider settings shared by serve and bootstrap. Empty values are
+# fine for the provider you are not using; the application fails with a clear
+# "X must be set" message for anything its selected provider needs.
+x-identity: &identity
+  LAUNCHPAD_AUTH_PROVIDER: ${LAUNCHPAD_AUTH_PROVIDER:?set workos or oidc}
+  LAUNCHPAD_ORGANIZATION_ID: ${LAUNCHPAD_ORGANIZATION_ID:?set the organization ID}
+  WORKOS_CLIENT_ID: ${WORKOS_CLIENT_ID:-}
+  WORKOS_ISSUER: ${WORKOS_ISSUER:-}
+  WORKOS_JWKS_URL: ${WORKOS_JWKS_URL:-}
+  WORKOS_USERINFO_URL: ${WORKOS_USERINFO_URL:-}
+  LAUNCHPAD_OIDC_ISSUER: ${LAUNCHPAD_OIDC_ISSUER:-}
+  LAUNCHPAD_OIDC_AUDIENCE: ${LAUNCHPAD_OIDC_AUDIENCE:-}
+  LAUNCHPAD_OIDC_JWKS_URL: ${LAUNCHPAD_OIDC_JWKS_URL:-}
+  LAUNCHPAD_OIDC_USERINFO_URL: ${LAUNCHPAD_OIDC_USERINFO_URL:-}
+  # The password is interpolated here so it is configured exactly once. Use a
+  # hex/alphanumeric password (openssl rand -hex 32); the URL is not escaped.
+  # sslmode=disable is acceptable only because PostgreSQL is reachable solely
+  # over the private, internal "backend" network.
+  LAUNCHPAD_DATABASE_URL: postgres://launchpad:${LAUNCHPAD_POSTGRES_PASSWORD:?set a random database password}@postgres:5432/launchpad?sslmode=disable
+  LAUNCHPAD_ORGANIZATION_SLUG: ${LAUNCHPAD_ORGANIZATION_SLUG:?set the organization slug}
+  LAUNCHPAD_ORGANIZATION_NAME: ${LAUNCHPAD_ORGANIZATION_NAME:?set the organization name}
+
+services:
+  postgres:
+    image: docker.io/library/postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: launchpad
+      POSTGRES_USER: launchpad
+      POSTGRES_PASSWORD: ${LAUNCHPAD_POSTGRES_PASSWORD:?set a random database password}
+    volumes:
+      - launchpad-postgres-data:/var/lib/postgresql/data
+    networks: [backend] # internal network only; no published ports, no egress
+    security_opt: ["no-new-privileges:true"]
+    # The official entrypoint starts as root to fix volume ownership, then runs
+    # postgres as the unprivileged "postgres" user. Keep only what that needs.
+    cap_drop: ["ALL"]
+    cap_add: ["CHOWN", "DAC_OVERRIDE", "FOWNER", "SETGID", "SETUID"]
+    pids_limit: 512
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U launchpad -d launchpad"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+  # Owns the network namespace and the one published port. launchpad-platform
+  # refuses to bind anything but loopback, so this container relays TCP from its
+  # own 0.0.0.0:8080 to 127.0.0.1:8766 in the SAME namespace. The relay only
+  # dials loopback. Nothing about the application's bind check is weakened.
+  edge:
+    <<: [*hardening, *platform-image]
+    restart: unless-stopped
+    entrypoint: ["/launchpad-helper", "forward", "0.0.0.0:8080", "127.0.0.1:8766"]
+    command: []
+    read_only: true
+    ports:
+      - "${LAUNCHPAD_PUBLISH_ADDR:-127.0.0.1}:${LAUNCHPAD_PUBLISH_PORT:-8766}:8080"
+    networks: [backend, egress]
+    healthcheck:
+      test: ["CMD", "/launchpad-helper", "get", "http://127.0.0.1:8080/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+
+  platform:
+    <<: [*hardening, *platform-image]
+    restart: unless-stopped
+    network_mode: service:edge
+    read_only: true
+    tmpfs: ["/tmp:size=16m,mode=1777"]
+    depends_on:
+      postgres: {condition: service_healthy}
+      edge: {condition: service_started}
+    environment:
+      <<: *identity
+      # Fixed by the packaging; the application would reject anything else.
+      LAUNCHPAD_LISTEN_ADDR: 127.0.0.1:8766
+      WORKOS_REDIRECT_URI: ${WORKOS_REDIRECT_URI:-}
+      WORKOS_LOGOUT_REDIRECT_URI: ${WORKOS_LOGOUT_REDIRECT_URI:-}
+      WORKOS_COOKIE_PASSWORD: ${WORKOS_COOKIE_PASSWORD:-}
+      LAUNCHPAD_BROWSER_ORIGIN: ${LAUNCHPAD_BROWSER_ORIGIN:-}
+      # Secure by default. Set false only for plain-HTTP loopback evaluation.
+      LAUNCHPAD_COOKIE_SECURE: ${LAUNCHPAD_COOKIE_SECURE:-true}
+    healthcheck:
+      # /health is liveness only: it does not query PostgreSQL. Database
+      # availability is enforced at startup (connect + migrate must succeed).
+      test: ["CMD", "/launchpad-helper", "get", "http://127.0.0.1:8766/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+
+  # One-time job: applies migrations and creates the organization plus its
+  # first administrator. Not started by "up"; run it explicitly (README step 4).
+  bootstrap:
+    <<: [*hardening, *platform-image]
+    profiles: ["bootstrap"]
+    restart: "no"
+    command: ["bootstrap"]
+    read_only: true
+    networks: [backend]
+    depends_on:
+      postgres: {condition: service_healthy}
+    environment:
+      <<: *identity
+      LAUNCHPAD_BOOTSTRAP_SUBJECT: ${LAUNCHPAD_BOOTSTRAP_SUBJECT:?set the first administrator's provider subject}
+
+networks:
+  # internal: no route to the outside world. PostgreSQL lives only here.
+  backend:
+    internal: true
+  # Outbound access for the API (identity-provider JWKS/UserInfo, GitHub App)
+  # and the single published port.
+  egress: {}
+
+volumes:
+  launchpad-postgres-data:

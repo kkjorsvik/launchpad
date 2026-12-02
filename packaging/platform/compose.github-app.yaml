@@ -1,0 +1,16 @@
+# Optional overlay: read-only GitHub App repository verification.
+#   docker compose -f compose.yaml -f compose.github-app.yaml --env-file production.env up -d
+# Requires LAUNCHPAD_GITHUB_APP_ID and LAUNCHPAD_GITHUB_APP_KEY_HOST_PATH in the
+# env file. The key is bind-mounted read-only; it is never copied into an image
+# or the env file. The file must be readable by UID 65532 (chown 65532 and
+# chmod 0400 on the host). Grant the app only Metadata: read and Contents: read.
+services:
+  platform:
+    environment:
+      LAUNCHPAD_GITHUB_APP_ID: ${LAUNCHPAD_GITHUB_APP_ID:?set the GitHub App ID}
+      LAUNCHPAD_GITHUB_APP_PRIVATE_KEY_FILE: /run/launchpad/github-app.pem
+    volumes:
+      - type: bind
+        source: ${LAUNCHPAD_GITHUB_APP_KEY_HOST_PATH:?set the host path of the GitHub App private key}
+        target: /run/launchpad/github-app.pem
+        read_only: true

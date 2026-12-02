@@ -1,0 +1,28 @@
+# TEST ONLY overlay used by scripts/smoke-test.sh. Adds a throwaway identity
+# provider stub that shares the platform's loopback so the API can fetch a JWKS
+# at startup without internet access or real credentials. Never use in
+# production.
+services:
+  idp-stub:
+    image: launchpad-idp-stub:smoke
+    build:
+      context: ../..
+      dockerfile: packaging/platform/Dockerfile
+      target: smoke-idp-stub
+    network_mode: service:edge
+    read_only: true
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: ["ALL"]
+    environment:
+      STUB_ISSUER: ${WORKOS_ISSUER:?}
+      STUB_CLIENT_ID: ${WORKOS_CLIENT_ID:?}
+    depends_on:
+      edge: {condition: service_started}
+    healthcheck:
+      test: ["CMD", "/launchpad-helper", "get", "http://127.0.0.1:9000/jwks"]
+      interval: 2s
+      timeout: 3s
+      retries: 15
+  platform:
+    depends_on:
+      idp-stub: {condition: service_healthy}
