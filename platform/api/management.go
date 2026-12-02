@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/kkjorsvik/launchpad/platform/domain"
+	"github.com/kkjorsvik/launchpad/platform/sourcecontrol"
 )
 
 type ManagementRepository interface {
@@ -31,6 +32,7 @@ type ManagementRepository interface {
 	ListServiceRepositories(context.Context, domain.OrganizationID, domain.ServiceID) ([]domain.ServiceRepository, error)
 	LinkServiceRepository(context.Context, domain.UserID, domain.OrganizationID, domain.ServiceID, string, string) (domain.ServiceRepository, error)
 	UnlinkServiceRepository(context.Context, domain.UserID, domain.OrganizationID, domain.ServiceID, domain.ServiceRepositoryID) error
+	RecordServiceRepositoryVerification(context.Context, domain.UserID, domain.OrganizationID, domain.ServiceID, domain.ServiceRepositoryID, sourcecontrol.RepositoryVerification) (domain.ServiceRepository, error)
 	ListServiceReleases(context.Context, domain.OrganizationID, domain.ServiceID) ([]domain.Release, error)
 	CreateRelease(context.Context, domain.UserID, domain.OrganizationID, domain.ServiceID, string, []domain.ReleaseSourceRegistration, string) (domain.Release, error)
 	ListDeploymentRequests(context.Context, domain.OrganizationID, domain.ServiceID) ([]domain.DeploymentRequestSummary, error)
@@ -105,6 +107,10 @@ type serviceRepositoryResponse struct {
 	ID            domain.ServiceRepositoryID `json:"id"`
 	RepositoryID  domain.RepositoryID        `json:"repository_id"`
 	RepositoryURL string                     `json:"repository_url"`
+	Provider      string                     `json:"provider,omitempty"`
+	ProviderID    string                     `json:"provider_repository_id,omitempty"`
+	DefaultBranch string                     `json:"default_branch,omitempty"`
+	VerifiedAt    *string                    `json:"verified_at,omitempty"`
 	ServiceID     domain.ServiceID           `json:"service_id"`
 	SourcePath    string                     `json:"source_path"`
 	LinkedBy      domain.UserID              `json:"linked_by"`
@@ -169,6 +175,7 @@ func (h *Handler) registerManagementRoutes(mux *http.ServeMux, authenticator Aut
 	mux.Handle("GET /v1/services/{serviceID}/repositories", RequireAuthentication(authenticator, http.HandlerFunc(h.listServiceRepositories)))
 	mux.Handle("POST /v1/services/{serviceID}/repositories", RequireAuthentication(authenticator, http.HandlerFunc(h.linkServiceRepository)))
 	mux.Handle("DELETE /v1/services/{serviceID}/repositories/{linkID}", RequireAuthentication(authenticator, http.HandlerFunc(h.unlinkServiceRepository)))
+	mux.Handle("POST /v1/services/{serviceID}/repositories/{linkID}/verify", RequireAuthentication(authenticator, http.HandlerFunc(h.verifyServiceRepository)))
 	mux.Handle("GET /v1/services/{serviceID}/releases", RequireAuthentication(authenticator, http.HandlerFunc(h.listServiceReleases)))
 	mux.Handle("POST /v1/services/{serviceID}/releases", RequireAuthentication(authenticator, http.HandlerFunc(h.createRelease)))
 	mux.Handle("GET /v1/services/{serviceID}/deployment-requests", RequireAuthentication(authenticator, http.HandlerFunc(h.listDeploymentRequests)))
@@ -518,9 +525,59 @@ func (h *Handler) unlinkServiceRepository(w http.ResponseWriter, r *http.Request
 	w.WriteHeader(http.StatusNoContent)
 }
 
+func (h *Handler) verifyServiceRepository(w http.ResponseWriter, r *http.Request) {
+	serviceID := domain.ServiceID(r.PathValue("serviceID"))
+	principal, _, ok := h.authorizedSnapshot(w, r, domain.AuthorizationRequest{Capability: domain.CapabilityManageService, ServiceID: serviceID})
+	if !ok {
+		return
+	}
+	linkID := domain.ServiceRepositoryID(r.PathValue("linkID"))
+	if linkID == "" {
+		writeError(w, http.StatusNotFound, "not_found")
+		return
+	}
+	if h.sourceControl == nil {
+		writeError(w, http.StatusServiceUnavailable, "source_control_not_configured")
+		return
+	}
+	links, err := h.management.ListServiceRepositories(r.Context(), h.organizationID, serviceID)
+	if err != nil {
+		writeManagementError(w, err)
+		return
+	}
+	var selected *domain.ServiceRepository
+	for index := range links {
+		if links[index].ID == linkID {
+			selected = &links[index]
+			break
+		}
+	}
+	if selected == nil {
+		writeError(w, http.StatusNotFound, "not_found")
+		return
+	}
+	verification, err := h.sourceControl.VerifyRepository(r.Context(), selected.Repository.CanonicalURL, selected.SourcePath)
+	if err != nil {
+		writeSourceControlError(w, err)
+		return
+	}
+	updated, err := h.management.RecordServiceRepositoryVerification(r.Context(), principal.UserID, h.organizationID, serviceID, linkID, verification)
+	if err != nil {
+		writeManagementError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, formatServiceRepository(updated))
+}
+
 func formatServiceRepository(link domain.ServiceRepository) serviceRepositoryResponse {
-	return serviceRepositoryResponse{ID: link.ID, RepositoryID: link.Repository.ID, RepositoryURL: link.Repository.CanonicalURL,
+	response := serviceRepositoryResponse{ID: link.ID, RepositoryID: link.Repository.ID, RepositoryURL: link.Repository.CanonicalURL,
+		Provider: link.Repository.Provider, ProviderID: link.Repository.ExternalID, DefaultBranch: link.Repository.DefaultBranch,
 		ServiceID: link.ServiceID, SourcePath: link.SourcePath, LinkedBy: link.LinkedBy, LinkedAt: link.LinkedAt.UTC().Format(time.RFC3339Nano)}
+	if link.Repository.VerifiedAt != nil {
+		verifiedAt := link.Repository.VerifiedAt.UTC().Format(time.RFC3339Nano)
+		response.VerifiedAt = &verifiedAt
+	}
+	return response
 }
 
 func canonicalRepositoryURL(raw string) (string, bool) {
@@ -540,6 +597,9 @@ func canonicalRepositoryURL(raw string) (string, bool) {
 		host += ":443"
 	}
 	repositoryPath := strings.TrimSuffix(strings.TrimSuffix(parsed.EscapedPath(), "/"), ".git")
+	if strings.EqualFold(host, "github.com") {
+		repositoryPath = strings.ToLower(repositoryPath)
+	}
 	segments := strings.Split(strings.Trim(repositoryPath, "/"), "/")
 	if len(segments) < 2 || segments[0] == "" || segments[len(segments)-1] == "" {
 		return "", false
@@ -636,6 +696,32 @@ func (h *Handler) createRelease(w http.ResponseWriter, r *http.Request) {
 			}
 			seen[source.ServiceRepositoryID] = struct{}{}
 			registrations = append(registrations, domain.ReleaseSourceRegistration{ServiceRepositoryID: source.ServiceRepositoryID, Commit: source.Commit})
+		}
+	}
+	if len(registrations) > 0 {
+		if h.sourceControl == nil {
+			writeError(w, http.StatusServiceUnavailable, "source_control_not_configured")
+			return
+		}
+		links, err := h.management.ListServiceRepositories(r.Context(), h.organizationID, serviceID)
+		if err != nil {
+			writeManagementError(w, err)
+			return
+		}
+		linksByID := make(map[domain.ServiceRepositoryID]domain.ServiceRepository, len(links))
+		for _, link := range links {
+			linksByID[link.ID] = link
+		}
+		for _, registration := range registrations {
+			link, exists := linksByID[registration.ServiceRepositoryID]
+			if !exists {
+				writeError(w, http.StatusBadRequest, "invalid_release_sources")
+				return
+			}
+			if err := h.sourceControl.VerifyCommit(r.Context(), link.Repository.CanonicalURL, registration.Commit); err != nil {
+				writeSourceControlError(w, err)
+				return
+			}
 		}
 	}
 	release, err := h.management.CreateRelease(r.Context(), principal.UserID, h.organizationID,
@@ -1026,5 +1112,22 @@ func writeManagementError(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusBadRequest, "invalid_release")
 	default:
 		writeError(w, http.StatusInternalServerError, "internal_error")
+	}
+}
+
+func writeSourceControlError(w http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, sourcecontrol.ErrNotConfigured):
+		writeError(w, http.StatusServiceUnavailable, "source_control_not_configured")
+	case errors.Is(err, sourcecontrol.ErrUnsupportedRepository):
+		writeError(w, http.StatusUnprocessableEntity, "unsupported_repository_host")
+	case errors.Is(err, sourcecontrol.ErrRepositoryUnavailable):
+		writeError(w, http.StatusUnprocessableEntity, "repository_unavailable")
+	case errors.Is(err, sourcecontrol.ErrSourcePathUnavailable):
+		writeError(w, http.StatusUnprocessableEntity, "repository_source_path_unavailable")
+	case errors.Is(err, sourcecontrol.ErrCommitUnavailable):
+		writeError(w, http.StatusUnprocessableEntity, "repository_commit_unavailable")
+	default:
+		writeError(w, http.StatusBadGateway, "source_control_provider_unavailable")
 	}
 }

@@ -168,6 +168,10 @@ type Repository struct {
 	ID             RepositoryID
 	OrganizationID OrganizationID
 	CanonicalURL   string
+	Provider       string
+	ExternalID     string
+	DefaultBranch  string
+	VerifiedAt     *time.Time
 	CreatedAt      time.Time
 }
 
