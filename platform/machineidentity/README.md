@@ -1,5 +1,8 @@
 # Machine identities — increment 1
 
+For credential lifecycle, registered sources, canonical observation capability and
+machine audit attribution introduced in increment 2, see [CREDENTIALS.md](CREDENTIALS.md).
+
 Machine identities are organization-owned non-human principals, intended for
 external CI/CD, automation and deployment reporting. They are not users,
 organization memberships, team members, provider connections or internal workers.
@@ -26,7 +29,7 @@ Only these two capabilities are supported:
 | Capability | Required scope | Motivation |
 | --- | --- | --- |
 | release.register | exact service, no environment | Release registration is service-scoped |
-| deployment.report | exact service + environment | Report only for an explicitly associated environment |
+| deployment.observation.report | exact service + environment | Report only for an explicitly associated environment |
 
 There are no organization-wide grants, wildcards, team membership inheritance,
 human administrator roles, deployment request/approval permissions, secrets

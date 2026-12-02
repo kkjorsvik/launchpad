@@ -9,7 +9,8 @@ import (
 	"github.com/kkjorsvik/launchpad/platform/domain"
 )
 
-const machineColumns = `id,organization_id,name,status,created_by,updated_by,created_at,updated_at`
+const machineInsertColumns = `id,organization_id,name,status,created_by,updated_by,created_at,updated_at`
+const machineColumns = machineInsertColumns + `,source_system,source_instance,last_used_at`
 const machineGrantColumns = `id,organization_id,machine_identity_id,capability,service_id,environment_id,granted_by,granted_at,revoked_by,revoked_at`
 
 func machineError(err error) error {
@@ -19,7 +20,7 @@ func machineError(err error) error {
 	if errors.Is(err, pgx.ErrNoRows) {
 		return domain.ErrNotFound
 	}
-	for _, safe := range []error{domain.ErrNotFound, domain.ErrAccessDenied, domain.ErrInvalidMachineIdentity, domain.ErrInvalidMachineGrant, domain.ErrConflict} {
+	for _, safe := range []error{domain.ErrNotFound, domain.ErrAccessDenied, domain.ErrInvalidMachineIdentity, domain.ErrInvalidMachineGrant, domain.ErrInvalidMachineCredential, domain.ErrConflict} {
 		if errors.Is(err, safe) {
 			return safe
 		}
@@ -32,7 +33,11 @@ func machineError(err error) error {
 
 func scanMachine(row pgx.Row) (domain.MachineIdentity, error) {
 	var m domain.MachineIdentity
-	err := row.Scan(&m.ID, &m.OrganizationID, &m.Name, &m.Status, &m.CreatedBy, &m.UpdatedBy, &m.CreatedAt, &m.UpdatedAt)
+	var system, instance *string
+	err := row.Scan(&m.ID, &m.OrganizationID, &m.Name, &m.Status, &m.CreatedBy, &m.UpdatedBy, &m.CreatedAt, &m.UpdatedAt, &system, &instance, &m.LastUsedAt)
+	if err == nil && system != nil && instance != nil {
+		m.Source = &domain.MachineSource{System: *system, Instance: *instance}
+	}
 	return m, machineError(err)
 }
 
@@ -58,7 +63,7 @@ func (store *Store) CreateMachineIdentity(ctx context.Context, actor domain.User
 		return domain.MachineIdentity{}, machineError(err)
 	}
 	now := time.Now().UTC()
-	m, err := scanMachine(tx.QueryRow(ctx, `INSERT INTO machine_identities(`+machineColumns+`) VALUES($1,$2,$3,'active',$4,$4,$5,$5) RETURNING `+machineColumns, id, org, name, actor, now))
+	m, err := scanMachine(tx.QueryRow(ctx, `INSERT INTO machine_identities(`+machineInsertColumns+`) VALUES($1,$2,$3,'active',$4,$4,$5,$5) RETURNING `+machineColumns, id, org, name, actor, now))
 	if err != nil {
 		return domain.MachineIdentity{}, err
 	}

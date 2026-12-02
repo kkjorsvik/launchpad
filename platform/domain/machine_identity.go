@@ -17,7 +17,7 @@ const (
 	MachineIdentityActive             MachineIdentityStatus = "active"
 	MachineIdentityDisabled           MachineIdentityStatus = "disabled"
 	MachineCapabilityRegisterRelease  MachineCapability     = "release.register"
-	MachineCapabilityReportDeployment MachineCapability     = "deployment.report"
+	MachineCapabilityReportDeployment MachineCapability     = "deployment.observation.report"
 )
 
 var ErrInvalidMachineIdentity = errors.New("invalid machine identity")
@@ -26,6 +26,8 @@ var ErrInvalidMachineGrant = errors.New("invalid machine grant")
 // MachineIdentity is an organization-owned non-human principal. It has no
 // human role, team membership, credential, or provider connection.
 type MachineIdentity struct {
+	Source         *MachineSource
+	LastUsedAt     *time.Time
 	ID             MachineIdentityID
 	OrganizationID OrganizationID
 	Name           string
