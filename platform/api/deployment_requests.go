@@ -78,6 +78,21 @@ func (h *Handler) createDeploymentRequest(w http.ResponseWriter, r *http.Request
 	if !ok {
 		return
 	}
+	// Typed releases without a single OCI image (static-only or several
+	// artifacts) are catalog records: nothing can execute them, and the
+	// validate-only worker would reject the job. Say so now, clearly, instead of
+	// queueing work that can only fail. Unknown releases fall through to storage.
+	releases, err := h.management.ListServiceReleases(r.Context(), h.organizationID, serviceID)
+	if err != nil {
+		writeManagementError(w, err)
+		return
+	}
+	for _, release := range releases {
+		if release.ID == input.ReleaseID && !releaseExecutable(release) {
+			writeError(w, http.StatusUnprocessableEntity, "release_not_deployable")
+			return
+		}
+	}
 	request, created, err := h.management.CreateDeploymentRequest(r.Context(), principal.UserID, h.organizationID,
 		serviceID, input.EnvironmentID, input.ReleaseID, idempotencyKey)
 	if err != nil {

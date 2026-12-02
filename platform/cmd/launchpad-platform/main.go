@@ -28,6 +28,7 @@ var (
 	_ api.WorkerRepository             = (*postgres.Store)(nil)
 	_ api.IdentityResolver             = (*postgres.Store)(nil)
 	_ api.DestinationBindingRepository = (*postgres.Store)(nil)
+	_ api.TypedReleaseRepository       = (*postgres.Store)(nil)
 )
 
 func main() {
