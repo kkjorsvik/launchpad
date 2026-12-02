@@ -5,6 +5,10 @@ const notice = byId("notice");
 let organizationUsers = [];
 let organizationTeams = [];
 let organizationEnvironments = [];
+let catalogServices = [];
+let catalogTeams = [];
+let catalogProjects = [];
+let catalogEnvironments = [];
 let selectedTeam = null;
 let selectedEnvironment = null;
 let selectedService = null;
@@ -232,11 +236,25 @@ function renderServiceFormOptions(teams, projects, environments) {
 function renderServices(services, teams, projects, environments) {
   const body = byId("service-rows");
   body.replaceChildren();
-  byId("services-empty").hidden = services.length !== 0;
   const teamNames = new Map(teams.map((team) => [team.id, team.name]));
   const projectNames = new Map(projects.map((project) => [project.id, project.name]));
   const environmentNames = new Map(environments.map((environment) => [environment.id, environment.name]));
-  for (const service of services) {
+  const query = byId("service-search").value.trim().toLocaleLowerCase();
+  const filteredServices = services.filter((service) => {
+    const searchableValues = [
+      service.name,
+      service.slug,
+      teamNames.get(service.owning_team_id),
+      projectNames.get(service.project_id),
+      ...(service.environment_ids || []).map((id) => environmentNames.get(id)),
+    ];
+    return searchableValues.some((value) => value?.toLocaleLowerCase().includes(query));
+  });
+  byId("services-empty").hidden = filteredServices.length !== 0;
+  byId("catalog-result-count").textContent = query
+    ? `${filteredServices.length} of ${services.length} services`
+    : `${services.length} ${services.length === 1 ? "service" : "services"}`;
+  for (const service of filteredServices) {
     const row = document.createElement("tr");
     row.append(createCell(service.name));
     row.append(createCell(service.slug));
@@ -743,7 +761,11 @@ async function loadAdminView() {
     renderTeams(teams);
     renderProjects(projects);
     renderServiceFormOptions(teams, projects, environments);
-    renderServices(Array.isArray(servicesResult) ? servicesResult : [], teams, projects, environments);
+    catalogServices = Array.isArray(servicesResult) ? servicesResult : [];
+    catalogTeams = teams;
+    catalogProjects = projects;
+    catalogEnvironments = environments;
+    renderServices(catalogServices, catalogTeams, catalogProjects, catalogEnvironments);
     renderEnvironments(environments);
     showView("admin-view");
     byId("console-navigation").hidden = false;
@@ -982,6 +1004,9 @@ byId("invite-form").addEventListener("submit", createInvitation);
 byId("team-form").addEventListener("submit", createTeam);
 byId("project-form").addEventListener("submit", createProject);
 byId("service-form").addEventListener("submit", createService);
+byId("service-search").addEventListener("input", () => {
+  renderServices(catalogServices, catalogTeams, catalogProjects, catalogEnvironments);
+});
 byId("environment-form").addEventListener("submit", createEnvironment);
 byId("environment-grant-form").addEventListener("submit", addEnvironmentGrant);
 byId("release-form").addEventListener("submit", createRelease);

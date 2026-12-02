@@ -276,13 +276,20 @@
             <button class="button button-primary invite-submit" type="submit">Register service</button>
           </form>
           <p id="service-team-hint" class="empty-state" hidden>Create a team before registering a service.</p>
+          <div class="catalog-toolbar">
+            <label class="catalog-search" for="service-search">
+              <span>Find a service</span>
+              <input id="service-search" type="search" placeholder="Search by name, owner, project, or environment" autocomplete="off">
+            </label>
+            <span id="catalog-result-count" class="catalog-result-count" aria-live="polite"></span>
+          </div>
           <div class="table-wrap team-table">
             <table>
               <thead><tr><th>Name</th><th>Slug</th><th>Owning team</th><th>Project</th><th>Environments</th><th></th></tr></thead>
               <tbody id="service-rows"></tbody>
             </table>
           </div>
-          <p id="services-empty" class="empty-state" hidden>No services registered yet.</p>
+          <p id="services-empty" class="empty-state" hidden>No services match this search.</p>
         </section>
 
         <section id="service-release-detail" class="panel section-panel" data-console-page="catalog" hidden>
