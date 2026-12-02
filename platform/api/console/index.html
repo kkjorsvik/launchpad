@@ -311,7 +311,7 @@
             <p class="eyebrow">Deployment intent</p>
             <h3>Request a deployment</h3>
           </div>
-          <p class="muted">A request follows the environment approval policy. Once eligible, Launchpad records a queued job for a future worker. No worker runs it and no cloud resources are changed.</p>
+          <p class="muted">A request follows the environment approval policy. Once eligible, Launchpad records a job for the local validation-only worker. Its attempt history is shown below; cloud deployment remains disabled.</p>
           <form id="deployment-request-form" class="deployment-request-form">
             <div class="field">
               <label for="request-release">Release</label>
@@ -326,7 +326,7 @@
           <p id="deployment-request-hint" class="empty-state" hidden>Record a release and grant this account deployment request access to a bound environment before creating a request.</p>
           <div class="table-wrap team-table">
             <table>
-              <thead><tr><th>Environment</th><th>Release</th><th>Requested</th><th>Approval</th><th>Job</th><th>Status</th><th></th></tr></thead>
+              <thead><tr><th>Environment</th><th>Release</th><th>Requested</th><th>Approval</th><th>Job</th><th>Status</th><th>Attempt history</th><th></th></tr></thead>
               <tbody id="deployment-request-rows"></tbody>
             </table>
           </div>

@@ -103,6 +103,13 @@ input:focus, select:focus, textarea:focus { border-color: #84a5ff; box-shadow: 0
 .environment-grant-form { display: grid; grid-template-columns: minmax(150px, .7fr) minmax(220px, 1fr) minmax(180px, .9fr) auto; align-items: end; gap: 14px; margin: 22px 0 8px; }
 .release-form { display: grid; grid-template-columns: minmax(240px, 1fr) minmax(280px, 1fr) auto; align-items: end; gap: 14px; margin: 22px 0 8px; }
 .deployment-request-form { display: grid; grid-template-columns: minmax(220px, 1fr) minmax(220px, 1fr) auto; align-items: end; gap: 14px; margin: 18px 0 8px; }
+.job-history { min-width: 120px; }
+.job-history summary { color: var(--blue); cursor: pointer; font-size: 12px; font-weight: 650; }
+.job-history-list { min-width: 240px; margin: 8px 0 0; padding-left: 18px; color: #475467; font-size: 12px; }
+.job-history-entry { padding: 4px 0; }
+.job-history-entry strong, .job-history-entry span { display: block; }
+.job-history-entry strong { margin-bottom: 2px; color: #344054; }
+.job-history-reason { margin-top: 3px; color: var(--red); }
 .subsection-divider { border-top: 1px solid var(--line); margin-top: 30px; padding-top: 22px; }
 .subsection-divider h3 { margin: 6px 0 0; }
 .button-manage, .button-save { color: var(--blue); background: #fff; border-color: #dbe5ff; }
