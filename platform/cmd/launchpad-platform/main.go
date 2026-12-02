@@ -16,6 +16,8 @@ import (
 
 	"github.com/kkjorsvik/launchpad/platform/api"
 	"github.com/kkjorsvik/launchpad/platform/domain"
+	"github.com/kkjorsvik/launchpad/platform/sourcecontrol"
+	"github.com/kkjorsvik/launchpad/platform/sourcecontrol/githubapp"
 	"github.com/kkjorsvik/launchpad/platform/storage/postgres"
 )
 
@@ -149,15 +151,27 @@ func serve() error {
 		authenticator = browserAuth
 	}
 	workerToken := strings.TrimSpace(os.Getenv("LAUNCHPAD_WORKER_TOKEN"))
+	repositoryVerifier, err := configuredRepositoryVerifier()
+	if err != nil {
+		return err
+	}
 	var handler http.Handler
 	if workerToken != "" {
 		workerAuthenticator, err := api.NewStaticWorkerAuthenticator(workerToken)
 		if err != nil {
 			return err
 		}
-		handler, err = api.NewHandlerWithWorker(domain.OrganizationID(organizationID), store, authenticator, workerAuthenticator)
+		if repositoryVerifier != nil {
+			handler, err = api.NewHandlerWithWorkerAndSourceControl(domain.OrganizationID(organizationID), store, authenticator, workerAuthenticator, repositoryVerifier)
+		} else {
+			handler, err = api.NewHandlerWithWorker(domain.OrganizationID(organizationID), store, authenticator, workerAuthenticator)
+		}
 	} else {
-		handler, err = api.NewHandler(domain.OrganizationID(organizationID), store, authenticator)
+		if repositoryVerifier != nil {
+			handler, err = api.NewHandlerWithSourceControl(domain.OrganizationID(organizationID), store, authenticator, repositoryVerifier)
+		} else {
+			handler, err = api.NewHandler(domain.OrganizationID(organizationID), store, authenticator)
+		}
 	}
 	if err != nil {
 		return err
@@ -191,6 +205,22 @@ func serve() error {
 		}
 		return fmt.Errorf("run local API: %w", err)
 	}
+}
+
+func configuredRepositoryVerifier() (sourcecontrol.Verifier, error) {
+	appID := strings.TrimSpace(os.Getenv("LAUNCHPAD_GITHUB_APP_ID"))
+	privateKeyPath := strings.TrimSpace(os.Getenv("LAUNCHPAD_GITHUB_APP_PRIVATE_KEY_FILE"))
+	if appID == "" && privateKeyPath == "" {
+		return nil, nil
+	}
+	if appID == "" || privateKeyPath == "" {
+		return nil, errors.New("LAUNCHPAD_GITHUB_APP_ID and LAUNCHPAD_GITHUB_APP_PRIVATE_KEY_FILE must be configured together")
+	}
+	verifier, err := githubapp.New(appID, privateKeyPath)
+	if err != nil {
+		return nil, fmt.Errorf("configure GitHub App repository verification: %w", err)
+	}
+	return verifier, nil
 }
 
 func configuredIdentityIssuer() (string, error) {

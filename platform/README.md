@@ -157,9 +157,19 @@ a workload.
 optional `source_path` (default `.`). URLs must use HTTPS and cannot include
 credentials, a query, or a fragment. Source paths are normalized relative to
 the repository and cannot escape its root. Links are organization-scoped,
-audited, and may reuse one repository across services. The current release
-record remains service-scoped and is not yet expanded to record multiple source
-commits. Linking does not connect to a source provider, read code, or build.
+audited, and may reuse one repository across services. `POST
+/v1/services/{serviceID}/repositories/{linkID}/verify` checks the repository and
+optional source directory with the configured read-only GitHub App, then stores
+the GitHub repository ID, default branch, and verification time. When recording
+a release with linked repositories, Launchpad checks each commit hash against
+GitHub before storing the immutable source snapshot. It never downloads source
+code. Verification requires a GitHub App with Metadata: read and Contents: read
+permissions installed on selected repositories. Configure
+`LAUNCHPAD_GITHUB_APP_ID` and `LAUNCHPAD_GITHUB_APP_PRIVATE_KEY_FILE` in the
+local environment; keep the PEM private key outside the repository and point
+the setting at that file. No webhook is required. Without these settings,
+repository links can still be recorded, but verification and releases with
+linked repositories are unavailable.
 `POST /v1/services/{serviceID}/releases` accepts a full 40- or 64-character
 `source_commit` and an immutable `sha256:<64 lowercase hex>` image digest when
 the service has no linked repositories. When repositories are linked, it
@@ -170,8 +180,8 @@ match the service's linked repositories. Each release snapshots the repository
 URL, source directory, and commit. The existing `source_commit` response field
 remains the first commit for compatibility with older worker clients. Existing
 releases are not backfilled and remain unattributed. The API records metadata
-only; it does not verify that commits or images exist, build or publish an
-image, or start a deployment. An identical source set and image digest cannot
+only; it does not verify images, build or publish an image, or start a
+deployment. An identical source set and image digest cannot
 be recorded twice for one service.
 `POST /v1/services/{serviceID}/deployment-requests` accepts `release_id` and
 `environment_id`, and requires an `Idempotency-Key` header containing 1 to 128

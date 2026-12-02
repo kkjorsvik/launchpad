@@ -10,6 +10,7 @@ import (
 	"net/http"
 
 	"github.com/kkjorsvik/launchpad/platform/domain"
+	"github.com/kkjorsvik/launchpad/platform/sourcecontrol"
 )
 
 var (
@@ -53,6 +54,7 @@ type Handler struct {
 	management     ManagementRepository
 	authenticator  Authenticator
 	workerJobs     WorkerRepository
+	sourceControl  sourcecontrol.Verifier
 }
 
 // NewHandler builds the platform API handler. It registers no listener; the
@@ -60,7 +62,12 @@ type Handler struct {
 // authenticator, and management routes require a repository that supports
 // user, team, project, service, environment, and grant operations.
 func NewHandler(organizationID domain.OrganizationID, repository Repository, authenticator Authenticator) (http.Handler, error) {
-	return newHandler(organizationID, repository, authenticator, nil)
+	return newHandler(organizationID, repository, authenticator, nil, nil)
+}
+
+func NewHandlerWithSourceControl(organizationID domain.OrganizationID, repository Repository, authenticator Authenticator,
+	verifier sourcecontrol.Verifier) (http.Handler, error) {
+	return newHandler(organizationID, repository, authenticator, nil, verifier)
 }
 
 // NewHandlerWithWorker enables the internal queue API when a separate worker
@@ -70,11 +77,19 @@ func NewHandlerWithWorker(organizationID domain.OrganizationID, repository Repos
 	if workerAuthenticator == nil {
 		return nil, ErrInvalidHandlerConfig
 	}
-	return newHandler(organizationID, repository, authenticator, workerAuthenticator)
+	return newHandler(organizationID, repository, authenticator, workerAuthenticator, nil)
+}
+
+func NewHandlerWithWorkerAndSourceControl(organizationID domain.OrganizationID, repository Repository, authenticator Authenticator,
+	workerAuthenticator WorkerAuthenticator, verifier sourcecontrol.Verifier) (http.Handler, error) {
+	if workerAuthenticator == nil {
+		return nil, ErrInvalidHandlerConfig
+	}
+	return newHandler(organizationID, repository, authenticator, workerAuthenticator, verifier)
 }
 
 func newHandler(organizationID domain.OrganizationID, repository Repository, authenticator Authenticator,
-	workerAuthenticator WorkerAuthenticator) (http.Handler, error) {
+	workerAuthenticator WorkerAuthenticator, verifier sourcecontrol.Verifier) (http.Handler, error) {
 	if organizationID == "" || repository == nil || authenticator == nil {
 		return nil, ErrInvalidHandlerConfig
 	}
@@ -82,7 +97,7 @@ func newHandler(organizationID domain.OrganizationID, repository Repository, aut
 	if !ok {
 		return nil, ErrInvalidHandlerConfig
 	}
-	h := &Handler{organizationID: organizationID, repository: repository, management: management, authenticator: authenticator}
+	h := &Handler{organizationID: organizationID, repository: repository, management: management, authenticator: authenticator, sourceControl: verifier}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /health", h.health)
 	mux.Handle("GET /v1/services", RequireAuthentication(authenticator, http.HandlerFunc(h.listServices)))

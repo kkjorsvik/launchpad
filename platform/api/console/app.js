@@ -550,15 +550,46 @@ function renderServiceRepositories(links) {
     anchor.rel = "noopener noreferrer";
     urlCell.append(anchor);
     row.append(urlCell, createCell(link.source_path));
+    const verificationCell = document.createElement("td");
+    if (link.verified_at) {
+      verificationCell.textContent = `Verified ${formatDate(link.verified_at)} · ${link.provider || "provider"}${link.default_branch ? ` · ${link.default_branch}` : ""}`;
+    } else {
+      verificationCell.textContent = "Not verified";
+    }
+    row.append(verificationCell);
     const actionCell = document.createElement("td");
+    const verify = document.createElement("button");
+    verify.className = "button button-small button-manage";
+    verify.type = "button";
+    verify.textContent = "Verify";
+    verify.addEventListener("click", () => verifyServiceRepository(link, verify));
     const unlink = document.createElement("button");
     unlink.className = "button button-small button-manage";
     unlink.type = "button";
     unlink.textContent = "Unlink";
     unlink.addEventListener("click", () => unlinkServiceRepository(link, unlink));
-    actionCell.append(unlink);
+    actionCell.append(verify, unlink);
     row.append(actionCell);
     body.append(row);
+  }
+}
+
+async function verifyServiceRepository(link, button) {
+  button.disabled = true;
+  try {
+    await api(`/v1/services/${encodeURIComponent(selectedRepositoryService.id)}/repositories/${encodeURIComponent(link.id)}/verify`, { method: "POST" });
+    if (await openServiceRepositories(selectedRepositoryService, true)) showNotice("Repository and source directory verified.", "success");
+  } catch (error) {
+    const messages = {
+      source_control_not_configured: "GitHub verification is not configured on this server.",
+      unsupported_repository_host: "Verification currently supports GitHub HTTPS repositories.",
+      repository_unavailable: "GitHub could not access this repository. Check the app installation and repository selection.",
+      repository_source_path_unavailable: "The source directory was not found on the repository default branch.",
+      repository_commit_unavailable: "That commit could not be found in the repository.",
+      source_control_provider_unavailable: "GitHub could not be reached. Try again shortly.",
+    };
+    showNotice(`Could not verify repository: ${messages[error.message] || error.message}`, "error");
+    button.disabled = false;
   }
 }
 
