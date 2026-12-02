@@ -171,7 +171,6 @@ type Repository struct {
 	Provider       string
 	ExternalID     string
 	DefaultBranch  string
-	VerifiedAt     *time.Time
 	CreatedAt      time.Time
 }
 
@@ -181,6 +180,7 @@ type ServiceRepository struct {
 	Repository Repository
 	ServiceID  ServiceID
 	SourcePath string
+	VerifiedAt *time.Time
 	LinkedBy   UserID
 	LinkedAt   time.Time
 }

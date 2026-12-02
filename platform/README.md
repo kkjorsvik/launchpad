@@ -160,7 +160,9 @@ the repository and cannot escape its root. Links are organization-scoped,
 audited, and may reuse one repository across services. `POST
 /v1/services/{serviceID}/repositories/{linkID}/verify` checks the repository and
 optional source directory with the configured read-only GitHub App, then stores
-the GitHub repository ID, default branch, and verification time. When recording
+the GitHub repository ID and default branch on the shared repository record,
+and the verification time on that service's repository link. This keeps links
+to different source directories independent. When recording
 a release with linked repositories, Launchpad checks each commit hash against
 GitHub before storing the immutable source snapshot. It never downloads source
 code. Verification requires a GitHub App with Metadata: read and Contents: read
