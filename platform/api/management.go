@@ -8,6 +8,8 @@ import (
 	"log"
 	"net/http"
 	"net/mail"
+	"net/url"
+	"path"
 	"strings"
 	"time"
 
@@ -26,6 +28,9 @@ type ManagementRepository interface {
 	ListProjects(context.Context, domain.UserID, domain.OrganizationID) ([]domain.Project, error)
 	CreateProject(context.Context, domain.UserID, domain.OrganizationID, string, string) (domain.Project, error)
 	CreateService(context.Context, domain.UserID, domain.OrganizationID, domain.TeamID, *domain.ProjectID, []domain.EnvironmentID, string, string) (domain.Service, error)
+	ListServiceRepositories(context.Context, domain.OrganizationID, domain.ServiceID) ([]domain.ServiceRepository, error)
+	LinkServiceRepository(context.Context, domain.UserID, domain.OrganizationID, domain.ServiceID, string, string) (domain.ServiceRepository, error)
+	UnlinkServiceRepository(context.Context, domain.UserID, domain.OrganizationID, domain.ServiceID, domain.ServiceRepositoryID) error
 	ListServiceReleases(context.Context, domain.OrganizationID, domain.ServiceID) ([]domain.Release, error)
 	CreateRelease(context.Context, domain.UserID, domain.OrganizationID, domain.ServiceID, string, string) (domain.Release, error)
 	ListDeploymentRequests(context.Context, domain.OrganizationID, domain.ServiceID) ([]domain.DeploymentRequestSummary, error)
@@ -86,6 +91,16 @@ type releaseResponse struct {
 	CreatedAt    string           `json:"created_at"`
 }
 
+type serviceRepositoryResponse struct {
+	ID            domain.ServiceRepositoryID `json:"id"`
+	RepositoryID  domain.RepositoryID        `json:"repository_id"`
+	RepositoryURL string                     `json:"repository_url"`
+	ServiceID     domain.ServiceID           `json:"service_id"`
+	SourcePath    string                     `json:"source_path"`
+	LinkedBy      domain.UserID              `json:"linked_by"`
+	LinkedAt      string                     `json:"linked_at"`
+}
+
 type environmentResponse struct {
 	ID             domain.EnvironmentID            `json:"id"`
 	Slug           string                          `json:"slug"`
@@ -141,6 +156,9 @@ func (h *Handler) registerManagementRoutes(mux *http.ServeMux, authenticator Aut
 	mux.Handle("GET /v1/teams/{teamID}/members", RequireAuthentication(authenticator, http.HandlerFunc(h.listTeamUsers)))
 	mux.Handle("PUT /v1/teams/{teamID}/members/{userID}", RequireAuthentication(authenticator, http.HandlerFunc(h.updateTeamMembership)))
 	mux.Handle("POST /v1/services", RequireAuthentication(authenticator, http.HandlerFunc(h.createService)))
+	mux.Handle("GET /v1/services/{serviceID}/repositories", RequireAuthentication(authenticator, http.HandlerFunc(h.listServiceRepositories)))
+	mux.Handle("POST /v1/services/{serviceID}/repositories", RequireAuthentication(authenticator, http.HandlerFunc(h.linkServiceRepository)))
+	mux.Handle("DELETE /v1/services/{serviceID}/repositories/{linkID}", RequireAuthentication(authenticator, http.HandlerFunc(h.unlinkServiceRepository)))
 	mux.Handle("GET /v1/services/{serviceID}/releases", RequireAuthentication(authenticator, http.HandlerFunc(h.listServiceReleases)))
 	mux.Handle("POST /v1/services/{serviceID}/releases", RequireAuthentication(authenticator, http.HandlerFunc(h.createRelease)))
 	mux.Handle("GET /v1/services/{serviceID}/deployment-requests", RequireAuthentication(authenticator, http.HandlerFunc(h.listDeploymentRequests)))
@@ -425,6 +443,116 @@ func (h *Handler) createService(w http.ResponseWriter, r *http.Request) {
 		ID: service.ID, Slug: service.Slug, Name: service.Name,
 		OwningTeamID: service.OwningTeamID, ProjectID: service.ProjectID, Environments: input.EnvironmentIDs,
 	})
+}
+
+func (h *Handler) listServiceRepositories(w http.ResponseWriter, r *http.Request) {
+	serviceID := domain.ServiceID(r.PathValue("serviceID"))
+	_, _, ok := h.authorizedSnapshot(w, r, domain.AuthorizationRequest{Capability: domain.CapabilityViewService, ServiceID: serviceID})
+	if !ok {
+		return
+	}
+	links, err := h.management.ListServiceRepositories(r.Context(), h.organizationID, serviceID)
+	if err != nil {
+		writeManagementError(w, err)
+		return
+	}
+	response := make([]serviceRepositoryResponse, 0, len(links))
+	for _, link := range links {
+		response = append(response, formatServiceRepository(link))
+	}
+	writeJSON(w, http.StatusOK, response)
+}
+
+func (h *Handler) linkServiceRepository(w http.ResponseWriter, r *http.Request) {
+	serviceID := domain.ServiceID(r.PathValue("serviceID"))
+	principal, _, ok := h.authorizedSnapshot(w, r, domain.AuthorizationRequest{Capability: domain.CapabilityManageService, ServiceID: serviceID})
+	if !ok {
+		return
+	}
+	var input struct {
+		RepositoryURL string `json:"repository_url"`
+		SourcePath    string `json:"source_path"`
+	}
+	if !decodeJSONBody(w, r, &input) {
+		return
+	}
+	canonicalURL, valid := canonicalRepositoryURL(input.RepositoryURL)
+	sourcePath, validPath := normalizeRepositoryPath(input.SourcePath)
+	if !valid || !validPath {
+		writeError(w, http.StatusBadRequest, "invalid_repository")
+		return
+	}
+	link, err := h.management.LinkServiceRepository(r.Context(), principal.UserID, h.organizationID, serviceID, canonicalURL, sourcePath)
+	if err != nil {
+		writeManagementError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, formatServiceRepository(link))
+}
+
+func (h *Handler) unlinkServiceRepository(w http.ResponseWriter, r *http.Request) {
+	serviceID := domain.ServiceID(r.PathValue("serviceID"))
+	principal, _, ok := h.authorizedSnapshot(w, r, domain.AuthorizationRequest{Capability: domain.CapabilityManageService, ServiceID: serviceID})
+	if !ok {
+		return
+	}
+	linkID := domain.ServiceRepositoryID(r.PathValue("linkID"))
+	if linkID == "" {
+		writeError(w, http.StatusNotFound, "not_found")
+		return
+	}
+	if err := h.management.UnlinkServiceRepository(r.Context(), principal.UserID, h.organizationID, serviceID, linkID); err != nil {
+		writeManagementError(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func formatServiceRepository(link domain.ServiceRepository) serviceRepositoryResponse {
+	return serviceRepositoryResponse{ID: link.ID, RepositoryID: link.Repository.ID, RepositoryURL: link.Repository.CanonicalURL,
+		ServiceID: link.ServiceID, SourcePath: link.SourcePath, LinkedBy: link.LinkedBy, LinkedAt: link.LinkedAt.UTC().Format(time.RFC3339Nano)}
+}
+
+func canonicalRepositoryURL(raw string) (string, bool) {
+	raw = strings.TrimSpace(raw)
+	parsed, err := url.Parse(raw)
+	if err != nil || !strings.EqualFold(parsed.Scheme, "https") || parsed.Hostname() == "" || parsed.User != nil || parsed.RawQuery != "" || parsed.ForceQuery || parsed.Fragment != "" || strings.ContainsAny(raw, "?#") {
+		return "", false
+	}
+	if parsed.Port() != "" && parsed.Port() != "443" {
+		return "", false
+	}
+	host := strings.ToLower(parsed.Hostname())
+	if strings.Contains(host, ":") {
+		host = "[" + host + "]"
+	}
+	if parsed.Port() == "443" {
+		host += ":443"
+	}
+	repositoryPath := strings.TrimSuffix(strings.TrimSuffix(parsed.EscapedPath(), "/"), ".git")
+	segments := strings.Split(strings.Trim(repositoryPath, "/"), "/")
+	if len(segments) < 2 || segments[0] == "" || segments[len(segments)-1] == "" {
+		return "", false
+	}
+	return "https://" + host + "/" + strings.Trim(repositoryPath, "/"), true
+}
+
+func normalizeRepositoryPath(value string) (string, bool) {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return ".", true
+	}
+	if len(value) > 512 || strings.Contains(value, "\\") || strings.HasPrefix(value, "/") {
+		return "", false
+	}
+	clean := path.Clean(value)
+	if clean == "." {
+		return ".", true
+	}
+	if clean == ".." || strings.HasPrefix(clean, "../") {
+		return "", false
+	}
+	return clean, true
 }
 
 func (h *Handler) listServiceReleases(w http.ResponseWriter, r *http.Request) {

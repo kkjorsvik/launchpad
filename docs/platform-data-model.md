@@ -26,6 +26,8 @@ fields and filters are not authorization.
 | Membership | Links one user to one team with a team role and active/suspended state. |
 | Project | Optional organization-owned grouping of services; grants no permissions. |
 | Service | Organization-unique stable identity, owned by exactly one team; may belong to a project. |
+| Repository | Organization-scoped HTTPS source location, reusable by multiple services; contains no provider credentials. |
+| ServiceRepository | Link from a service to a repository and optional repository-relative source directory. |
 | Environment | Centrally managed deployment destination with its own grants and approval policy. |
 | EnvironmentGrant | Grants one environment capability to one user or one team. |
 | ServiceEnvironment | Explicit record connecting a service to an environment it may target; the connection alone is not a user grant. |
@@ -45,6 +47,7 @@ Organization ──< OrganizationMembership >── User
       └──< Project (optional)
 
 Team ──< Service >── Project (optional)
+Service ──< ServiceRepository >── Repository
 Service ──< Release
 Service ──< ServiceEnvironment >── Environment
 Environment ──< EnvironmentGrant >── User or Team

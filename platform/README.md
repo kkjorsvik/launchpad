@@ -134,6 +134,8 @@ The authenticated management routes are:
 | `GET /v1/projects`, `POST /v1/projects` | Organization admin |
 | `GET /v1/services` | Active members with service view access; organization admins see all |
 | `POST /v1/services` | Owning team owner/developer or organization admin |
+| `GET /v1/services/{serviceID}/repositories` | Active service viewers |
+| `POST /v1/services/{serviceID}/repositories`, `DELETE /v1/services/{serviceID}/repositories/{linkID}` | Owning team owner/developer or organization admin |
 | `GET /v1/services/{serviceID}/releases` | Active service viewers |
 | `POST /v1/services/{serviceID}/releases` | Owning team owner/developer or organization admin |
 | `GET /v1/services/{serviceID}/deployment-requests` | Active service viewers |
@@ -151,6 +153,13 @@ an optional `project_id` and `environment_ids` array. Every selected environment
 must exist in the same organization; repeated or empty IDs are rejected. The
 environment list may be empty. It registers catalog metadata and does not deploy
 a workload.
+`POST /v1/services/{serviceID}/repositories` accepts `repository_url` and an
+optional `source_path` (default `.`). URLs must use HTTPS and cannot include
+credentials, a query, or a fragment. Source paths are normalized relative to
+the repository and cannot escape its root. Links are organization-scoped,
+audited, and may reuse one repository across services. The current release
+record remains service-scoped and is not yet expanded to record multiple source
+commits. Linking does not connect to a source provider, read code, or build.
 `POST /v1/services/{serviceID}/releases` accepts a full 40- or 64-character
 source commit hash and an immutable `sha256:<64 lowercase hex>` image digest.
 It records artifact metadata only; Launchpad does not verify that the commit or
