@@ -1,0 +1,102 @@
+name: Platform Packaging CI
+
+# Builds the self-hosted control plane image and runs the disposable smoke test
+# against the GitHub-hosted runner's Docker Engine. No real identity provider,
+# cloud credentials, secrets, or deployment environment is used: the smoke test
+# generates random throwaway credentials and a stub identity provider.
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "packaging/platform/**"
+      - "platform/**"
+      - "!platform/**/*_test.go"
+      - "!platform/**/*.md"
+      - ".github/workflows/platform-packaging-ci.yml"
+  push:
+    branches: [main]
+    paths:
+      - "packaging/platform/**"
+      - "platform/**"
+      - "!platform/**/*_test.go"
+      - "!platform/**/*.md"
+      - ".github/workflows/platform-packaging-ci.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: platform-packaging-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  smoke:
+    name: Docker Engine smoke test
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@v6
+        with:
+          go-version: "1.27.4"
+          check-latest: false
+
+      - name: Report and require Docker Engine
+        run: |
+          docker version
+          docker compose version
+          platform="$(docker version --format '{{.Server.Platform.Name}}')"
+          echo "Server platform: $platform"
+          case "$platform" in
+            *"Docker Engine"*) ;;
+            *) echo "::error::expected Docker Engine, got: $platform"; exit 1 ;;
+          esac
+
+      - name: Test the TCP relay helper
+        working-directory: packaging/platform/helper
+        timeout-minutes: 5
+        run: |
+          test -z "$(gofmt -l .)" || { gofmt -d .; exit 1; }
+          go vet ./...
+          go test -race -count=1 ./...
+
+      - name: Lint packaging shell scripts
+        working-directory: packaging/platform
+        run: |
+          bash -n scripts/backup.sh scripts/restore.sh scripts/smoke-test.sh
+          shellcheck scripts/backup.sh scripts/restore.sh scripts/smoke-test.sh
+
+      - name: Validate Compose configuration
+        working-directory: packaging/platform
+        run: |
+          docker compose --env-file production.env.example config -q
+          docker compose --env-file local.env.example config -q
+          LAUNCHPAD_GITHUB_APP_ID=1 LAUNCHPAD_GITHUB_APP_KEY_HOST_PATH=/nonexistent/key.pem \
+            docker compose --env-file production.env.example -f compose.yaml -f compose.github-app.yaml config -q
+          # Missing required secrets must fail closed.
+          if docker compose --env-file /dev/null config -q 2>/dev/null; then
+            echo "::error::compose accepted an empty environment"; exit 1
+          fi
+
+      - name: Run disposable smoke test
+        working-directory: packaging/platform
+        timeout-minutes: 15
+        run: ./scripts/smoke-test.sh
+
+      - name: Remove any leftover smoke resources
+        if: always()
+        run: |
+          # Safety net only: the script cleans up after itself. Matches this
+          # workflow's unique project prefix and nothing else.
+          docker ps -aq --filter "label=com.docker.compose.project" --format '{{.ID}} {{.Label "com.docker.compose.project"}}' \
+            | awk '$2 ~ /^lp-smoke-/ {print $1}' | xargs -r docker rm -fv
+          docker network ls --format '{{.ID}} {{.Name}}' | awk '$2 ~ /^lp-smoke-/ {print $1}' | xargs -r docker network rm
+          docker volume ls -q | grep '^lp-smoke-' | xargs -r docker volume rm
+          true
