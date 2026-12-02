@@ -215,10 +215,17 @@ function renderServiceFormOptions(teams, projects, environments) {
   const environmentSelect = byId("service-environments");
   environmentSelect.replaceChildren();
   for (const environment of environments) {
-    const option = document.createElement("option");
-    option.value = environment.id;
-    option.textContent = `${environment.name} (${environment.slug})`;
-    environmentSelect.append(option);
+    const label = document.createElement("label");
+    label.className = "environment-option";
+    const checkbox = document.createElement("input");
+    checkbox.type = "checkbox";
+    checkbox.name = "environment_ids";
+    checkbox.value = environment.id;
+    checkbox.setAttribute("aria-label", `${environment.name} (${environment.slug})`);
+    const text = document.createElement("span");
+    text.textContent = `${environment.name} (${environment.slug})`;
+    label.append(checkbox, text);
+    environmentSelect.append(label);
   }
 }
 
@@ -889,7 +896,7 @@ async function createService(event) {
         slug: byId("service-slug").value.trim(),
         owning_team_id: byId("service-team").value,
         project_id: byId("service-project").value,
-        environment_ids: Array.from(byId("service-environments").selectedOptions, (option) => option.value),
+        environment_ids: Array.from(byId("service-environments").querySelectorAll("input:checked"), (checkbox) => checkbox.value),
       }),
     });
     form.reset();
