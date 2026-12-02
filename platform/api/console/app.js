@@ -240,7 +240,13 @@ function renderServices(services, teams, projects, environments) {
   const projectNames = new Map(projects.map((project) => [project.id, project.name]));
   const environmentNames = new Map(environments.map((environment) => [environment.id, environment.name]));
   const query = byId("service-search").value.trim().toLocaleLowerCase();
+  const teamFilter = byId("service-team-filter").value;
+  const projectFilter = byId("service-project-filter").value;
+  const environmentFilter = byId("service-environment-filter").value;
   const filteredServices = services.filter((service) => {
+    if (teamFilter && service.owning_team_id !== teamFilter) return false;
+    if (projectFilter && service.project_id !== projectFilter) return false;
+    if (environmentFilter && !(service.environment_ids || []).includes(environmentFilter)) return false;
     const searchableValues = [
       service.name,
       service.slug,
@@ -251,7 +257,9 @@ function renderServices(services, teams, projects, environments) {
     return searchableValues.some((value) => value?.toLocaleLowerCase().includes(query));
   });
   byId("services-empty").hidden = filteredServices.length !== 0;
-  byId("catalog-result-count").textContent = query
+  const hasFilters = Boolean(query || teamFilter || projectFilter || environmentFilter);
+  byId("clear-service-filters").hidden = !hasFilters;
+  byId("catalog-result-count").textContent = hasFilters
     ? `${filteredServices.length} of ${services.length} services`
     : `${services.length} ${services.length === 1 ? "service" : "services"}`;
   for (const service of filteredServices) {
@@ -270,6 +278,21 @@ function renderServices(services, teams, projects, environments) {
     actions.append(releases);
     row.append(actions);
     body.append(row);
+  }
+}
+
+function renderCatalogFilters(teams, projects, environments) {
+  const definitions = [
+    ["service-team-filter", teams, "All teams"],
+    ["service-project-filter", projects, "All projects"],
+    ["service-environment-filter", environments, "All environments"],
+  ];
+  for (const [id, items, allLabel] of definitions) {
+    const select = byId(id);
+    const currentValue = select.value;
+    select.replaceChildren(new Option(allLabel, ""));
+    for (const item of items) select.add(new Option(item.name, item.id));
+    if (items.some((item) => item.id === currentValue)) select.value = currentValue;
   }
 }
 
@@ -761,6 +784,7 @@ async function loadAdminView() {
     renderTeams(teams);
     renderProjects(projects);
     renderServiceFormOptions(teams, projects, environments);
+    renderCatalogFilters(teams, projects, environments);
     catalogServices = Array.isArray(servicesResult) ? servicesResult : [];
     catalogTeams = teams;
     catalogProjects = projects;
@@ -1004,7 +1028,16 @@ byId("invite-form").addEventListener("submit", createInvitation);
 byId("team-form").addEventListener("submit", createTeam);
 byId("project-form").addEventListener("submit", createProject);
 byId("service-form").addEventListener("submit", createService);
-byId("service-search").addEventListener("input", () => {
+for (const id of ["service-search", "service-team-filter", "service-project-filter", "service-environment-filter"]) {
+  byId(id).addEventListener(id === "service-search" ? "input" : "change", () => {
+    renderServices(catalogServices, catalogTeams, catalogProjects, catalogEnvironments);
+  });
+}
+byId("clear-service-filters").addEventListener("click", () => {
+  byId("service-search").value = "";
+  byId("service-team-filter").value = "";
+  byId("service-project-filter").value = "";
+  byId("service-environment-filter").value = "";
   renderServices(catalogServices, catalogTeams, catalogProjects, catalogEnvironments);
 });
 byId("environment-form").addEventListener("submit", createEnvironment);
