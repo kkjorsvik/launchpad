@@ -322,14 +322,16 @@ type Deployment struct {
 
 type AuditOutcome string
 
-// AuditEvent is append-only by contract; immutable storage is not implemented.
+// AuditEvent is append-only. ActorID retains the existing human actor column.
 type AuditEvent struct {
-	ID             AuditEventID
-	OrganizationID OrganizationID
-	ActorID        *UserID
-	Action         string
-	TargetKind     string
-	TargetID       string
-	Outcome        AuditOutcome
-	OccurredAt     time.Time
+	ID                       AuditEventID
+	OrganizationID           OrganizationID
+	ActorID                  *UserID
+	MachineActorID           *MachineIdentityID
+	MachineCredentialActorID *MachineCredentialID
+	Action                   string
+	TargetKind               string
+	TargetID                 string
+	Outcome                  AuditOutcome
+	OccurredAt               time.Time
 }
