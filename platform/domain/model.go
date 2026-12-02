@@ -24,6 +24,7 @@ type (
 	AuditEventID         string
 	RepositoryID         string
 	ServiceRepositoryID  string
+	ReleaseSourceID      string
 )
 
 type OrganizationStatus string
@@ -199,13 +200,33 @@ type ServiceEnvironment struct {
 }
 
 // Release identifies immutable source and artifact inputs for a service.
+// SourceCommit is retained as the compatibility primary commit; Sources is
+// empty only for older or explicitly unattributed single-commit releases.
 type Release struct {
 	ID           ReleaseID
 	ServiceID    ServiceID
 	SourceCommit string
+	Sources      []ReleaseSource
 	ImageDigest  string
 	CreatedBy    UserID
 	CreatedAt    time.Time
+}
+
+// ReleaseSource records one immutable repository revision included in a
+// service release. The link ID identifies the source mapping as it existed
+// when the release was created; it intentionally survives unlinking later.
+type ReleaseSource struct {
+	ID                  ReleaseSourceID
+	ServiceRepositoryID ServiceRepositoryID
+	RepositoryID        RepositoryID
+	RepositoryURL       string
+	SourcePath          string
+	Commit              string
+}
+
+type ReleaseSourceRegistration struct {
+	ServiceRepositoryID ServiceRepositoryID
+	Commit              string
 }
 
 // DeploymentRequest captures a user's intent to deploy one release to one

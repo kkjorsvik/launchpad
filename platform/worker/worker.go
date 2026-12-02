@@ -66,8 +66,19 @@ func validateClaim(job ClaimedJob) error {
 	if !idPattern.MatchString(job.ID) {
 		return errors.New("job ID contains unsupported characters")
 	}
-	if !commitPattern.MatchString(job.SourceCommit) {
-		return errors.New("source commit must be a full 40- or 64-character hexadecimal hash")
+	if len(job.Sources) == 0 {
+		if !commitPattern.MatchString(job.SourceCommit) {
+			return errors.New("source commit must be a full 40- or 64-character hexadecimal hash")
+		}
+	} else {
+		if !commitPattern.MatchString(job.SourceCommit) {
+			return errors.New("compatibility source commit must be a full 40- or 64-character hexadecimal hash")
+		}
+		for _, source := range job.Sources {
+			if source.ServiceRepositoryID == "" || source.RepositoryID == "" || source.RepositoryURL == "" || source.SourcePath == "" || !commitPattern.MatchString(source.Commit) {
+				return errors.New("release source metadata is incomplete or has an invalid commit")
+			}
+		}
 	}
 	if !digestPattern.MatchString(job.ImageDigest) {
 		return errors.New("image digest must be sha256 followed by 64 lowercase hexadecimal characters")
