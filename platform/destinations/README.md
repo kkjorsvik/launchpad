@@ -1,4 +1,4 @@
-# Trusted destination bindings — increment 1
+# Trusted destination bindings and types
 
 This implements the storage foundation described in the architecture proposals
 for providers, deployment coordination, workloads/artifacts, and roadmap S2.
@@ -12,12 +12,108 @@ snapshot contains a destination type, typed-by-schema locator, optional executio
 connection ID, enabled state and creation actor/time. The binding's original
 creator/time are independent of the revision's modifier/time.
 
-The core model is destination-neutral. The first supported locator is aws-ecs,
-with exactly account_id (12 digits), region (region-shaped identifier), cluster
-and service (resource names, not URLs or ARNs). These are syntactic checks, not
-evidence of existence or access; other destination types need their own explicit
-validation schema. No credentials, application port/health requirements, workflow
-instructions or arbitrary configuration fields belong in this locator.
+The core model is destination-neutral. Supported locator types are listed below.
+Each has a closed schema; fields are required even when an empty value is
+meaningful. These are syntactic checks, not evidence of existence or access.
+No credentials, application port/health requirements, workflow instructions or
+arbitrary configuration fields belong in this locator.
+
+## Destination types (increment 3)
+
+| Type | Required locator keys | Identity |
+| --- | --- | --- |
+| aws-ecs | account_id, region, cluster, service | Existing ECS service |
+| kubernetes | cluster_id, namespace, workload_kind, workload_name | Namespaced workload in a registered cluster identity |
+| aws-s3 | account_id, region, bucket, prefix | Static website object namespace in an ordinary bucket |
+
+Existing ECS validation is unchanged (12-digit account ID, region-shaped
+identifier, resource names of 1–255 ASCII letters/digits/underscore/hyphen).
+
+Kubernetes example:
+
+```json
+{
+  "cluster_id": "homelab-k3s",
+  "namespace": "sites",
+  "workload_kind": "deployment",
+  "workload_name": "website"
+}
+```
+
+Cluster ID is an opaque, stable, operator-assigned identifier scoped to the
+organization. It uses lowercase DNS-subdomain syntax (1–253 characters,
+labels up to 63, no IP-shaped identifiers), but is never resolved as a
+hostname. It is independent of Kubernetes distribution or hosting provider.
+Use the same ID across endpoint or credential rotations; allocate a new
+identity for a replacement cluster. Future operator configuration must bind
+that identity to the intended cluster and verify its identity before access;
+the catalog does not establish that association yet. No API server URL,
+kubeconfig, token, or cloud account is part of this locator.
+
+Namespace must be a lowercase DNS label (1–63 characters); workload name
+uses lowercase DNS-subdomain syntax (1–253 characters). Initial workload
+kinds are deployment, statefulset, daemonset, and cronjob (lowercase canonical
+keys). These target named controllers, not transient pods. Individual Jobs,
+custom resources, cluster-scoped objects and multi-object bundles are deferred.
+Name checks are intentionally syntactic; future adapters must enforce actual
+kind-specific admission constraints. Workload identity is not a routing
+instruction or proof of a resource UID.
+
+S3 example:
+
+```json
+{
+  "account_id": "123456789012",
+  "region": "us-east-1",
+  "bucket": "example-site",
+  "prefix": "sites/production"
+}
+```
+
+The account is an explicit expected owner; future providers must verify it
+before use. Region uses the same syntactic validation as ECS. Bucket accepts
+a conservative ordinary DNS-compatible name (3–63 characters) and rejects
+IP-shaped names, empty labels, reserved naming families and special bucket
+or access-point aliases. This is not an exhaustive AWS admission check.
+
+Prefix is required even for bucket root (empty string). Nonempty prefixes
+are canonical directory paths with slash-separated nonempty segments of ASCII
+letters/digits, underscore, hyphen and dot. No leading/trailing slash, dot or
+dot-dot segment, whitespace, escapes, query parameters or URI schemes.
+Maximum 1022 bytes leaves space for a directory separator and object name.
+Future providers must treat a nonempty prefix as the exact directory boundary
+(prefix + slash), never as an unrestricted string-prefix match. The root is an
+explicit broader target requiring operator review. Bucket/prefix overlap
+detection is deferred alongside destination ownership policy. Website hosting,
+public access, CDN distribution, origin URL, index/error documents, TLS and
+cache invalidation are separate downstream configuration; the locator does
+not request or provision them. A private bucket served through a CDN fits the
+same destination type.
+
+### Execution and observation
+
+These types describe *where*, independent of *how*. Existing GitHub Actions
+workflows, GitOps controllers, or other downstream systems can operate against
+any suitable target using their own constrained credentials. A future observed
+report should carry the binding ID/revision, destination identity, release
+artifact identity and downstream evidence, authenticated by a trusted workload
+identity. Kubernetes reports can carry controller identity and rollout/runtime
+digest; S3 reports can carry the deployed archive digest and object-prefix
+evidence; ECS reports use its service identity and running image digest.
+No provider is needed just to store these bindings. Future read-only observers
+may inspect a target using separately authorized connections; future execution
+providers must establish explicit compatible capabilities and enforce target
+identity and least privilege. No kubeconfig, credentials or endpoint can be
+supplied through the locator. No client construction, discovery, provider calls
+or deployment execution is added here.
+
+The existing management API already validates the generic locator map through
+this package and returns it unchanged; no HTTP contract or startup changes
+are needed. Existing PostgreSQL destination_type and JSONB locator fields
+accept the new types without migration. Replacing one type with another creates
+a new revision and retains historical type/locator; disabling preserves them.
+An older binary without these validators cannot read newly written types,
+so upgrade all readers before accepting new bindings.
 
 An enabled binding means it is accepted catalog configuration, not executable.
 The optional connection FK is organization-scoped. New non-null associations
