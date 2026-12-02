@@ -351,7 +351,7 @@ function renderReleases(releases) {
       sourcesCell.textContent = `Unattributed · ${release.source_commit || "commit unavailable"}`;
     }
     row.append(sourcesCell);
-    row.append(createCell(release.image_digest));
+    row.append(createCell(releaseArtifactSummary(release)));
     row.append(createCell(usersByID.get(release.created_by)?.email || release.created_by));
     row.append(createCell(formatDate(release.created_at)));
     body.append(row);
@@ -391,15 +391,29 @@ function renderReleaseSourceFields(repositories) {
   }
 }
 
+function releaseArtifactSummary(release) {
+  if (release.image_digest) {
+    return release.image_digest;
+  }
+  const artifacts = release.artifacts || [];
+  return artifacts.length ? artifacts.map((artifact) => `${artifact.name} (${artifact.type})`).join(", ") : "No artifacts";
+}
+
 function renderDeploymentRequestOptions(service, releases) {
   const releaseSelect = byId("request-release");
   const environmentSelect = byId("request-environment");
   releaseSelect.replaceChildren();
   environmentSelect.replaceChildren();
   for (const release of releases) {
+    // Only releases with a single OCI image can be requested; typed static or
+    // multi-artifact releases are catalog records without an execution path.
+    if (!release.image_digest) {
+      continue;
+    }
     const option = document.createElement("option");
     option.value = release.id;
-    option.textContent = `${release.source_commit.slice(0, 12)} · ${release.image_digest.slice(0, 24)}…`;
+    const revision = release.source_commit || release.sources?.[0]?.commit || release.id;
+    option.textContent = `${revision.slice(0, 12)} · ${release.image_digest.slice(0, 24)}…`;
     releaseSelect.append(option);
   }
   const environmentsByID = new Map(organizationEnvironments.map((environment) => [environment.id, environment]));

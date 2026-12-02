@@ -2,9 +2,7 @@ package api
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
-	"io"
 	"log"
 	"net/http"
 	"net/mail"
@@ -89,9 +87,13 @@ type releaseResponse struct {
 	ServiceID    domain.ServiceID        `json:"service_id"`
 	SourceCommit string                  `json:"source_commit,omitempty"`
 	Sources      []releaseSourceResponse `json:"sources"`
-	ImageDigest  string                  `json:"image_digest"`
-	CreatedBy    domain.UserID           `json:"created_by"`
-	CreatedAt    string                  `json:"created_at"`
+	// ImageDigest is the legacy compatibility projection: the digest of the
+	// release's single OCI image, or "" for static-only and multi-artifact
+	// releases. Typed clients should read Artifacts.
+	ImageDigest string                    `json:"image_digest"`
+	Artifacts   []releaseArtifactResponse `json:"artifacts"`
+	CreatedBy   domain.UserID             `json:"created_by"`
+	CreatedAt   string                    `json:"created_at"`
 }
 
 type releaseSourceResponse struct {
@@ -675,26 +677,56 @@ func (h *Handler) createRelease(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	var input struct {
-		SourceCommit string `json:"source_commit"`
-		Sources      []struct {
-			ServiceRepositoryID domain.ServiceRepositoryID `json:"service_repository_id"`
-			Commit              string                     `json:"commit"`
-		} `json:"sources"`
-		ImageDigest string `json:"image_digest"`
+	var input createReleaseInput
+	size, ok := decodeJSONBodyMeasured(w, r, &input, releaseBodyLimit)
+	if !ok {
+		return
 	}
-	if !decodeJSONBody(w, r, &input) {
+	if input.Artifacts == nil && size > releaseLegacyBodyLimit {
+		writeError(w, http.StatusBadRequest, "invalid_request_body")
 		return
 	}
 	input.SourceCommit = strings.ToLower(strings.TrimSpace(input.SourceCommit))
-	input.ImageDigest = strings.TrimSpace(input.ImageDigest)
-	if domain.ValidateImageDigest(input.ImageDigest) != nil {
+	// Exactly one artifact form per request. Supplying both is ambiguous even if
+	// the two agree, so it is refused instead of reconciled.
+	legacy, typed := input.ImageDigest != nil, input.Artifacts != nil
+	if legacy && typed {
+		writeError(w, http.StatusBadRequest, "ambiguous_release_artifacts")
+		return
+	}
+	if !legacy && !typed {
 		writeError(w, http.StatusBadRequest, "invalid_release")
 		return
 	}
+	var imageDigest string
+	var specs []domain.ArtifactSpec
+	var typedRepository TypedReleaseRepository
+	if legacy {
+		imageDigest = strings.TrimSpace(*input.ImageDigest)
+		if domain.ValidateImageDigest(imageDigest) != nil {
+			writeError(w, http.StatusBadRequest, "invalid_release")
+			return
+		}
+	} else {
+		var code string
+		if specs, code = artifactSpecs(*input.Artifacts); code != "" {
+			writeError(w, http.StatusBadRequest, code)
+			return
+		}
+		if typedRepository, ok = h.management.(TypedReleaseRepository); !ok {
+			writeError(w, http.StatusServiceUnavailable, "typed_releases_unavailable")
+			return
+		}
+	}
 	registrations := make([]domain.ReleaseSourceRegistration, 0, len(input.Sources))
 	if len(input.Sources) == 0 {
-		if domain.ValidateReleaseArtifact(input.SourceCommit, input.ImageDigest) != nil {
+		var invalid error
+		if legacy {
+			invalid = domain.ValidateReleaseArtifact(input.SourceCommit, imageDigest)
+		} else if domain.ValidateReleaseSource(input.SourceCommit) != nil {
+			invalid = domain.ErrInvalidReleaseArtifact
+		}
+		if invalid != nil {
 			writeError(w, http.StatusBadRequest, "invalid_release")
 			return
 		}
@@ -750,8 +782,19 @@ func (h *Handler) createRelease(w http.ResponseWriter, r *http.Request) {
 			registrations[index].VerificationState = &state
 		}
 	}
-	release, err := h.management.CreateRelease(r.Context(), principal.UserID, h.organizationID,
-		serviceID, input.SourceCommit, registrations, input.ImageDigest)
+	var release domain.Release
+	var err error
+	if legacy {
+		release, err = h.management.CreateRelease(r.Context(), principal.UserID, h.organizationID,
+			serviceID, input.SourceCommit, registrations, imageDigest)
+	} else {
+		release, err = typedRepository.CreateReleaseWithArtifacts(r.Context(), principal.UserID, h.organizationID,
+			serviceID, input.SourceCommit, registrations, specs)
+		if err == nil && !releaseMatchesSpecs(release, serviceID, specs) {
+			writeError(w, http.StatusInternalServerError, "internal_error")
+			return
+		}
+	}
 	if err != nil {
 		writeManagementError(w, err)
 		return
@@ -1021,7 +1064,7 @@ func formatRelease(release domain.Release) releaseResponse {
 			RepositoryID: source.RepositoryID, RepositoryURL: source.RepositoryURL, SourcePath: source.SourcePath, Commit: source.Commit})
 	}
 	return releaseResponse{ID: release.ID, ServiceID: release.ServiceID, SourceCommit: release.SourceCommit, Sources: sources,
-		ImageDigest: release.ImageDigest, CreatedBy: release.CreatedBy,
+		ImageDigest: release.ImageDigest, Artifacts: formatReleaseArtifacts(release), CreatedBy: release.CreatedBy,
 		CreatedAt: release.CreatedAt.UTC().Format(time.RFC3339Nano)}
 }
 
@@ -1134,18 +1177,7 @@ func validServiceEnvironmentIDs(environmentIDs []domain.EnvironmentID) bool {
 }
 
 func decodeJSONBody(w http.ResponseWriter, r *http.Request, destination any) bool {
-	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16*1024))
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(destination); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid_request_body")
-		return false
-	}
-	var extra any
-	if err := decoder.Decode(&extra); !errors.Is(err, io.EOF) {
-		writeError(w, http.StatusBadRequest, "invalid_request_body")
-		return false
-	}
-	return true
+	return decodeJSONBodyLimit(w, r, destination, 16*1024)
 }
 
 func writeManagementError(w http.ResponseWriter, err error) {
