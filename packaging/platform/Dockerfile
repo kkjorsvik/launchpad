@@ -18,7 +18,7 @@ COPY platform/ ./
 RUN go build -ldflags="-s -w" -o /out/launchpad-platform ./cmd/launchpad-platform
 WORKDIR /src/helper
 COPY packaging/platform/helper/ ./
-RUN go build -ldflags="-s -w" -o /out/launchpad-helper main.go
+RUN go build -ldflags="-s -w" -o /out/launchpad-helper .
 
 # Test-only image used by compose.smoke.yaml. Never deploy it.
 FROM ${GO_IMAGE} AS build-idp-stub
