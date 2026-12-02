@@ -36,8 +36,7 @@
         <button class="nav-item is-active" type="button" aria-current="page" data-page="overview">Overview</button>
         <button class="nav-item" type="button" data-page="catalog">Catalog</button>
         <button class="nav-item" type="button" data-page="delivery">Delivery</button>
-        <button class="nav-item" type="button" data-page="organization">Organization</button>
-        <button class="nav-item" type="button" data-page="access">People & access</button>
+        <button class="nav-item" type="button" data-page="organization">Organization & access</button>
       </nav>
 
       <section id="login-view" class="panel welcome-panel" hidden>
@@ -99,7 +98,7 @@
           <article class="summary-card">
             <p class="summary-label">Projects</p>
             <p id="project-count" class="summary-value">—</p>
-            <p class="summary-detail">Organization projects</p>
+            <p class="summary-detail">Catalog projects</p>
           </article>
           <article class="summary-card">
             <p class="summary-label">Environments</p>
@@ -108,13 +107,12 @@
           </article>
         </div>
         <div class="overview-links" data-console-page="overview">
-          <button class="panel overview-link" type="button" data-open-page="catalog"><span class="overview-link-icon">▦</span><span><strong>Service catalog</strong><small>Browse services, releases, and deployment requests.</small></span><span aria-hidden="true">→</span></button>
-          <button class="panel overview-link" type="button" data-open-page="delivery"><span class="overview-link-icon">⇧</span><span><strong>Delivery setup</strong><small>Manage environments and deployment permissions.</small></span><span aria-hidden="true">→</span></button>
-          <button class="panel overview-link" type="button" data-open-page="organization"><span class="overview-link-icon">◉</span><span><strong>Organization</strong><small>Organize teams and projects.</small></span><span aria-hidden="true">→</span></button>
-          <button class="panel overview-link" type="button" data-open-page="access"><span class="overview-link-icon">♙</span><span><strong>People & access</strong><small>Manage members and invitations.</small></span><span aria-hidden="true">→</span></button>
+          <button class="panel overview-link" type="button" data-open-page="catalog"><span class="overview-link-icon">▦</span><span><strong>Catalog</strong><small>Register services and group them into projects.</small></span><span aria-hidden="true">→</span></button>
+          <button class="panel overview-link" type="button" data-open-page="delivery"><span class="overview-link-icon">⇧</span><span><strong>Delivery</strong><small>Manage releases, deployments, environments, and permissions.</small></span><span aria-hidden="true">→</span></button>
+          <button class="panel overview-link" type="button" data-open-page="organization"><span class="overview-link-icon">◉</span><span><strong>Organization & access</strong><small>Manage teams, members, roles, and invitations.</small></span><span aria-hidden="true">→</span></button>
         </div>
 
-        <section class="panel section-panel" data-console-page="access">
+        <section class="panel section-panel" data-console-page="organization">
           <div class="panel-heading">
             <div>
               <p class="eyebrow">Access</p>
@@ -152,7 +150,7 @@
         <section class="panel section-panel" data-console-page="organization">
           <div class="panel-heading">
             <div>
-              <p class="eyebrow">Organization</p>
+              <p class="eyebrow">Organization & access</p>
               <h2>Teams</h2>
             </div>
           </div>
@@ -210,10 +208,10 @@
           <p id="team-members-empty" class="empty-state" hidden>No members yet. Add an active organization member and assign an owner.</p>
         </section>
 
-        <section class="panel section-panel" data-console-page="organization">
+        <section class="panel section-panel" data-console-page="catalog">
           <div class="panel-heading">
             <div>
-              <p class="eyebrow">Organization</p>
+              <p class="eyebrow">Catalog</p>
               <h2>Projects</h2>
             </div>
           </div>
@@ -312,13 +310,13 @@
           <p id="services-empty" class="empty-state" hidden>No services match this search.</p>
         </section>
 
-        <section id="service-release-detail" class="panel section-panel" data-console-page="catalog" hidden>
+        <section id="service-release-detail" class="panel section-panel" data-console-page="delivery" hidden>
           <div class="panel-heading">
             <div>
               <p class="eyebrow">Immutable artifacts</p>
               <h2 id="selected-service-name">Service releases</h2>
             </div>
-            <button id="close-service-releases" class="button button-quiet" type="button">Close</button>
+            <button id="close-service-releases" class="button button-quiet" type="button">Back to catalog</button>
           </div>
           <p class="muted">Record the full commit and immutable image digest reported by your build. Launchpad stores these references; it does not build, publish, verify that they exist, or deploy the image.</p>
           <form id="release-form" class="release-form">
@@ -442,7 +440,7 @@
           <p id="environment-grants-empty" class="empty-state" hidden>No access grants recorded for this environment.</p>
         </section>
 
-        <section class="panel section-panel" data-console-page="access">
+        <section class="panel section-panel" data-console-page="organization">
           <div class="panel-heading">
             <div>
               <p class="eyebrow">Organization</p>
@@ -459,7 +457,7 @@
           <p id="people-empty" class="empty-state" hidden>No people found.</p>
         </section>
 
-        <section class="panel section-panel" data-console-page="access">
+        <section class="panel section-panel" data-console-page="organization">
           <div class="panel-heading">
             <div>
               <p class="eyebrow">Onboarding</p>

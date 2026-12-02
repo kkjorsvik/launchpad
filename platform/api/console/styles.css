@@ -69,7 +69,7 @@ h3 { margin: 0; font-size: 15px; }
 .summary-label { margin: 0; color: var(--muted); font-size: 13px; font-weight: 600; }
 .summary-value { margin: 12px 0 2px; font-size: 30px; font-weight: 700; letter-spacing: -.04em; }
 .summary-detail { margin: 0; color: #98a2b3; font-size: 12px; }
-.overview-links { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; margin-top: 20px; }
+.overview-links { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; margin-top: 20px; }
 .overview-link { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 14px; width: 100%; padding: 18px; color: var(--ink); text-align: left; cursor: pointer; }
 .overview-link:hover { border-color: #c6d4f4; background: #fbfcff; }
 .overview-link strong, .overview-link small { display: block; }
