@@ -89,6 +89,9 @@ h3 { margin: 0; font-size: 15px; }
 
 .invite-form { display: grid; grid-template-columns: minmax(180px, 1.6fr) minmax(150px, .8fr) auto; align-items: end; gap: 14px; margin-top: 22px; }
 #service-form { grid-template-columns: repeat(3, minmax(180px, 1fr)); }
+.catalog-toolbar { display: flex; align-items: end; justify-content: space-between; gap: 14px; margin-top: 20px; }
+.catalog-search { display: grid; width: min(100%, 460px); gap: 7px; }
+.catalog-result-count { padding-bottom: 12px; color: var(--muted); font-size: 12px; white-space: nowrap; }
 #environment-form { grid-template-columns: minmax(150px, 1fr) minmax(150px, 1fr) minmax(250px, 1.5fr) auto; }
 .field { display: grid; gap: 7px; }
 label { color: #344054; font-size: 12px; font-weight: 650; }
@@ -170,6 +173,9 @@ td:last-child, th:last-child { text-align: right; }
   .welcome-panel { padding: 24px 19px; gap: 14px; }
   .invite-form { grid-template-columns: 1fr; }
   #service-form { grid-template-columns: 1fr; }
+  .catalog-toolbar { align-items: stretch; flex-direction: column; gap: 8px; }
+  .catalog-search { width: 100%; }
+  .catalog-result-count { padding-bottom: 0; }
   .environment-help-popover { top: calc(100% + 8px); left: 0; transform: translateY(-4px); }
   .environment-help:hover .environment-help-popover, .environment-help:focus-within .environment-help-popover { transform: translateY(0); }
   #environment-form { grid-template-columns: 1fr; }
