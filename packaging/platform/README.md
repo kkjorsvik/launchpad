@@ -8,6 +8,13 @@ no worker runs and the internal worker endpoints are off.
 Everything here lives in `packaging/platform/`; no application code, migrations,
 CI, or existing Compose/README files were changed.
 
+## Status
+
+**Experimental local/homelab deployment.** Verified by the disposable smoke test
+on Docker Engine (CI) and rootless Podman (manual). It is not a hardened
+production distribution: see "Remaining production requirements". Cloud
+execution is disabled.
+
 ## Contents
 
 | File | Purpose |
@@ -18,10 +25,11 @@ CI, or existing Compose/README files were changed.
 | `compose.github-app.yaml` | Optional overlay for read-only GitHub App verification |
 | `compose.smoke.yaml` | **Test-only** overlay with a throwaway identity-provider stub |
 | `local.env.example` / `production.env.example` | Configuration templates (see "Local versus production") |
-| `helper/main.go` | 100-line stdlib helper: `get` (health probe) and `forward` (loopback relay) |
+| `helper/` | Separate stdlib-only Go module: `get` (health probe), `uid`, and `forward` (temporary loopback relay), with tests |
 | `smoke/idp-stub/main.go` | **Test-only** fake IdP used by the smoke test |
-| `scripts/backup.sh`, `scripts/restore.sh` | Verified logical backup and destructive restore |
-| `scripts/smoke-test.sh` | Disposable end-to-end validation (17 assertions) |
+| `scripts/backup.sh`, `scripts/restore.sh` | Verified, checksummed logical backup; restore through a staging database with rollback |
+| `scripts/smoke-test.sh` | Disposable end-to-end validation (57 assertions), run in CI on Docker Engine |
+| `../../.github/workflows/platform-packaging-ci.yml` | CI: relay tests, shellcheck, Compose validation, smoke test on Docker Engine |
 
 ## Design and reasoning
 
@@ -46,8 +54,17 @@ relay (`launchpad-helper forward`) refuses any target that is not a loopback IP,
 so it cannot be turned into a general proxy. Compose publishes the relay port
 on the host's `127.0.0.1` by default. The alternatives were `network_mode: host`
 (shares the entire host network stack with the API) or patching the application
-(out of scope); both are worse. A proper opt-in listen flag in the application
-would remove the relay (see "Application changes recommended").
+(out of scope); both are worse. **The relay is a temporary compatibility mechanism.** A proper opt-in listen
+setting in the application would remove it (see "Application changes
+recommended"); it should be deleted then. Its behavior is covered by tests in
+`helper/main_test.go` (run in CI with the race detector): 256-connection cap
+(extras closed immediately), 2-minute idle limit shared by both directions (a
+silent client does not cut off a streaming response), 30-second per-write
+deadline, correct half-close (a client that finishes its request can still read
+the whole response), prompt release of the upstream leg when either side
+resets, loopback-only target, and graceful `SIGTERM` shutdown (stop accepting,
+10-second grace, then close stragglers). Client addresses are not visible to
+the application, because every connection arrives from loopback.
 
 **Networks.** PostgreSQL is only on `backend`, an `internal: true` network: no
 published port and no route out. The `edge` namespace is on `backend` (to reach
@@ -58,13 +75,33 @@ GitHub). Only the relay port is published.
 startup under a PostgreSQL advisory lock, with checksum verification. Compose
 waits for the database to be healthy first.
 
-## Prerequisites
+## Prerequisites and engine compatibility
 
-- Docker Engine with the Compose plugin, or Podman 4+ with a Compose provider.
-  Validated here with **Podman 6.2.1 (rootless) using the Docker Compose 5.8.1
-  provider**; Docker Engine itself was not exercised.
-- An external identity provider (see below) reachable over HTTPS from the host.
-- For production: a TLS-terminating reverse proxy you operate (not included).
+- Docker Engine **or** rootless Podman with the Compose plugin/provider,
+  curl, openssl; an external identity provider reachable over HTTPS; for
+  production, a TLS reverse proxy you operate.
+
+| Engine | Status | Evidence |
+| --- | --- | --- |
+| Docker Engine 29.4.2 + Compose v5.1.3 (GitHub-hosted `ubuntu-latest`, rootful) | **Verified**, 57/57 smoke assertions | `platform-packaging-ci.yml`, every relevant PR/push; the job fails unless `docker version` reports "Docker Engine" |
+| Podman 6.2.1 rootless + Docker Compose 5.8.1 provider (developer workstation) | **Verified**, 57/57 smoke assertions | run manually with `scripts/smoke-test.sh` |
+| Docker rootless, Docker Desktop, other Podman/Compose versions, Podman-native `podman-compose` | Not tested | |
+
+Engine-specific behavior the packaging accounts for (no compatibility layer is
+needed beyond these):
+
+- **Capability inspection differs.** Docker records `CapDrop=[ALL]`; Podman
+  expands it and does not record `CapAdd`. The smoke test reads the effective
+  set on Podman and `CapDrop`/`CapAdd` on Docker.
+- **Build-context ignore file.** Podman applies `Dockerfile.dockerignore` only
+  when `-f` has a directory component (`-f Dockerfile` leaks `.env*` and tests
+  into the build stage; `-f ./Dockerfile` or an absolute path does not). Compose
+  passes a resolved path, so `docker compose build` is safe; if you build by
+  hand, use `-f packaging/platform/Dockerfile` from the repository root. The
+  smoke test plants decoy `.env`/`.pem`/test files and fails if any enter the image build.
+- **Container removal chatter.** Podman prints "Emulate Docker CLI using
+  podman"; harmless (`sudo touch /etc/containers/nodocker`).
+- Rootless engines cannot publish ports below 1024; the default is 8766.
 
 ## Quick start (local evaluation)
 
@@ -181,21 +218,54 @@ PostgreSQL separately (its own `pg_isready` health check is enabled).
 ```sh
 export LAUNCHPAD_COMPOSE="docker compose --env-file production.env"   # default is production.env
 ./scripts/backup.sh /secure/backups/launchpad-$(date -u +%F).dump
-./scripts/restore.sh /secure/backups/launchpad-2026-01-01.dump       # destructive; asks for RESTORE
+./scripts/restore.sh /secure/backups/launchpad-2026-01-01.dump       # asks for RESTORE
 ```
 
-- Backups are PostgreSQL custom-format dumps (`pg_dump`), created `0600`,
-  refused if the file exists, and verified with `pg_restore --list`. They
-  contain all Launchpad data including audit history: store and encrypt them
-  like secrets, off-host.
-- Restore stops `edge`/`platform`, drops and recreates the `launchpad`
-  database, restores, and restarts. Migration checksums are re-verified on start.
-- Restore only into a stack running the same or a newer image than the dump's
-  schema version.
-- Test restores regularly on a disposable project (`-p`). `smoke-test.sh` does a
-  backup/restore round trip.
-- A volume snapshot of `launchpad-postgres-data` is only consistent if
-  PostgreSQL is stopped; prefer the logical dump.
+**Backups** are PostgreSQL custom-format dumps. `backup.sh` writes a private
+(`0600`) temporary file in the target directory, checks that PostgreSQL is ready,
+that the dump is non-empty, lists with `pg_restore --list`, and contains the
+migration ledger, then writes `<dump>.sha256` and publishes both files
+atomically. It never overwrites, removes partial files on failure, and exits
+non-zero. Dumps contain all Launchpad data including audit history: encrypt them
+and keep them off-host.
+
+**Restore never destroys the live database first.** `restore.sh`:
+
+1. validates the dump: checksum (if the `.sha256` sits beside it), readable
+   listing, migration ledger present. Failure here changes nothing;
+2. restores it into a **new temporary database** and sanity-checks it. Failure
+   drops only the temporary database;
+3. takes a **verified pre-restore backup** of the current database
+   (`pre-restore-<stamp>.dump` in `LAUNCHPAD_BACKUP_DIR`, default beside the
+   dump); if that fails, nothing is changed. `--skip-pre-backup` exists only for
+   a live database too damaged to dump;
+4. asks for explicit confirmation (type `RESTORE`, or pass `--yes`);
+5. stops only `platform`, **renames** the live database to
+   `launchpad_pre_restore_<stamp>` and the restored copy to `launchpad`;
+6. starts `platform` and waits (`LAUNCHPAD_START_TIMEOUT`, default 120 s). If it
+   does not become healthy (for example the application rejects the restored
+   migration ledger), the names are **swapped back automatically**, the rejected
+   copy is kept as `launchpad_failed_restore_<stamp>`, and the script exits 1.
+
+After a successful restore the previous data stays in
+`launchpad_pre_restore_<stamp>` until you drop it (the exact command is printed).
+Disk use doubles until then.
+
+### Recovery
+
+| Situation | What to do |
+| --- | --- |
+| Restore reported a rollback | The original database is live again. Inspect `docker compose logs platform` and the kept `launchpad_failed_restore_*` database; fix the dump or image and retry |
+| `ROLLBACK FAILED` message | Your original data is the database named `launchpad_pre_restore_<stamp>` and the restored copy is `launchpad`. Stop `platform`, then in `psql -d postgres`: `ALTER DATABASE launchpad RENAME TO launchpad_bad; ALTER DATABASE launchpad_pre_restore_<stamp> RENAME TO launchpad;` and start `platform` |
+| You restored the wrong dump | Restore the verified `pre-restore-<stamp>.dump` the same way, or rename `launchpad_pre_restore_<stamp>` back as above while it still exists |
+| Database volume lost | New stack on a fresh volume (`up -d postgres`), then `restore.sh <dump> --skip-pre-backup` (a fresh database has no migration ledger, so a pre-restore backup of it is refused as invalid; the empty database is kept renamed; this path follows from the script logic but is not exercised by the smoke test) |
+
+Notes: restore only into a stack running the same or a newer image than the
+dump's schema version. A volume snapshot of `launchpad-postgres-data` is only
+consistent if PostgreSQL is stopped; prefer the logical dump. Run restore
+drills only against a disposable project (`docker compose -p drill ...`); the
+smoke test does a full backup, refusal, rollback, and restore cycle on a
+throwaway stack.
 
 ## Upgrade
 
@@ -211,7 +281,8 @@ and `restore.sh` the pre-upgrade dump.
 
 If you recreate `edge` alone, `platform` still points at the old network
 namespace: always restart or recreate them together
-(`docker compose restart edge platform`). `restore.sh` and the smoke test do this.
+(`docker compose restart edge platform`). `restore.sh` stops and starts only
+`platform`, which does not change the namespace.
 
 PostgreSQL minor updates: pull `postgres:17-alpine` and `up -d postgres`.
 A new **major** version cannot reuse the data directory: dump, create a fresh
@@ -269,6 +340,7 @@ non-loopback transport.
 | 401 for a valid sign-in | Subject is not a Launchpad user; bootstrap or provision it. Check `iss`/`client_id` match config |
 | Port already in use | Change `LAUNCHPAD_PUBLISH_PORT` and update the origin/redirect URIs to match |
 | GitHub key unreadable | `chown 65532 key.pem && chmod 0400 key.pem` on the host |
+| Build leaks `.env`/test files into the build stage (Podman, hand-run `-f Dockerfile`) | Use `-f packaging/platform/Dockerfile` from the repo root, or `docker compose build` |
 | `Emulate Docker CLI using podman` message | Harmless; `sudo touch /etc/containers/nodocker` silences it |
 | Podman: ports < 1024 | Rootless Podman cannot publish them; keep the high default port and use your reverse proxy |
 
