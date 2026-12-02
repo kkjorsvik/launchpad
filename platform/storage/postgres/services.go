@@ -178,6 +178,11 @@ func (store *Store) CreateRelease(ctx context.Context, actorID domain.UserID, or
 			source.Commit = commit
 			sources = append(sources, source)
 		}
+		for _, registration := range registrations {
+			if err := checkSourceVerification(ctx, tx, organizationID, serviceID, registration.ServiceRepositoryID, registration.VerificationState); err != nil {
+				return domain.Release{}, err
+			}
+		}
 		sourceCommit = sources[0].Commit
 	}
 	fingerprint := releaseFingerprint(sourceCommit, sources, imageDigest)

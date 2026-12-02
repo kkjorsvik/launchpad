@@ -104,17 +104,19 @@ type releaseSourceResponse struct {
 }
 
 type serviceRepositoryResponse struct {
-	ID            domain.ServiceRepositoryID `json:"id"`
-	RepositoryID  domain.RepositoryID        `json:"repository_id"`
-	RepositoryURL string                     `json:"repository_url"`
-	Provider      string                     `json:"provider,omitempty"`
-	ProviderID    string                     `json:"provider_repository_id,omitempty"`
-	DefaultBranch string                     `json:"default_branch,omitempty"`
-	VerifiedAt    *string                    `json:"verified_at,omitempty"`
-	ServiceID     domain.ServiceID           `json:"service_id"`
-	SourcePath    string                     `json:"source_path"`
-	LinkedBy      domain.UserID              `json:"linked_by"`
-	LinkedAt      string                     `json:"linked_at"`
+	ProviderConnectionID domain.ProviderConnectionID `json:"provider_connection_id,omitempty"`
+	RoutingRevision      int64                       `json:"routing_revision"`
+	ID                   domain.ServiceRepositoryID  `json:"id"`
+	RepositoryID         domain.RepositoryID         `json:"repository_id"`
+	RepositoryURL        string                      `json:"repository_url"`
+	Provider             string                      `json:"provider,omitempty"`
+	ProviderID           string                      `json:"provider_repository_id,omitempty"`
+	DefaultBranch        string                      `json:"default_branch,omitempty"`
+	VerifiedAt           *string                     `json:"verified_at,omitempty"`
+	ServiceID            domain.ServiceID            `json:"service_id"`
+	SourcePath           string                      `json:"source_path"`
+	LinkedBy             domain.UserID               `json:"linked_by"`
+	LinkedAt             string                      `json:"linked_at"`
 }
 
 type environmentResponse struct {
@@ -548,7 +550,7 @@ func (h *Handler) verifyServiceRepository(w http.ResponseWriter, r *http.Request
 		writeError(w, http.StatusNotFound, "not_found")
 		return
 	}
-	if h.sourceControl == nil {
+	if h.sourceControl == nil && h.sourceRouter == nil {
 		writeError(w, http.StatusServiceUnavailable, "source_control_not_configured")
 		return
 	}
@@ -568,11 +570,17 @@ func (h *Handler) verifyServiceRepository(w http.ResponseWriter, r *http.Request
 		writeError(w, http.StatusNotFound, "not_found")
 		return
 	}
-	verification, err := h.sourceControl.VerifyRepository(r.Context(), selected.Repository.CanonicalURL, selected.SourcePath)
+	verifier, state, err := h.sourceVerifier(r.Context(), *selected)
 	if err != nil {
 		writeSourceControlError(w, err)
 		return
 	}
+	verification, err := verifier.VerifyRepository(r.Context(), selected.Repository.CanonicalURL, selected.SourcePath)
+	if err != nil {
+		writeSourceControlError(w, err)
+		return
+	}
+	verification.VerificationState = &state
 	updated, err := h.management.RecordServiceRepositoryVerification(r.Context(), principal.UserID, h.organizationID, serviceID, linkID, verification)
 	if err != nil {
 		writeManagementError(w, err)
@@ -582,7 +590,7 @@ func (h *Handler) verifyServiceRepository(w http.ResponseWriter, r *http.Request
 }
 
 func formatServiceRepository(link domain.ServiceRepository) serviceRepositoryResponse {
-	response := serviceRepositoryResponse{ID: link.ID, RepositoryID: link.Repository.ID, RepositoryURL: link.Repository.CanonicalURL,
+	response := serviceRepositoryResponse{ProviderConnectionID: link.ProviderConnectionID, RoutingRevision: link.RoutingRevision, ID: link.ID, RepositoryID: link.Repository.ID, RepositoryURL: link.Repository.CanonicalURL,
 		Provider: link.Repository.Provider, ProviderID: link.Repository.ExternalID, DefaultBranch: link.Repository.DefaultBranch,
 		ServiceID: link.ServiceID, SourcePath: link.SourcePath, LinkedBy: link.LinkedBy, LinkedAt: link.LinkedAt.UTC().Format(time.RFC3339Nano)}
 	if link.VerifiedAt != nil {
@@ -711,7 +719,7 @@ func (h *Handler) createRelease(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if len(registrations) > 0 {
-		if h.sourceControl == nil {
+		if h.sourceControl == nil && h.sourceRouter == nil {
 			writeError(w, http.StatusServiceUnavailable, "source_control_not_configured")
 			return
 		}
@@ -724,16 +732,22 @@ func (h *Handler) createRelease(w http.ResponseWriter, r *http.Request) {
 		for _, link := range links {
 			linksByID[link.ID] = link
 		}
-		for _, registration := range registrations {
+		for index, registration := range registrations {
 			link, exists := linksByID[registration.ServiceRepositoryID]
 			if !exists {
 				writeError(w, http.StatusBadRequest, "invalid_release_sources")
 				return
 			}
-			if err := h.sourceControl.VerifyCommit(r.Context(), link.Repository.CanonicalURL, registration.Commit); err != nil {
+			verifier, state, err := h.sourceVerifier(r.Context(), link)
+			if err != nil {
 				writeSourceControlError(w, err)
 				return
 			}
+			if err := verifier.VerifyCommit(r.Context(), link.Repository.CanonicalURL, registration.Commit); err != nil {
+				writeSourceControlError(w, err)
+				return
+			}
+			registrations[index].VerificationState = &state
 		}
 	}
 	release, err := h.management.CreateRelease(r.Context(), principal.UserID, h.organizationID,

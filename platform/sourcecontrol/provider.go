@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"time"
+
+	"github.com/kkjorsvik/launchpad/platform/domain"
 )
 
 var (
@@ -16,10 +18,11 @@ var (
 )
 
 type RepositoryVerification struct {
-	Provider      string
-	ExternalID    string
-	DefaultBranch string
-	VerifiedAt    time.Time
+	VerificationState *domain.SourceVerificationState
+	Provider          string
+	ExternalID        string
+	DefaultBranch     string
+	VerifiedAt        time.Time
 }
 
 type Verifier interface {

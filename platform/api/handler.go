@@ -55,6 +55,7 @@ type Handler struct {
 	authenticator  Authenticator
 	workerJobs     WorkerRepository
 	sourceControl  sourcecontrol.Verifier
+	sourceRouter   SourceVerifierRouter
 }
 
 // NewHandler builds the platform API handler. It registers no listener; the
@@ -62,12 +63,12 @@ type Handler struct {
 // authenticator, and management routes require a repository that supports
 // user, team, project, service, environment, and grant operations.
 func NewHandler(organizationID domain.OrganizationID, repository Repository, authenticator Authenticator) (http.Handler, error) {
-	return newHandler(organizationID, repository, authenticator, nil, nil)
+	return newHandler(organizationID, repository, authenticator, nil, nil, nil)
 }
 
 func NewHandlerWithSourceControl(organizationID domain.OrganizationID, repository Repository, authenticator Authenticator,
 	verifier sourcecontrol.Verifier) (http.Handler, error) {
-	return newHandler(organizationID, repository, authenticator, nil, verifier)
+	return newHandler(organizationID, repository, authenticator, nil, verifier, nil)
 }
 
 // NewHandlerWithWorker enables the internal queue API when a separate worker
@@ -77,7 +78,7 @@ func NewHandlerWithWorker(organizationID domain.OrganizationID, repository Repos
 	if workerAuthenticator == nil {
 		return nil, ErrInvalidHandlerConfig
 	}
-	return newHandler(organizationID, repository, authenticator, workerAuthenticator, nil)
+	return newHandler(organizationID, repository, authenticator, workerAuthenticator, nil, nil)
 }
 
 func NewHandlerWithWorkerAndSourceControl(organizationID domain.OrganizationID, repository Repository, authenticator Authenticator,
@@ -85,11 +86,11 @@ func NewHandlerWithWorkerAndSourceControl(organizationID domain.OrganizationID, 
 	if workerAuthenticator == nil {
 		return nil, ErrInvalidHandlerConfig
 	}
-	return newHandler(organizationID, repository, authenticator, workerAuthenticator, verifier)
+	return newHandler(organizationID, repository, authenticator, workerAuthenticator, verifier, nil)
 }
 
 func newHandler(organizationID domain.OrganizationID, repository Repository, authenticator Authenticator,
-	workerAuthenticator WorkerAuthenticator, verifier sourcecontrol.Verifier) (http.Handler, error) {
+	workerAuthenticator WorkerAuthenticator, verifier sourcecontrol.Verifier, router SourceVerifierRouter) (http.Handler, error) {
 	if organizationID == "" || repository == nil || authenticator == nil {
 		return nil, ErrInvalidHandlerConfig
 	}
@@ -98,12 +99,14 @@ func newHandler(organizationID domain.OrganizationID, repository Repository, aut
 		return nil, ErrInvalidHandlerConfig
 	}
 	h := &Handler{organizationID: organizationID, repository: repository, management: management, authenticator: authenticator, sourceControl: verifier}
+	h.sourceRouter = router
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /health", h.health)
 	mux.Handle("GET /v1/services", RequireAuthentication(authenticator, http.HandlerFunc(h.listServices)))
 	mux.Handle("GET /v1/deployment-requests/{requestID}/approval-status", RequireAuthentication(authenticator, http.HandlerFunc(h.requestApprovalStatus)))
 	h.registerManagementRoutes(mux, authenticator)
 	h.registerProviderConnectionRoutes(mux, authenticator)
+	mux.Handle("PUT /v1/services/{serviceID}/repositories/{linkID}/provider-connection", RequireAuthentication(authenticator, http.HandlerFunc(h.setRepositoryConnection)))
 	if workerAuthenticator != nil {
 		workerJobs, ok := repository.(WorkerRepository)
 		if !ok {

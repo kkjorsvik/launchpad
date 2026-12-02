@@ -176,13 +176,15 @@ type Repository struct {
 
 // ServiceRepository links one repository directory to a deployable service.
 type ServiceRepository struct {
-	ID         ServiceRepositoryID
-	Repository Repository
-	ServiceID  ServiceID
-	SourcePath string
-	VerifiedAt *time.Time
-	LinkedBy   UserID
-	LinkedAt   time.Time
+	ProviderConnectionID ProviderConnectionID
+	RoutingRevision      int64
+	ID                   ServiceRepositoryID
+	Repository           Repository
+	ServiceID            ServiceID
+	SourcePath           string
+	VerifiedAt           *time.Time
+	LinkedBy             UserID
+	LinkedAt             time.Time
 }
 
 type Environment struct {
@@ -229,6 +231,7 @@ type ReleaseSource struct {
 }
 
 type ReleaseSourceRegistration struct {
+	VerificationState   *SourceVerificationState
 	ServiceRepositoryID ServiceRepositoryID
 	Commit              string
 }

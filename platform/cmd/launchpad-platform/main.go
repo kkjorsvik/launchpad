@@ -16,6 +16,7 @@ import (
 
 	"github.com/kkjorsvik/launchpad/platform/api"
 	"github.com/kkjorsvik/launchpad/platform/domain"
+	"github.com/kkjorsvik/launchpad/platform/providers"
 	"github.com/kkjorsvik/launchpad/platform/sourcecontrol"
 	"github.com/kkjorsvik/launchpad/platform/sourcecontrol/githubapp"
 	"github.com/kkjorsvik/launchpad/platform/storage/postgres"
@@ -155,24 +156,19 @@ func serve() error {
 	if err != nil {
 		return err
 	}
-	var handler http.Handler
+	credentials, err := providers.NewEnvCredentials(os.Getenv("LAUNCHPAD_PROVIDER_CREDENTIAL_ALLOWLIST"))
+	if err != nil {
+		return err
+	}
+	runtime := providers.NewRuntime(store, credentials, repositoryVerifier)
+	var workerAuthenticator api.WorkerAuthenticator
 	if workerToken != "" {
-		workerAuthenticator, err := api.NewStaticWorkerAuthenticator(workerToken)
+		workerAuthenticator, err = api.NewStaticWorkerAuthenticator(workerToken)
 		if err != nil {
 			return err
 		}
-		if repositoryVerifier != nil {
-			handler, err = api.NewHandlerWithWorkerAndSourceControl(domain.OrganizationID(organizationID), store, authenticator, workerAuthenticator, repositoryVerifier)
-		} else {
-			handler, err = api.NewHandlerWithWorker(domain.OrganizationID(organizationID), store, authenticator, workerAuthenticator)
-		}
-	} else {
-		if repositoryVerifier != nil {
-			handler, err = api.NewHandlerWithSourceControl(domain.OrganizationID(organizationID), store, authenticator, repositoryVerifier)
-		} else {
-			handler, err = api.NewHandler(domain.OrganizationID(organizationID), store, authenticator)
-		}
 	}
+	handler, err := api.NewHandlerWithProviderRouting(domain.OrganizationID(organizationID), store, authenticator, workerAuthenticator, runtime)
 	if err != nil {
 		return err
 	}
