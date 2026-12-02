@@ -173,27 +173,40 @@ func (auth *WorkOSAuthenticator) Wrap(next http.Handler) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /auth/login", auth.login)
 	mux.HandleFunc("GET /auth/callback", auth.callback)
-	mux.Handle("GET /auth/session", RequireExternalAuthentication(auth, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	mux.Handle("GET /auth/session", sessionProbeHandler(auth))
+	mux.HandleFunc("POST /auth/logout", auth.logout)
+	registerConsoleRoutes(mux)
+	mux.Handle("/", next)
+	return secureHeaders(auth.csrfProtection(mux))
+}
+
+// sessionProbeHandler reports the verified external subject of the current
+// browser session or bearer token. It is how the first administrator discovers
+// the subject to bootstrap; it does not require an existing Launchpad account.
+func sessionProbeHandler(authenticator ExternalAuthenticator) http.Handler {
+	return RequireExternalAuthentication(authenticator, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		identity, ok := externalIdentityFromContext(r.Context())
 		if !ok {
 			writeError(w, http.StatusUnauthorized, "authentication_required")
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"authenticated": true, "provider_subject": identity.Subject})
-	})))
-	mux.HandleFunc("POST /auth/logout", auth.logout)
+	}))
+}
+
+// registerConsoleRoutes serves the embedded console; shared by every browser
+// authentication provider.
+func registerConsoleRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/console/", http.StatusSeeOther)
 	})
 	mux.HandleFunc("GET /console", func(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/console/", http.StatusPermanentRedirect)
 	})
-	mux.Handle("GET /console/", http.HandlerFunc(auth.serveConsole))
-	mux.Handle("/", next)
-	return secureHeaders(auth.csrfProtection(mux))
+	mux.Handle("GET /console/", http.HandlerFunc(serveConsoleAssets))
 }
 
-func (auth *WorkOSAuthenticator) serveConsole(w http.ResponseWriter, r *http.Request) {
+func serveConsoleAssets(w http.ResponseWriter, r *http.Request) {
 	assets, err := fs.Sub(consoleFiles, "console")
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "console_unavailable")
@@ -299,6 +312,12 @@ func (auth *WorkOSAuthenticator) finishLogout(w http.ResponseWriter, r *http.Req
 }
 
 func (auth *WorkOSAuthenticator) loginReturnPath(candidate string) string {
+	return safeLoginReturnPath(candidate)
+}
+
+// safeLoginReturnPath maps the caller-supplied return_to onto a fixed
+// allow-list of internal destinations, so login can never redirect elsewhere.
+func safeLoginReturnPath(candidate string) string {
 	if candidate == "/auth/session" {
 		return candidate
 	}
@@ -306,6 +325,14 @@ func (auth *WorkOSAuthenticator) loginReturnPath(candidate string) string {
 }
 
 func (auth *WorkOSAuthenticator) csrfProtection(next http.Handler) http.Handler {
+	return browserCSRFProtection(auth.config.BrowserOrigin, next)
+}
+
+// browserCSRFProtection requires, for state-changing requests that carry the
+// session cookie, a matching Origin and a double-submit CSRF token. Requests
+// authenticated by an Authorization header are not cookie-borne and skip it
+// (except logout, which always acts on the cookie).
+func browserCSRFProtection(browserOrigin string, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodGet || r.Method == http.MethodHead ||
 			(r.URL.Path != "/auth/logout" && strings.TrimSpace(r.Header.Get("Authorization")) != "") {
@@ -318,7 +345,7 @@ func (auth *WorkOSAuthenticator) csrfProtection(next http.Handler) http.Handler 
 		}
 		csrfCookie, err := r.Cookie(workOSCSRFCookie)
 		requestToken := r.Header.Get("X-CSRF-Token")
-		if r.Header.Get("Origin") != auth.config.BrowserOrigin || err != nil || requestToken == "" ||
+		if r.Header.Get("Origin") != browserOrigin || err != nil || requestToken == "" ||
 			subtle.ConstantTimeCompare([]byte(csrfCookie.Value), []byte(requestToken)) != 1 {
 			writeError(w, http.StatusForbidden, "csrf_validation_failed")
 			return
