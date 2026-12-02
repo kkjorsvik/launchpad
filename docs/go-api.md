@@ -13,7 +13,7 @@ for local configuration and account bootstrapping.
 | `GET /v1/services` | Lists only services `domain.Authorize` says the caller may view. |
 | `POST /v1/services` | Registers service metadata for an owning team and optionally binds environments. |
 | `GET /v1/services/{serviceID}/releases` | Lists immutable release records for a service the caller may view. |
-| `POST /v1/services/{serviceID}/releases` | Records a full source commit and SHA-256 image digest for a service the caller may manage. |
+| `POST /v1/services/{serviceID}/releases` | Records a source commit and SHA-256 image digest; when repositories are linked, requires one commit per linked repository. |
 | `GET /v1/services/{serviceID}/deployment-requests` | Lists request, approval, job state, and ordered deployment attempt history with outcome codes for a service the caller may view. |
 | `POST /v1/services/{serviceID}/deployment-requests` | Records an idempotent request for a service-bound environment using a release owned by the service. Requires an explicit request grant and queues a job when approval is not required. |
 | `POST /v1/deployment-requests/{requestID}/approval` | Records one immutable approval or rejection after explicit approver grant and policy checks; an approval queues a job. |
@@ -34,7 +34,8 @@ binds to loopback only.
 | `POST /internal/v1/jobs/{jobID}/complete` | Finishes an attempt as `succeeded`, `retry`, or `failed`, requiring its live lease. |
 
 Each claim returns the immutable request/service/environment/release identifiers,
-source commit and image digest, attempt number, lease token, and expiry. The raw
+the compatibility source commit, all repository source revisions when present,
+the image digest, attempt number, lease token, and expiry. The raw
 lease token is returned once; PostgreSQL stores only its SHA-256 hash. Claiming
 uses `FOR UPDATE SKIP LOCKED`, so concurrent workers do not receive the same
 live job. A missed heartbeat makes the job claimable again. Retryable outcomes

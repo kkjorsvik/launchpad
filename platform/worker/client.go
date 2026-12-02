@@ -52,16 +52,25 @@ func NewClient(apiURL, token, workerID string) (*Client, error) {
 }
 
 type ClaimedJob struct {
-	ID             string `json:"id"`
-	RequestID      string `json:"request_id"`
-	Attempt        uint32 `json:"attempt"`
-	LeaseToken     string `json:"lease_token"`
-	LeaseExpiresAt string `json:"lease_expires_at"`
-	ServiceID      string `json:"service_id"`
-	EnvironmentID  string `json:"environment_id"`
-	ReleaseID      string `json:"release_id"`
-	SourceCommit   string `json:"source_commit"`
-	ImageDigest    string `json:"image_digest"`
+	ID             string                 `json:"id"`
+	RequestID      string                 `json:"request_id"`
+	Attempt        uint32                 `json:"attempt"`
+	LeaseToken     string                 `json:"lease_token"`
+	LeaseExpiresAt string                 `json:"lease_expires_at"`
+	ServiceID      string                 `json:"service_id"`
+	EnvironmentID  string                 `json:"environment_id"`
+	ReleaseID      string                 `json:"release_id"`
+	SourceCommit   string                 `json:"source_commit"`
+	Sources        []ClaimedReleaseSource `json:"sources"`
+	ImageDigest    string                 `json:"image_digest"`
+}
+
+type ClaimedReleaseSource struct {
+	ServiceRepositoryID string `json:"service_repository_id"`
+	RepositoryID        string `json:"repository_id"`
+	RepositoryURL       string `json:"repository_url"`
+	SourcePath          string `json:"source_path"`
+	Commit              string `json:"commit"`
 }
 
 func (client *Client) Claim(ctx context.Context) (*ClaimedJob, error) {

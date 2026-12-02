@@ -318,12 +318,14 @@
             </div>
             <button id="close-service-releases" class="button button-quiet" type="button">Back to catalog</button>
           </div>
-          <p class="muted">Record the full commit and immutable image digest reported by your build. Launchpad stores these references; it does not build, publish, verify that they exist, or deploy the image.</p>
+          <p class="muted">Record the full commit for every linked repository and the immutable image digest reported by your build. Existing releases are kept as unattributed records. Launchpad stores these references; it does not build, publish, verify that they exist, or deploy the image.</p>
           <form id="release-form" class="release-form">
-            <div class="field">
+            <div id="release-legacy-source-field" class="field">
               <label for="release-source-commit">Full source commit</label>
               <input id="release-source-commit" name="source_commit" type="text" minlength="40" maxlength="64" pattern="([a-fA-F0-9]{40}|[a-fA-F0-9]{64})" autocomplete="off" placeholder="40 or 64 character commit hash" required>
             </div>
+            <div id="release-source-fields" class="release-source-fields"></div>
+            <p id="release-source-help" class="release-source-help" hidden></p>
             <div class="field">
               <label for="release-image-digest">Image digest</label>
               <input id="release-image-digest" name="image_digest" type="text" pattern="sha256:[a-f0-9]{64}" autocomplete="off" placeholder="sha256:…" required>
@@ -332,7 +334,7 @@
           </form>
           <div class="table-wrap team-table">
             <table>
-              <thead><tr><th>Source commit</th><th>Image digest</th><th>Recorded by</th><th>Recorded</th></tr></thead>
+              <thead><tr><th>Source revisions</th><th>Image digest</th><th>Recorded by</th><th>Recorded</th></tr></thead>
               <tbody id="release-rows"></tbody>
             </table>
           </div>

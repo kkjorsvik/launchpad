@@ -27,7 +27,7 @@ type UserManagement interface {
 	CreateProject(context.Context, domain.UserID, domain.OrganizationID, string, string) (domain.Project, error)
 	CreateService(context.Context, domain.UserID, domain.OrganizationID, domain.TeamID, *domain.ProjectID, []domain.EnvironmentID, string, string) (domain.Service, error)
 	ListServiceReleases(context.Context, domain.OrganizationID, domain.ServiceID) ([]domain.Release, error)
-	CreateRelease(context.Context, domain.UserID, domain.OrganizationID, domain.ServiceID, string, string) (domain.Release, error)
+	CreateRelease(context.Context, domain.UserID, domain.OrganizationID, domain.ServiceID, string, []domain.ReleaseSourceRegistration, string) (domain.Release, error)
 	ListDeploymentRequests(context.Context, domain.OrganizationID, domain.ServiceID) ([]domain.DeploymentRequestSummary, error)
 	CreateDeploymentRequest(context.Context, domain.UserID, domain.OrganizationID, domain.ServiceID, domain.EnvironmentID, domain.ReleaseID, string) (domain.DeploymentRequest, bool, error)
 	CreateApproval(context.Context, domain.UserID, domain.OrganizationID, domain.DeploymentRequestID, domain.ApprovalDecision) (domain.Approval, error)

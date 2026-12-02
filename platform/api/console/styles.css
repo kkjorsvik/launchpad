@@ -117,6 +117,11 @@ input:focus, select:focus, textarea:focus { border-color: #84a5ff; box-shadow: 0
 .team-member-form { display: grid; grid-template-columns: minmax(220px, 1fr) minmax(150px, .7fr) auto; align-items: end; gap: 14px; margin: 22px 0 8px; }
 .environment-grant-form { display: grid; grid-template-columns: minmax(150px, .7fr) minmax(220px, 1fr) minmax(180px, .9fr) auto; align-items: end; gap: 14px; margin: 22px 0 8px; }
 .release-form { display: grid; grid-template-columns: minmax(240px, 1fr) minmax(280px, 1fr) auto; align-items: end; gap: 14px; margin: 22px 0 8px; }
+.release-source-fields { display: grid; grid-column: 1 / -1; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 14px; }
+.release-source-help { grid-column: 1 / -1; margin: 0; color: var(--muted); font-size: 12px; }
+.release-source-list { display: grid; gap: 5px; margin: 0; padding-left: 18px; }
+.release-source-list span, .release-source-list code { display: block; overflow-wrap: anywhere; }
+.release-source-list code { margin-top: 2px; font-size: 11px; }
 .deployment-request-form { display: grid; grid-template-columns: minmax(220px, 1fr) minmax(220px, 1fr) auto; align-items: end; gap: 14px; margin: 18px 0 8px; }
 .job-history { min-width: 120px; }
 .job-history summary { color: var(--blue); cursor: pointer; font-size: 12px; font-weight: 650; }

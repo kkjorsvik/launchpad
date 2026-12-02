@@ -31,7 +31,8 @@ fields and filters are not authorization.
 | Environment | Centrally managed deployment destination with its own grants and approval policy. |
 | EnvironmentGrant | Grants one environment capability to one user or one team. |
 | ServiceEnvironment | Explicit record connecting a service to an environment it may target; the connection alone is not a user grant. |
-| Release | Immutable source commit and artifact identity, including image digest; belongs to a service. |
+| Release | Immutable service artifact identity, including image digest; belongs to a service and has one or more ReleaseSource records when repository-attributed. |
+| ReleaseSource | Snapshot of one linked repository, source directory, and commit included in a release. |
 | DeploymentRequest | User's intent to deploy a specific release to a specific service and environment. |
 | Approval | A single decision record for the exact deployment request, release, service, and environment; records approver and time. |
 | Job | Durable execution record for a request, with state, retries, idempotency key, and timestamps. |
@@ -48,7 +49,7 @@ Organization ──< OrganizationMembership >── User
 
 Team ──< Service >── Project (optional)
 Service ──< ServiceRepository >── Repository
-Service ──< Release
+Service ──< Release ──< ReleaseSource >── Repository
 Service ──< ServiceEnvironment >── Environment
 Environment ──< EnvironmentGrant >── User or Team
 
@@ -63,6 +64,11 @@ The request captures what was asked for, the job captures work lifecycle and
 recovery, and the deployment captures the attempted/resulting release in the
 environment. These are separate records so retries, cancellation, and failures do
 not overwrite the user's intent or immutable release identity.
+
+Existing releases retain their original single commit and have no ReleaseSource
+rows; they are shown as unattributed. New releases for a service with linked
+repositories snapshot one commit per service-repository link. The snapshot keeps
+its repository and directory identity after that link is later removed.
 
 ## Identity and authorization requirements
 

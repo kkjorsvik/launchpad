@@ -333,11 +333,61 @@ function renderReleases(releases) {
   const usersByID = new Map(organizationUsers.map((user) => [user.id, user]));
   for (const release of releases) {
     const row = document.createElement("tr");
-    row.append(createCell(release.source_commit));
+    const sourcesCell = document.createElement("td");
+    if (Array.isArray(release.sources) && release.sources.length > 0) {
+      const list = document.createElement("ul");
+      list.className = "release-source-list";
+      for (const source of release.sources) {
+        const item = document.createElement("li");
+        const repository = document.createElement("span");
+        repository.textContent = `${source.repository_url} · ${source.source_path}`;
+        const commit = document.createElement("code");
+        commit.textContent = source.commit;
+        item.append(repository, commit);
+        list.append(item);
+      }
+      sourcesCell.append(list);
+    } else {
+      sourcesCell.textContent = `Unattributed · ${release.source_commit || "commit unavailable"}`;
+    }
+    row.append(sourcesCell);
     row.append(createCell(release.image_digest));
     row.append(createCell(usersByID.get(release.created_by)?.email || release.created_by));
     row.append(createCell(formatDate(release.created_at)));
     body.append(row);
+  }
+}
+
+function renderReleaseSourceFields(repositories) {
+  const fields = byId("release-source-fields");
+  const legacy = byId("release-legacy-source-field");
+  const help = byId("release-source-help");
+  fields.replaceChildren();
+  legacy.hidden = repositories.length !== 0;
+  byId("release-source-commit").required = repositories.length === 0;
+  help.hidden = repositories.length === 0;
+  help.textContent = repositories.length === 0
+    ? ""
+    : "Enter one full commit hash for each linked repository and source directory.";
+  for (const repository of repositories) {
+    const field = document.createElement("div");
+    field.className = "field";
+    const label = document.createElement("label");
+    const input = document.createElement("input");
+    input.type = "text";
+    input.minLength = 40;
+    input.maxLength = 64;
+    input.pattern = "([a-fA-F0-9]{40}|[a-fA-F0-9]{64})";
+    input.autocomplete = "off";
+    input.required = true;
+    input.placeholder = "40 or 64 character commit hash";
+    input.dataset.serviceRepositoryId = repository.id;
+    const inputID = `release-source-${repository.id}`;
+    input.id = inputID;
+    label.htmlFor = inputID;
+    label.textContent = `${repository.repository_url} · ${repository.source_path}`;
+    field.append(label, input);
+    fields.append(field);
   }
 }
 
@@ -464,13 +514,17 @@ async function openServiceReleases(service, preserveNotice = false) {
   byId("service-release-detail").hidden = false;
   if (!preserveNotice) showNotice("");
   try {
-    const [releasesResult, requestsResult] = await Promise.all([
+    const [releasesResult, requestsResult, repositoriesResult] = await Promise.all([
       api(`/v1/services/${encodeURIComponent(service.id)}/releases`),
       api(`/v1/services/${encodeURIComponent(service.id)}/deployment-requests`),
+      api(`/v1/services/${encodeURIComponent(service.id)}/repositories`),
     ]);
     const releases = Array.isArray(releasesResult) ? releasesResult : [];
     const requests = Array.isArray(requestsResult) ? requestsResult : [];
+    const repositories = Array.isArray(repositoriesResult) ? repositoriesResult : [];
+    selectedService.repositories = repositories;
     selectedService.releases = releases;
+    renderReleaseSourceFields(repositories);
     renderReleases(Array.isArray(releases) ? releases : []);
     renderDeploymentRequestOptions(service, releases);
     renderDeploymentRequests(requests);
@@ -614,14 +668,22 @@ async function createRelease(event) {
     await api(`/v1/services/${encodeURIComponent(selectedService.id)}/releases`, {
       method: "POST",
       body: JSON.stringify({
-        source_commit: byId("release-source-commit").value.trim(),
+        ...(selectedService.repositories.length === 0
+          ? { source_commit: byId("release-source-commit").value.trim() }
+          : { sources: [...byId("release-source-fields").querySelectorAll("input")].map((input) => ({
+            service_repository_id: input.dataset.serviceRepositoryId,
+            commit: input.value.trim(),
+          })) }),
         image_digest: byId("release-image-digest").value.trim(),
       }),
     });
     form.reset();
     if (await openServiceReleases(selectedService, true)) showNotice("Release reference recorded. No image was built or deployed.", "success");
   } catch (error) {
-    showNotice(`Could not record release: ${error.message}`, "error");
+    const message = error.message === "invalid_release_sources"
+      ? "Enter one commit for every repository linked to this service."
+      : error.message;
+    showNotice(`Could not record release: ${message}`, "error");
   } finally {
     submit.disabled = false;
   }

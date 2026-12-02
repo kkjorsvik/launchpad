@@ -32,7 +32,7 @@ type ManagementRepository interface {
 	LinkServiceRepository(context.Context, domain.UserID, domain.OrganizationID, domain.ServiceID, string, string) (domain.ServiceRepository, error)
 	UnlinkServiceRepository(context.Context, domain.UserID, domain.OrganizationID, domain.ServiceID, domain.ServiceRepositoryID) error
 	ListServiceReleases(context.Context, domain.OrganizationID, domain.ServiceID) ([]domain.Release, error)
-	CreateRelease(context.Context, domain.UserID, domain.OrganizationID, domain.ServiceID, string, string) (domain.Release, error)
+	CreateRelease(context.Context, domain.UserID, domain.OrganizationID, domain.ServiceID, string, []domain.ReleaseSourceRegistration, string) (domain.Release, error)
 	ListDeploymentRequests(context.Context, domain.OrganizationID, domain.ServiceID) ([]domain.DeploymentRequestSummary, error)
 	CreateDeploymentRequest(context.Context, domain.UserID, domain.OrganizationID, domain.ServiceID, domain.EnvironmentID, domain.ReleaseID, string) (domain.DeploymentRequest, bool, error)
 	CreateApproval(context.Context, domain.UserID, domain.OrganizationID, domain.DeploymentRequestID, domain.ApprovalDecision) (domain.Approval, error)
@@ -83,12 +83,22 @@ type serviceResponse struct {
 }
 
 type releaseResponse struct {
-	ID           domain.ReleaseID `json:"id"`
-	ServiceID    domain.ServiceID `json:"service_id"`
-	SourceCommit string           `json:"source_commit"`
-	ImageDigest  string           `json:"image_digest"`
-	CreatedBy    domain.UserID    `json:"created_by"`
-	CreatedAt    string           `json:"created_at"`
+	ID           domain.ReleaseID        `json:"id"`
+	ServiceID    domain.ServiceID        `json:"service_id"`
+	SourceCommit string                  `json:"source_commit,omitempty"`
+	Sources      []releaseSourceResponse `json:"sources"`
+	ImageDigest  string                  `json:"image_digest"`
+	CreatedBy    domain.UserID           `json:"created_by"`
+	CreatedAt    string                  `json:"created_at"`
+}
+
+type releaseSourceResponse struct {
+	ID                  domain.ReleaseSourceID     `json:"id"`
+	ServiceRepositoryID domain.ServiceRepositoryID `json:"service_repository_id"`
+	RepositoryID        domain.RepositoryID        `json:"repository_id"`
+	RepositoryURL       string                     `json:"repository_url"`
+	SourcePath          string                     `json:"source_path"`
+	Commit              string                     `json:"commit"`
 }
 
 type serviceRepositoryResponse struct {
@@ -587,19 +597,49 @@ func (h *Handler) createRelease(w http.ResponseWriter, r *http.Request) {
 	}
 	var input struct {
 		SourceCommit string `json:"source_commit"`
-		ImageDigest  string `json:"image_digest"`
+		Sources      []struct {
+			ServiceRepositoryID domain.ServiceRepositoryID `json:"service_repository_id"`
+			Commit              string                     `json:"commit"`
+		} `json:"sources"`
+		ImageDigest string `json:"image_digest"`
 	}
 	if !decodeJSONBody(w, r, &input) {
 		return
 	}
 	input.SourceCommit = strings.ToLower(strings.TrimSpace(input.SourceCommit))
 	input.ImageDigest = strings.TrimSpace(input.ImageDigest)
-	if domain.ValidateReleaseArtifact(input.SourceCommit, input.ImageDigest) != nil {
+	if domain.ValidateImageDigest(input.ImageDigest) != nil {
 		writeError(w, http.StatusBadRequest, "invalid_release")
 		return
 	}
+	registrations := make([]domain.ReleaseSourceRegistration, 0, len(input.Sources))
+	if len(input.Sources) == 0 {
+		if domain.ValidateReleaseArtifact(input.SourceCommit, input.ImageDigest) != nil {
+			writeError(w, http.StatusBadRequest, "invalid_release")
+			return
+		}
+	} else {
+		if input.SourceCommit != "" {
+			writeError(w, http.StatusBadRequest, "invalid_release")
+			return
+		}
+		seen := make(map[domain.ServiceRepositoryID]struct{}, len(input.Sources))
+		for _, source := range input.Sources {
+			source.Commit = strings.ToLower(strings.TrimSpace(source.Commit))
+			if source.ServiceRepositoryID == "" || domain.ValidateReleaseSource(source.Commit) != nil {
+				writeError(w, http.StatusBadRequest, "invalid_release_sources")
+				return
+			}
+			if _, exists := seen[source.ServiceRepositoryID]; exists {
+				writeError(w, http.StatusBadRequest, "invalid_release_sources")
+				return
+			}
+			seen[source.ServiceRepositoryID] = struct{}{}
+			registrations = append(registrations, domain.ReleaseSourceRegistration{ServiceRepositoryID: source.ServiceRepositoryID, Commit: source.Commit})
+		}
+	}
 	release, err := h.management.CreateRelease(r.Context(), principal.UserID, h.organizationID,
-		serviceID, input.SourceCommit, input.ImageDigest)
+		serviceID, input.SourceCommit, registrations, input.ImageDigest)
 	if err != nil {
 		writeManagementError(w, err)
 		return
@@ -859,7 +899,12 @@ func formatEnvironmentGrant(grant domain.EnvironmentGrant) environmentGrantRespo
 }
 
 func formatRelease(release domain.Release) releaseResponse {
-	return releaseResponse{ID: release.ID, ServiceID: release.ServiceID, SourceCommit: release.SourceCommit,
+	sources := make([]releaseSourceResponse, 0, len(release.Sources))
+	for _, source := range release.Sources {
+		sources = append(sources, releaseSourceResponse{ID: source.ID, ServiceRepositoryID: source.ServiceRepositoryID,
+			RepositoryID: source.RepositoryID, RepositoryURL: source.RepositoryURL, SourcePath: source.SourcePath, Commit: source.Commit})
+	}
+	return releaseResponse{ID: release.ID, ServiceID: release.ServiceID, SourceCommit: release.SourceCommit, Sources: sources,
 		ImageDigest: release.ImageDigest, CreatedBy: release.CreatedBy,
 		CreatedAt: release.CreatedAt.UTC().Format(time.RFC3339Nano)}
 }
@@ -975,6 +1020,10 @@ func writeManagementError(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusConflict, "conflict")
 	case errors.Is(err, domain.ErrInvalidInvitation):
 		writeError(w, http.StatusBadRequest, "invalid_invitation")
+	case errors.Is(err, domain.ErrInvalidReleaseSources):
+		writeError(w, http.StatusBadRequest, "invalid_release_sources")
+	case errors.Is(err, domain.ErrInvalidReleaseArtifact):
+		writeError(w, http.StatusBadRequest, "invalid_release")
 	default:
 		writeError(w, http.StatusInternalServerError, "internal_error")
 	}

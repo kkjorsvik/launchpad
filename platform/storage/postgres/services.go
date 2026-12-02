@@ -109,15 +109,30 @@ func (store *Store) ListServiceReleases(ctx context.Context, organizationID doma
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("read service releases: %w", err)
 	}
+	rows.Close()
+	for index := range releases {
+		sources, err := loadReleaseSources(ctx, tx, organizationID, serviceID, releases[index].ID)
+		if err != nil {
+			return nil, fmt.Errorf("load service release sources: %w", err)
+		}
+		releases[index].Sources = sources
+	}
 	if err := tx.Commit(ctx); err != nil {
 		return nil, fmt.Errorf("finish service release listing: %w", err)
 	}
 	return releases, nil
 }
 
-func (store *Store) CreateRelease(ctx context.Context, actorID domain.UserID, organizationID domain.OrganizationID, serviceID domain.ServiceID, sourceCommit, imageDigest string) (domain.Release, error) {
+func (store *Store) CreateRelease(ctx context.Context, actorID domain.UserID, organizationID domain.OrganizationID, serviceID domain.ServiceID, sourceCommit string, registrations []domain.ReleaseSourceRegistration, imageDigest string) (domain.Release, error) {
 	sourceCommit, imageDigest = strings.ToLower(strings.TrimSpace(sourceCommit)), strings.TrimSpace(imageDigest)
-	if domain.ValidateReleaseArtifact(sourceCommit, imageDigest) != nil {
+	for index := range registrations {
+		registrations[index].Commit = strings.ToLower(strings.TrimSpace(registrations[index].Commit))
+		if registrations[index].ServiceRepositoryID == "" || domain.ValidateReleaseSource(registrations[index].Commit) != nil {
+			return domain.Release{}, domain.ErrInvalidReleaseSources
+		}
+	}
+	if domain.ValidateImageDigest(imageDigest) != nil || (len(registrations) == 0 && domain.ValidateReleaseArtifact(sourceCommit, imageDigest) != nil) ||
+		(len(registrations) > 0 && sourceCommit != "") {
 		return domain.Release{}, domain.ErrInvalidReleaseArtifact
 	}
 	tx, err := store.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.Serializable})
@@ -135,23 +150,74 @@ func (store *Store) CreateRelease(ctx context.Context, actorID domain.UserID, or
 	if err := requireServiceRegistrar(ctx, tx, actorID, organizationID, owningTeamID); err != nil {
 		return domain.Release{}, err
 	}
+	links, err := loadServiceRepositorySources(ctx, tx, organizationID, serviceID)
+	if err != nil {
+		return domain.Release{}, err
+	}
+	sources := make([]domain.ReleaseSource, 0, len(registrations))
+	if len(registrations) == 0 {
+		if len(links) != 0 {
+			return domain.Release{}, domain.ErrInvalidReleaseSources
+		}
+	} else {
+		if len(registrations) != len(links) {
+			return domain.Release{}, domain.ErrInvalidReleaseSources
+		}
+		byLinkID := make(map[domain.ServiceRepositoryID]string, len(registrations))
+		for _, registration := range registrations {
+			if _, exists := byLinkID[registration.ServiceRepositoryID]; exists {
+				return domain.Release{}, domain.ErrInvalidReleaseSources
+			}
+			byLinkID[registration.ServiceRepositoryID] = registration.Commit
+		}
+		for _, source := range links {
+			commit, exists := byLinkID[source.ServiceRepositoryID]
+			if !exists {
+				return domain.Release{}, domain.ErrInvalidReleaseSources
+			}
+			source.Commit = commit
+			sources = append(sources, source)
+		}
+		sourceCommit = sources[0].Commit
+	}
+	fingerprint := releaseFingerprint(sourceCommit, sources, imageDigest)
 	var existingID domain.ReleaseID
-	if err := tx.QueryRow(ctx, `SELECT id FROM releases WHERE organization_id=$1 AND service_id=$2 AND source_commit=$3 AND image_digest=$4`,
-		organizationID, serviceID, sourceCommit, imageDigest).Scan(&existingID); err == nil {
+	if err := tx.QueryRow(ctx, `SELECT id FROM releases WHERE service_id=$1 AND source_fingerprint=$2`, serviceID, fingerprint).Scan(&existingID); err == nil {
 		return domain.Release{}, domain.ErrConflict
 	} else if !errors.Is(err, pgx.ErrNoRows) {
 		return domain.Release{}, fmt.Errorf("check duplicate release: %w", err)
+	}
+	if len(sources) == 0 {
+		if err := tx.QueryRow(ctx, `SELECT id FROM releases WHERE organization_id=$1 AND service_id=$2 AND source_commit=$3 AND image_digest=$4 AND source_fingerprint IS NULL`,
+			organizationID, serviceID, sourceCommit, imageDigest).Scan(&existingID); err == nil {
+			return domain.Release{}, domain.ErrConflict
+		} else if !errors.Is(err, pgx.ErrNoRows) {
+			return domain.Release{}, fmt.Errorf("check duplicate legacy release: %w", err)
+		}
 	}
 	id, err := newID("rel")
 	if err != nil {
 		return domain.Release{}, err
 	}
 	now := time.Now().UTC()
-	release := domain.Release{ID: domain.ReleaseID(id), ServiceID: serviceID, SourceCommit: sourceCommit,
+	release := domain.Release{ID: domain.ReleaseID(id), ServiceID: serviceID, SourceCommit: sourceCommit, Sources: sources,
 		ImageDigest: imageDigest, CreatedBy: actorID, CreatedAt: now}
-	if _, err := tx.Exec(ctx, `INSERT INTO releases(id, organization_id, service_id, source_commit, image_digest, created_by, created_at)
-		VALUES ($1,$2,$3,$4,$5,$6,$7)`, release.ID, organizationID, serviceID, sourceCommit, imageDigest, actorID, now); err != nil {
+	if _, err := tx.Exec(ctx, `INSERT INTO releases(id, organization_id, service_id, source_commit, image_digest, created_by, created_at, source_fingerprint)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`, release.ID, organizationID, serviceID, sourceCommit, imageDigest, actorID, now, fingerprint); err != nil {
 		return domain.Release{}, translateConstraintError(err)
+	}
+	for index := range release.Sources {
+		sourceID, err := newID("relsrc")
+		if err != nil {
+			return domain.Release{}, err
+		}
+		release.Sources[index].ID = domain.ReleaseSourceID(sourceID)
+		source := release.Sources[index]
+		if _, err := tx.Exec(ctx, `INSERT INTO release_sources(id, organization_id, service_id, release_id, service_repository_id, repository_id, source_path, source_commit)
+			VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`, sourceID, organizationID, serviceID, release.ID, source.ServiceRepositoryID,
+			source.RepositoryID, source.SourcePath, source.Commit); err != nil {
+			return domain.Release{}, translateConstraintError(err)
+		}
 	}
 	if err := insertAudit(ctx, tx, organizationID, actorID, "release.create", "release", string(release.ID), now); err != nil {
 		return domain.Release{}, err

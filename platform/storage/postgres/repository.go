@@ -234,13 +234,18 @@ func (store *Store) LoadDeploymentRequest(ctx context.Context, id domain.Deploym
 
 func (store *Store) LoadRelease(ctx context.Context, id domain.ReleaseID) (domain.Release, error) {
 	var release domain.Release
-	err := store.pool.QueryRow(ctx, `SELECT id, service_id, source_commit, image_digest, created_by, created_at FROM releases WHERE id=$1`, id).
-		Scan(&release.ID, &release.ServiceID, &release.SourceCommit, &release.ImageDigest, &release.CreatedBy, &release.CreatedAt)
+	var organizationID domain.OrganizationID
+	err := store.pool.QueryRow(ctx, `SELECT id, organization_id, service_id, source_commit, image_digest, created_by, created_at FROM releases WHERE id=$1`, id).
+		Scan(&release.ID, &organizationID, &release.ServiceID, &release.SourceCommit, &release.ImageDigest, &release.CreatedBy, &release.CreatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return domain.Release{}, domain.ErrNotFound
 	}
 	if err != nil {
 		return domain.Release{}, fmt.Errorf("load release: %w", err)
+	}
+	release.Sources, err = loadReleaseSources(ctx, store.pool, organizationID, release.ServiceID, release.ID)
+	if err != nil {
+		return domain.Release{}, fmt.Errorf("load release sources: %w", err)
 	}
 	return release, nil
 }

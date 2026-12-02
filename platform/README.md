@@ -161,10 +161,18 @@ audited, and may reuse one repository across services. The current release
 record remains service-scoped and is not yet expanded to record multiple source
 commits. Linking does not connect to a source provider, read code, or build.
 `POST /v1/services/{serviceID}/releases` accepts a full 40- or 64-character
-source commit hash and an immutable `sha256:<64 lowercase hex>` image digest.
-It records artifact metadata only; Launchpad does not verify that the commit or
-image exists, build or publish an image, or start a deployment. The same
-commit/digest pair cannot be recorded twice for one service.
+`source_commit` and an immutable `sha256:<64 lowercase hex>` image digest when
+the service has no linked repositories. When repositories are linked, it
+accepts `sources`, an array with one `service_repository_id` and full
+40- or 64-character `commit` per currently linked repository; `source_commit`
+must be omitted in that form. The API checks that the submitted entries exactly
+match the service's linked repositories. Each release snapshots the repository
+URL, source directory, and commit. The existing `source_commit` response field
+remains the first commit for compatibility with older worker clients. Existing
+releases are not backfilled and remain unattributed. The API records metadata
+only; it does not verify that commits or images exist, build or publish an
+image, or start a deployment. An identical source set and image digest cannot
+be recorded twice for one service.
 `POST /v1/services/{serviceID}/deployment-requests` accepts `release_id` and
 `environment_id`, and requires an `Idempotency-Key` header containing 1 to 128
 characters. Repeating the same key and payload returns the original request; a
@@ -174,8 +182,8 @@ active explicit deployment request grant. The request is persisted and audited.
 If approval is not required, Launchpad also records one `queued` job in the same
 transaction. Requests needing approval receive a queued job only after approval.
 The local validation-only worker can claim a job, validate its immutable release
-metadata, and record that cloud execution is disabled; it does not perform cloud
-actions.
+metadata (including every linked repository commit), and record that cloud
+execution is disabled; it does not perform cloud actions.
 `POST /v1/deployment-requests/{requestID}/approval` accepts `{"decision":"approved"}`
 or `{"decision":"rejected"}`. It records one immutable decision after checking
 the approver grant and environment policy. A rejected request cannot be changed;

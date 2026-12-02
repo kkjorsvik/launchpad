@@ -25,6 +25,7 @@ type claimedJobResponse struct {
 	EnvironmentID  domain.EnvironmentID       `json:"environment_id"`
 	ReleaseID      domain.ReleaseID           `json:"release_id"`
 	SourceCommit   string                     `json:"source_commit"`
+	Sources        []releaseSourceResponse    `json:"sources"`
 	ImageDigest    string                     `json:"image_digest"`
 }
 
@@ -60,11 +61,16 @@ func (h *Handler) claimDeploymentJob(w http.ResponseWriter, r *http.Request) {
 		writeWorkerError(w, err)
 		return
 	}
+	sources := make([]releaseSourceResponse, 0, len(lease.Release.Sources))
+	for _, source := range lease.Release.Sources {
+		sources = append(sources, releaseSourceResponse{ServiceRepositoryID: source.ServiceRepositoryID,
+			RepositoryID: source.RepositoryID, RepositoryURL: source.RepositoryURL, SourcePath: source.SourcePath, Commit: source.Commit})
+	}
 	writeJSON(w, http.StatusOK, claimedJobResponse{ID: lease.Job.ID, RequestID: lease.Request.ID,
 		Attempt: lease.Job.AttemptCount, LeaseToken: lease.LeaseToken,
 		LeaseExpiresAt: lease.LeaseExpiresAt.UTC().Format(time.RFC3339Nano), ServiceID: lease.Request.ServiceID,
 		EnvironmentID: lease.Request.EnvironmentID, ReleaseID: lease.Request.ReleaseID,
-		SourceCommit: lease.Release.SourceCommit, ImageDigest: lease.Release.ImageDigest})
+		SourceCommit: lease.Release.SourceCommit, Sources: sources, ImageDigest: lease.Release.ImageDigest})
 }
 
 func (h *Handler) heartbeatDeploymentJob(w http.ResponseWriter, r *http.Request) {
