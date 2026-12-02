@@ -6,6 +6,43 @@ environment, environment-grant, and invitation management. It also records
 deployment requests and approvals, exposes a local validation-only worker, and
 shows deployment attempt history. Cloud deployment remains disabled.
 
+## PostgreSQL integration tests
+
+The PostgreSQL integration tests are separate from `go test ./...` and run
+against PostgreSQL 17. From the repository root, run:
+
+```sh
+./platform/scripts/test-postgres-integration.sh
+```
+
+The script starts a temporary container with a unique database, role, password,
+and loopback-only random port, waits for readiness, runs the tagged storage
+tests, then removes the container. It has no persistent volume and does not
+read `.env`, Compose state, or `LAUNCHPAD_DATABASE_URL`. Each test also uses a
+fresh schema and rejects non-loopback or non-harness connection settings. The
+script needs Docker or a Docker-compatible Podman CLI and access to the
+`postgres:17-alpine` image. CI runs the same script in its own integration job.
+Ordinary tests remain available without a container:
+
+```sh
+cd platform
+go test ./...
+go test -race ./...
+```
+
+Do not set `LAUNCHPAD_TEST_DATABASE_URL` to the development or production
+database. The tagged test command requires that variable and is intended to be
+invoked through the disposable-container script.
+
+Add database integration tests to `storage/postgres/integration_test.go` with
+the `integration` build tag. Use `integrationStore(t)` for a new schema per
+test, create explicit fixtures, and do not depend on test ordering. The runner
+executes these tests with Go's race detector, including the concurrent
+migration case. The race detector covers Go memory access, not PostgreSQL
+server internals; the database concurrency assertions check the actual server
+behavior. The test image tag pins the PostgreSQL major version, not its patch
+release.
+
 ## Local setup
 
 1. Copy `.env.example` to `.env`. Replace the local database password and the
