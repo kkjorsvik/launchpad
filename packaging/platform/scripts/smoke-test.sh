@@ -203,10 +203,13 @@ a_postgres_cannot_reach_internet() {
   [[ "$rc" -eq 1 ]] # 1 = network failure; 126/127/0 would mean the probe itself is invalid or egress exists
 }
 a_migrations_current() {
-  local latest count max rows
-  latest="$(ls "$repo/platform/storage/postgres/migrations" | sed -n 's/^0*\([0-9][0-9]*\)_.*\.sql$/\1/p' | sort -n | tail -1)"
-  count="$(ls "$repo/platform/storage/postgres/migrations"/*.sql | wc -l)"
-  [[ -n "$latest" && "$latest" -ge 11 ]] || return 1 # the suite must cover migration 000011
+  local files latest count rows
+  files=("$repo"/platform/storage/postgres/migrations/*.sql)
+  [[ -e "${files[0]}" ]] || return 1
+  count="${#files[@]}"
+  latest="$(basename "${files[$((count - 1))]}")" # glob order is lexical: the last file is the newest
+  latest="$((10#${latest%%_*}))"
+  [[ "$latest" -ge 11 ]] || return 1 # the suite must cover migration 000011
   rows="$(psql_live "SELECT count(*) || ' ' || max(version) FROM schema_migrations")" || return 1
   [[ "$rows" == "$count $latest" ]]
 }

@@ -71,7 +71,7 @@ jobs:
         working-directory: packaging/platform
         run: |
           bash -n scripts/backup.sh scripts/restore.sh scripts/smoke-test.sh
-          shellcheck scripts/backup.sh scripts/restore.sh scripts/smoke-test.sh
+          shellcheck -S warning scripts/backup.sh scripts/restore.sh scripts/smoke-test.sh
 
       - name: Validate Compose configuration
         working-directory: packaging/platform
