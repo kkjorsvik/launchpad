@@ -13,6 +13,7 @@ let catalogSort = { key: "name", direction: "asc" };
 let selectedTeam = null;
 let selectedEnvironment = null;
 let selectedService = null;
+let selectedRepositoryService = null;
 let deploymentIdempotencyKey = newDeploymentIdempotencyKey();
 let activeConsolePage = "overview";
 
@@ -291,6 +292,12 @@ function renderServices(services, teams, projects, environments) {
     releases.textContent = "Releases";
     releases.addEventListener("click", () => openServiceReleases(service));
     actions.append(releases);
+    const repositories = document.createElement("button");
+    repositories.className = "button button-small button-manage";
+    repositories.type = "button";
+    repositories.textContent = "Repositories";
+    repositories.addEventListener("click", () => openServiceRepositories(service));
+    actions.append(repositories);
     row.append(actions);
     body.append(row);
   }
@@ -452,6 +459,7 @@ async function openServiceReleases(service, preserveNotice = false) {
   if (selectedService?.id !== service.id) deploymentIdempotencyKey = newDeploymentIdempotencyKey();
   selectedService = service;
   selectedService.releases = [];
+  byId("service-repository-detail").hidden = true;
   byId("selected-service-name").textContent = `${service.name} releases`;
   byId("service-release-detail").hidden = false;
   if (!preserveNotice) showNotice("");
@@ -471,6 +479,83 @@ async function openServiceReleases(service, preserveNotice = false) {
   } catch (error) {
     showNotice(`Could not load ${service.name} releases: ${error.message}`, "error");
     return false;
+  }
+}
+
+function renderServiceRepositories(links) {
+  const body = byId("service-repository-rows");
+  body.replaceChildren();
+  byId("service-repositories-empty").hidden = links.length !== 0;
+  for (const link of links) {
+    const row = document.createElement("tr");
+    const urlCell = document.createElement("td");
+    const anchor = document.createElement("a");
+    anchor.href = link.repository_url;
+    anchor.textContent = link.repository_url;
+    anchor.target = "_blank";
+    anchor.rel = "noopener noreferrer";
+    urlCell.append(anchor);
+    row.append(urlCell, createCell(link.source_path));
+    const actionCell = document.createElement("td");
+    const unlink = document.createElement("button");
+    unlink.className = "button button-small button-manage";
+    unlink.type = "button";
+    unlink.textContent = "Unlink";
+    unlink.addEventListener("click", () => unlinkServiceRepository(link, unlink));
+    actionCell.append(unlink);
+    row.append(actionCell);
+    body.append(row);
+  }
+}
+
+async function openServiceRepositories(service, preserveNotice = false) {
+  selectedRepositoryService = service;
+  byId("service-release-detail").hidden = true;
+  byId("selected-repository-service-name").textContent = `${service.name} repositories`;
+  byId("service-repository-detail").hidden = false;
+  if (!preserveNotice) showNotice("");
+  try {
+    const links = await api(`/v1/services/${encodeURIComponent(service.id)}/repositories`);
+    renderServiceRepositories(Array.isArray(links) ? links : []);
+    byId("service-repository-detail").scrollIntoView({ behavior: "smooth", block: "start" });
+    return true;
+  } catch (error) {
+    showNotice(`Could not load ${service.name} repositories: ${error.message}`, "error");
+    return false;
+  }
+}
+
+async function createServiceRepository(event) {
+  event.preventDefault();
+  if (!selectedRepositoryService) return;
+  const form = byId("service-repository-form");
+  const submit = form.querySelector("button[type=submit]");
+  submit.disabled = true;
+  try {
+    await api(`/v1/services/${encodeURIComponent(selectedRepositoryService.id)}/repositories`, {
+      method: "POST",
+      body: JSON.stringify({
+        repository_url: byId("repository-url").value.trim(),
+        source_path: byId("repository-source-path").value.trim(),
+      }),
+    });
+    form.reset();
+    if (await openServiceRepositories(selectedRepositoryService, true)) showNotice("Repository linked to service.", "success");
+  } catch (error) {
+    showNotice(`Could not link repository: ${error.message}`, "error");
+  } finally {
+    submit.disabled = false;
+  }
+}
+
+async function unlinkServiceRepository(link, button) {
+  button.disabled = true;
+  try {
+    await api(`/v1/services/${encodeURIComponent(selectedRepositoryService.id)}/repositories/${encodeURIComponent(link.id)}`, { method: "DELETE" });
+    if (await openServiceRepositories(selectedRepositoryService, true)) showNotice("Repository unlinked from service.", "success");
+  } catch (error) {
+    showNotice(`Could not unlink repository: ${error.message}`, "error");
+    button.disabled = false;
   }
 }
 
@@ -1077,12 +1162,14 @@ byId("service-rows").closest("table").querySelector("thead").addEventListener("c
 byId("environment-form").addEventListener("submit", createEnvironment);
 byId("environment-grant-form").addEventListener("submit", addEnvironmentGrant);
 byId("release-form").addEventListener("submit", createRelease);
+byId("service-repository-form").addEventListener("submit", createServiceRepository);
 byId("deployment-request-form").addEventListener("submit", createDeploymentRequest);
 byId("grant-principal-kind").addEventListener("change", renderGrantPrincipalOptions);
 byId("team-member-form").addEventListener("submit", addTeamMember);
 byId("close-team-detail").addEventListener("click", () => { byId("team-detail").hidden = true; });
 byId("close-environment-grants").addEventListener("click", () => { byId("environment-grant-detail").hidden = true; });
 byId("close-service-releases").addEventListener("click", () => { byId("service-release-detail").hidden = true; });
+byId("close-service-repositories").addEventListener("click", () => { byId("service-repository-detail").hidden = true; });
 byId("accept-form").addEventListener("submit", acceptInvitation);
 byId("copy-token").addEventListener("click", copyToken);
 byId("sign-out").addEventListener("click", signOut);

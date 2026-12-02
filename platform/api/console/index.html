@@ -365,6 +365,35 @@
           <p id="deployment-requests-empty" class="empty-state" hidden>No deployment requests for this service.</p>
         </section>
 
+        <section id="service-repository-detail" class="panel section-panel" data-console-page="catalog" hidden>
+          <div class="panel-heading">
+            <div>
+              <p class="eyebrow">Source repositories</p>
+              <h2 id="selected-repository-service-name">Service repositories</h2>
+            </div>
+            <button id="close-service-repositories" class="button button-quiet" type="button">Close</button>
+          </div>
+          <p class="muted">Link one or more HTTPS repositories to this service. Use the source directory when a repository contains multiple services. Launchpad stores these links only; it does not read source code, connect to a provider, or start builds.</p>
+          <form id="service-repository-form" class="invite-form">
+            <div class="field">
+              <label for="repository-url">HTTPS repository URL</label>
+              <input id="repository-url" name="repository_url" type="url" placeholder="https://github.com/example/platform-api" required>
+            </div>
+            <div class="field">
+              <label for="repository-source-path">Source directory (optional)</label>
+              <input id="repository-source-path" name="source_path" maxlength="512" placeholder=". for repository root">
+            </div>
+            <button class="button button-primary invite-submit" type="submit">Link repository</button>
+          </form>
+          <div class="table-wrap team-table">
+            <table>
+              <thead><tr><th>Repository</th><th>Source directory</th><th></th></tr></thead>
+              <tbody id="service-repository-rows"></tbody>
+            </table>
+          </div>
+          <p id="service-repositories-empty" class="empty-state" hidden>No repositories linked to this service yet.</p>
+        </section>
+
         <section class="panel section-panel" data-console-page="delivery">
           <div class="panel-heading">
             <div>
