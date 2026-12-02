@@ -314,6 +314,13 @@ func (h *Handler) listTeams(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	// Only an active user with exactly one active membership in the active
+	// organization may list teams; anyone else sees nothing.
+	role, active := activeOrganizationRole(snapshot)
+	if !active {
+		writeJSON(w, http.StatusOK, []teamResponse{})
+		return
+	}
 	teams, err := h.management.ListTeams(r.Context(), principal.UserID, h.organizationID)
 	if err != nil {
 		writeManagementError(w, err)
@@ -321,7 +328,7 @@ func (h *Handler) listTeams(w http.ResponseWriter, r *http.Request) {
 	}
 	visible := make([]teamResponse, 0, len(teams))
 	for _, team := range teams {
-		if snapshot.OrganizationMemberships[0].Role != domain.OrganizationAdmin && !hasActiveTeamMembership(snapshot, team.ID) {
+		if role != domain.OrganizationAdmin && !hasActiveTeamMembership(snapshot, team.ID) {
 			continue
 		}
 		visible = append(visible, teamResponse{ID: team.ID, Slug: team.Slug, Name: team.Name})
@@ -339,6 +346,11 @@ func (h *Handler) createTeam(w http.ResponseWriter, r *http.Request) {
 		Name string `json:"name"`
 	}
 	if !decodeJSONBody(w, r, &input) {
+		return
+	}
+	// A JSON null or empty object decodes to empty fields; do not hand those to storage.
+	if input.Slug == "" || strings.TrimSpace(input.Name) == "" {
+		writeError(w, http.StatusBadRequest, "invalid_team")
 		return
 	}
 	team, err := h.management.CreateTeam(r.Context(), principal.UserID, h.organizationID, input.Slug, input.Name)
@@ -791,6 +803,10 @@ func (h *Handler) createProject(w http.ResponseWriter, r *http.Request) {
 	if !decodeJSONBody(w, r, &input) {
 		return
 	}
+	if input.Slug == "" || strings.TrimSpace(input.Name) == "" {
+		writeError(w, http.StatusBadRequest, "invalid_project")
+		return
+	}
 	project, err := h.management.CreateProject(r.Context(), principal.UserID, h.organizationID, input.Slug, input.Name)
 	if err != nil {
 		writeManagementError(w, err)
@@ -1031,9 +1047,35 @@ func (h *Handler) authorizedSnapshot(w http.ResponseWriter, r *http.Request, req
 	return principal, snapshot, true
 }
 
+// activeOrganizationRole mirrors the fail-closed membership rules of
+// domain.Authorize: the user and organization must be active and the snapshot
+// must contain exactly one matching, active membership.
+func activeOrganizationRole(snapshot domain.AuthorizationContext) (domain.OrganizationRole, bool) {
+	if snapshot.User.ID == "" || snapshot.User.Status != domain.UserActive ||
+		snapshot.Organization.ID == "" || snapshot.Organization.Status != domain.OrganizationActive {
+		return "", false
+	}
+	var found *domain.OrganizationMembership
+	for index := range snapshot.OrganizationMemberships {
+		membership := &snapshot.OrganizationMemberships[index]
+		if membership.OrganizationID != snapshot.Organization.ID || membership.UserID != snapshot.User.ID {
+			continue
+		}
+		if found != nil {
+			return "", false
+		}
+		found = membership
+	}
+	if found == nil || found.Status != domain.MembershipActive ||
+		(found.Role != domain.OrganizationAdmin && found.Role != domain.OrganizationMember) {
+		return "", false
+	}
+	return found.Role, true
+}
+
 func hasActiveTeamMembership(snapshot domain.AuthorizationContext, teamID domain.TeamID) bool {
 	for _, membership := range snapshot.TeamMemberships {
-		if membership.TeamID == teamID && membership.Status == domain.MembershipActive {
+		if membership.TeamID == teamID && membership.UserID == snapshot.User.ID && membership.Status == domain.MembershipActive {
 			return true
 		}
 	}
