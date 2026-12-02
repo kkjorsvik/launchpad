@@ -70,6 +70,7 @@ func (s ProviderConnectionSettings) Validate() error {
 // ProviderConnection identity and ownership never change. Capabilities are
 // deliberately absent: they are derived from compiled implementations on read.
 type ProviderConnection struct {
+	Revision       int64
 	ID             ProviderConnectionID
 	OrganizationID OrganizationID
 	ProviderConnectionSettings

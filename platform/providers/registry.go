@@ -1,5 +1,6 @@
 // Package providers describes compiled provider implementations. Registration is
-// explicit and immutable; it neither constructs clients nor resolves credentials.
+// explicit and immutable. Runtime construction is capability-specific; credential
+// resolution is restricted to the operator-owned allowlist.
 package providers
 
 import (
@@ -13,14 +14,17 @@ import (
 var _ sourcecontrol.Verifier = (*githubapp.Client)(nil)
 
 type registration struct {
-	implementation any
-	validate       func(domain.ProviderConnectionSettings) error
+	constructSourceVerifier func(domain.ProviderConnectionSettings, []byte) (sourcecontrol.Verifier, error)
+	implementation          any
+	validate                func(domain.ProviderConnectionSettings) error
 }
 
 // A typed nil is sufficient for interface discovery. No provider methods are
 // invoked here. Future capabilities must have their own small interfaces.
 var registry = map[domain.ProviderType]registration{
-	"github": {implementation: (*githubapp.Client)(nil), validate: validateGitHub},
+	"github": {implementation: (*githubapp.Client)(nil), validate: validateGitHub, constructSourceVerifier: func(s domain.ProviderConnectionSettings, key []byte) (sourcecontrol.Verifier, error) {
+		return githubapp.NewWithPrivateKey(s.Configuration["app_id"], key)
+	}},
 }
 
 func Capabilities(providerType domain.ProviderType) []domain.ProviderCapability {

@@ -50,6 +50,15 @@ func New(appID, privateKeyPath string) (*Client, error) {
 	if err != nil {
 		return nil, errors.New("read GitHub App private key file")
 	}
+	return NewWithPrivateKey(appID, pemBytes)
+}
+
+// NewWithPrivateKey constructs a client from already-authorized in-memory key
+// material. It performs no file, environment, or network access.
+func NewWithPrivateKey(appID string, pemBytes []byte) (*Client, error) {
+	if strings.TrimSpace(appID) == "" {
+		return nil, sourcecontrol.ErrNotConfigured
+	}
 	block, _ := pem.Decode(pemBytes)
 	if block == nil {
 		return nil, errors.New("GitHub App private key is not valid PEM")

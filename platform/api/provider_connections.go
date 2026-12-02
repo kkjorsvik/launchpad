@@ -29,6 +29,7 @@ type providerConnectionInput struct {
 }
 
 type providerConnectionResponse struct {
+	Revision             int64                                 `json:"revision"`
 	ID                   domain.ProviderConnectionID           `json:"id"`
 	OrganizationID       domain.OrganizationID                 `json:"organization_id"`
 	Name                 string                                `json:"name"`
@@ -44,7 +45,7 @@ type providerConnectionResponse struct {
 }
 
 func connectionResponse(c domain.ProviderConnection) providerConnectionResponse {
-	return providerConnectionResponse{ID: c.ID, OrganizationID: c.OrganizationID, Name: c.Name, ProviderType: c.ProviderType, Enabled: c.Enabled,
+	return providerConnectionResponse{Revision: c.Revision, ID: c.ID, OrganizationID: c.OrganizationID, Name: c.Name, ProviderType: c.ProviderType, Enabled: c.Enabled,
 		Configuration: c.Configuration, CredentialReferences: c.CredentialReferences, Capabilities: providers.Capabilities(c.ProviderType),
 		CreatedBy: c.CreatedBy, UpdatedBy: c.UpdatedBy, CreatedAt: c.CreatedAt, UpdatedAt: c.UpdatedAt}
 }

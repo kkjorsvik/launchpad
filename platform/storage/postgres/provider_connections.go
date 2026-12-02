@@ -10,7 +10,7 @@ import (
 	"github.com/kkjorsvik/launchpad/platform/providers"
 )
 
-const connectionColumns = `id, organization_id, name, provider_type, enabled, configuration, credential_references, created_by, updated_by, created_at, updated_at`
+const connectionColumns = `id, organization_id, name, provider_type, enabled, configuration, credential_references, created_by, updated_by, created_at, updated_at, revision`
 
 // Do not propagate database messages: constraints and triggers can include
 // submitted values. The API, logs, and callers receive only classified errors.
@@ -34,7 +34,7 @@ func connectionError(err error) error {
 
 func scanConnection(row pgx.Row) (domain.ProviderConnection, error) {
 	var c domain.ProviderConnection
-	err := row.Scan(&c.ID, &c.OrganizationID, &c.Name, &c.ProviderType, &c.Enabled, &c.Configuration, &c.CredentialReferences, &c.CreatedBy, &c.UpdatedBy, &c.CreatedAt, &c.UpdatedAt)
+	err := row.Scan(&c.ID, &c.OrganizationID, &c.Name, &c.ProviderType, &c.Enabled, &c.Configuration, &c.CredentialReferences, &c.CreatedBy, &c.UpdatedBy, &c.CreatedAt, &c.UpdatedAt, &c.Revision)
 	if err == nil {
 		err = providers.Validate(c.ProviderConnectionSettings)
 	}
@@ -82,7 +82,7 @@ func (store *Store) CreateProviderConnection(ctx context.Context, actor domain.U
 		return domain.ProviderConnection{}, connectionError(err)
 	}
 	now := time.Now().UTC()
-	c, err := scanConnection(tx.QueryRow(ctx, `INSERT INTO provider_connections (`+connectionColumns+`) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$8,$9,$9) RETURNING `+connectionColumns,
+	c, err := scanConnection(tx.QueryRow(ctx, `INSERT INTO provider_connections (`+connectionColumns+`) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$8,$9,$9,1) RETURNING `+connectionColumns,
 		id, org, settings.Name, settings.ProviderType, settings.Enabled, settings.Configuration, settings.CredentialReferences, actor, now))
 	if err != nil {
 		return domain.ProviderConnection{}, err
@@ -173,10 +173,13 @@ func (store *Store) changeProviderConnection(ctx context.Context, actor domain.U
 		settings.Enabled = false
 	}
 	now := time.Now().UTC()
-	c, err := scanConnection(tx.QueryRow(ctx, `UPDATE provider_connections SET name=$3, enabled=$4, configuration=$5, credential_references=$6, updated_by=$7, updated_at=$8 WHERE organization_id=$1 AND id=$2 RETURNING `+connectionColumns,
+	c, err := scanConnection(tx.QueryRow(ctx, `UPDATE provider_connections SET name=$3, enabled=$4, configuration=$5, credential_references=$6, updated_by=$7, updated_at=$8, revision=revision+1 WHERE organization_id=$1 AND id=$2 RETURNING `+connectionColumns,
 		org, id, settings.Name, settings.Enabled, settings.Configuration, settings.CredentialReferences, actor, now))
 	if err != nil {
 		return domain.ProviderConnection{}, err
+	}
+	if _, err := tx.Exec(ctx, `UPDATE service_repositories SET verified_at=NULL WHERE organization_id=$1 AND provider_connection_id=$2`, org, id); err != nil {
+		return domain.ProviderConnection{}, connectionError(err)
 	}
 	if err = insertAudit(ctx, tx, org, actor, action, "provider_connection", string(id), now); err == nil {
 		err = tx.Commit(ctx)

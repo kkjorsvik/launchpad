@@ -1,5 +1,10 @@
 # Provider connections — increment 1
 
+Historical increment-1 design. Runtime construction, restricted credential resolution,
+link association, and lifecycle behavior are now described in
+[RUNTIME_ROUTING.md](RUNTIME_ROUTING.md), which supersedes the deferred-runtime
+statements below.
+
 Implemented against architecture proposals `docs/architecture/providers.md` and
 `docs/architecture/implementation-roadmap.md` (S1 / decision D1). This increment
 intentionally stops before the roadmap's verifier-construction migration.
