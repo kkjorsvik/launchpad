@@ -8,7 +8,11 @@ import (
 type DestinationBindingID string
 type DestinationType string
 
-const DestinationECS DestinationType = "aws-ecs"
+const (
+	DestinationECS        DestinationType = "aws-ecs"
+	DestinationKubernetes DestinationType = "kubernetes"
+	DestinationS3         DestinationType = "aws-s3"
+)
 
 var ErrInvalidDestinationBinding = errors.New("invalid destination binding")
 var ErrUnsupportedExecutionConnection = errors.New("connection does not support deployment execution")
