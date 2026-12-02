@@ -24,7 +24,7 @@ button, input, select, textarea { font: inherit; }
 
 .topbar {
   height: 68px;
-  padding: 0 max(28px, calc((100vw - 1120px) / 2));
+  padding: 0 max(24px, calc((100vw - 1320px) / 2));
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -40,7 +40,7 @@ button, input, select, textarea { font: inherit; }
 .signed-in { display: inline-flex; align-items: center; gap: 8px; color: #475467; font-size: 13px; }
 .status-dot { width: 8px; height: 8px; border-radius: 50%; background: #18a874; }
 
-.page-shell { width: min(100% - 40px, 960px); margin: 48px auto 72px; }
+.page-shell { width: min(100% - 48px, 1320px); margin: 48px auto 72px; }
 .page-heading { display: flex; justify-content: space-between; align-items: end; margin-bottom: 28px; }
 .page-heading-compact { margin: 0 0 20px; }
 .console-navigation { display: flex; gap: 5px; margin: -8px 0 26px; padding: 5px; overflow-x: auto; background: #e9edf3; border-radius: 11px; }
@@ -88,7 +88,7 @@ h3 { margin: 0; font-size: 15px; }
 .button-small:hover { background: #fff5f4; }
 
 .invite-form { display: grid; grid-template-columns: minmax(180px, 1.6fr) minmax(150px, .8fr) auto; align-items: end; gap: 14px; margin-top: 22px; }
-#service-form { grid-template-columns: repeat(4, minmax(130px, 1fr)) auto; }
+#service-form { grid-template-columns: repeat(3, minmax(180px, 1fr)); }
 #environment-form { grid-template-columns: minmax(150px, 1fr) minmax(150px, 1fr) minmax(250px, 1.5fr) auto; }
 .field { display: grid; gap: 7px; }
 label { color: #344054; font-size: 12px; font-weight: 650; }
