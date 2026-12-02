@@ -157,14 +157,23 @@ func (client *Client) verifyDirectory(ctx context.Context, owner, repository, br
 	query := parsed.Query()
 	query.Set("ref", branch)
 	parsed.RawQuery = query.Encode()
-	var result struct {
-		Type string `json:"type"`
-	}
-	if err := client.getJSON(ctx, parsed.String(), token, &result); err != nil {
+	// The contents API returns a JSON array of entries for a directory and a
+	// single object (with its own "type") for a file, symlink or submodule.
+	var raw json.RawMessage
+	if err := client.getJSON(ctx, parsed.String(), token, &raw); err != nil {
 		if errors.Is(err, errNotFound) || errors.Is(err, errForbidden) {
 			return sourcecontrol.ErrSourcePathUnavailable
 		}
 		return err
+	}
+	if trimmed := bytes.TrimSpace(raw); len(trimmed) > 0 && trimmed[0] == '[' {
+		return nil
+	}
+	var result struct {
+		Type string `json:"type"`
+	}
+	if err := json.Unmarshal(raw, &result); err != nil {
+		return sourcecontrol.ErrProviderUnavailable
 	}
 	if result.Type != "dir" {
 		return sourcecontrol.ErrSourcePathUnavailable
@@ -279,6 +288,12 @@ func (client *Client) requestJSON(ctx context.Context, method, endpoint, bearer 
 		return errNotFound
 	}
 	if response.StatusCode == http.StatusForbidden {
+		// GitHub reports exhausted primary and secondary rate limits as 403.
+		// That is a transient provider condition, not proof that the repository
+		// is inaccessible to the installation.
+		if rateLimited(response.Header) {
+			return sourcecontrol.ErrProviderUnavailable
+		}
 		return errForbidden
 	}
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
@@ -289,6 +304,10 @@ func (client *Client) requestJSON(ctx context.Context, method, endpoint, bearer 
 		return sourcecontrol.ErrProviderUnavailable
 	}
 	return nil
+}
+
+func rateLimited(header http.Header) bool {
+	return header.Get("X-RateLimit-Remaining") == "0" || header.Get("Retry-After") != ""
 }
 
 func parseRepositoryURL(value string) (string, string, error) {
@@ -302,7 +321,8 @@ func parseRepositoryURL(value string) (string, string, error) {
 		return "", "", sourcecontrol.ErrUnsupportedRepository
 	}
 	owner, repository := parts[0], strings.TrimSuffix(parts[1], ".git")
-	if owner == "" || repository == "" || strings.ContainsAny(owner+repository, "\\%") {
+	if owner == "" || repository == "" || strings.ContainsAny(owner+repository, "\\%") ||
+		owner == "." || owner == ".." || repository == "." || repository == ".." {
 		return "", "", sourcecontrol.ErrUnsupportedRepository
 	}
 	return owner, repository, nil
