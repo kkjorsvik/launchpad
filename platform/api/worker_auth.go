@@ -39,6 +39,10 @@ func (auth *StaticWorkerAuthenticator) AuthenticateWorker(_ context.Context, req
 
 func RequireWorkerAuthentication(authenticator WorkerAuthenticator, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if hasMachineBearer(r) {
+			writeError(w, http.StatusUnauthorized, "worker_authentication_required")
+			return
+		}
 		if authenticator == nil {
 			writeError(w, http.StatusServiceUnavailable, "worker_authentication_unavailable")
 			return

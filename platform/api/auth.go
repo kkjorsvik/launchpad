@@ -44,6 +44,10 @@ func externalIdentityFromContext(ctx context.Context) (domain.VerifiedExternalId
 // an existing Launchpad account.
 func RequireExternalAuthentication(authenticator ExternalAuthenticator, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if hasMachineBearer(r) {
+			writeError(w, http.StatusUnauthorized, "authentication_required")
+			return
+		}
 		if authenticator == nil {
 			writeError(w, http.StatusServiceUnavailable, "authentication_unavailable")
 			return
@@ -73,6 +77,10 @@ func RequireExternalAuthentication(authenticator ExternalAuthenticator, next htt
 // verifier failures return a sanitized 500 response.
 func RequireAuthentication(authenticator Authenticator, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if hasMachineBearer(r) {
+			writeError(w, http.StatusUnauthorized, "authentication_required")
+			return
+		}
 		if authenticator == nil {
 			writeError(w, http.StatusServiceUnavailable, "authentication_unavailable")
 			return

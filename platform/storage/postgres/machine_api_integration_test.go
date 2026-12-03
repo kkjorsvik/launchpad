@@ -1,0 +1,202 @@
+//go:build integration
+
+package postgres
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/kkjorsvik/launchpad/platform/api"
+	"github.com/kkjorsvik/launchpad/platform/domain"
+)
+
+// Synthetic human auth for the real HTTP + PostgreSQL lifecycle test. The
+// actual WorkOS and generic OIDC paths are covered by their local fixtures.
+type machineHTTPHumanAuth struct{ admin, member domain.UserID }
+
+func (a machineHTTPHumanAuth) Authenticate(_ context.Context, r *http.Request) (api.Principal, error) {
+	switch r.Header.Get("Authorization") {
+	case "Bearer synthetic-admin":
+		return api.Principal{UserID: a.admin}, nil
+	case "Bearer synthetic-member":
+		return api.Principal{UserID: a.member}, nil
+	default:
+		return api.Principal{}, api.ErrUnauthenticated
+	}
+}
+
+func TestMachineHTTPPersistenceLifecycle(t *testing.T) {
+	f := newLifecycleFixture(t)
+	s := f.store
+	ctx := f.ctx
+	org := f.organization
+	auth := machineHTTPHumanAuth{admin: f.admin.ID, member: f.requester.ID}
+	worker, _ := api.NewStaticWorkerAuthenticator(strings.Repeat("w", 32))
+	handler, err := api.NewHandlerWithWorker(org, s, auth, worker)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := func(h http.Handler, method, path, token, body string, want int) *httptest.ResponseRecorder {
+		t.Helper()
+		r := httptest.NewRequest(method, path, strings.NewReader(body))
+		if token != "" {
+			r.Header.Set("Authorization", "Bearer "+token)
+		}
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		if w.Code != want {
+			t.Fatalf("%s %s status=%d want=%d", method, path, w.Code, want)
+		}
+		if w.Header().Get("Cache-Control") != "no-store" {
+			t.Fatal("response cacheable")
+		}
+		return w
+	}
+	admin := "synthetic-admin"
+	base := "/v1/machine-identities"
+	readID := func(w *httptest.ResponseRecorder) string {
+		t.Helper()
+		var v struct {
+			ID string `json:"id"`
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &v); err != nil || v.ID == "" {
+			t.Fatal("missing response identity")
+		}
+		return v.ID
+	}
+	request(handler, "POST", base, "synthetic-member", `{"name":"CI"}`, 403)
+	mid := domain.MachineIdentityID(readID(request(handler, "POST", base, admin, `{"name":"CI"}`, 201)))
+	path := base + "/" + string(mid)
+	request(handler, "GET", base, admin, "", 200)
+	request(handler, "GET", path, admin, "", 200)
+	request(handler, "PUT", path, admin, `{"name":"CI renamed"}`, 200)
+	request(handler, "PUT", path+"/source", admin, `{"system":"github-actions","instance":"github.com"}`, 200)
+	request(handler, "PUT", path+"/source", admin, `{"system":"ci","instance":"other"}`, 409)
+	releaseBody := fmt.Sprintf(`{"capability":"release.register","service_id":%q}`, f.service.ID)
+	gid := domain.MachineGrantID(readID(request(handler, "POST", path+"/grants", admin, releaseBody, 201)))
+	request(handler, "POST", path+"/grants", admin, releaseBody, 409)
+	request(handler, "POST", path+"/grants", admin, fmt.Sprintf(`{"capability":"deployment.request","service_id":%q,"environment_id":%q}`, f.service.ID, f.required.ID), 400)
+	request(handler, "GET", path+"/grants", admin, "", 200)
+	expires := time.Now().Add(time.Hour).Format(time.RFC3339Nano)
+	issueBody := fmt.Sprintf(`{"grant_ids":[%q],"expires_at":%q}`, gid, expires)
+	credentials := path + "/credentials"
+	type issueResponse struct {
+		Credential struct {
+			ID       domain.MachineCredentialID `json:"id"`
+			GrantIDs []domain.MachineGrantID    `json:"grant_ids"`
+		} `json:"credential"`
+		Secret string `json:"secret"`
+	}
+	issued := func(path, body string) issueResponse {
+		t.Helper()
+		w := request(handler, "POST", path, admin, body, 201)
+		var data issueResponse
+		if err := json.Unmarshal(w.Body.Bytes(), &data); err != nil || data.Secret == "" || data.Credential.ID == "" {
+			t.Fatal("invalid issue response")
+		}
+		return data
+	}
+	first := issued(credentials, issueBody)
+	cid := string(first.Credential.ID)
+	// Foreign listener rejects before updating metadata; both identities belong
+	// to separate organization scopes even when one human administers both.
+	const foreign domain.OrganizationID = "org_foreign"
+	if _, err := s.pool.Exec(ctx, `INSERT INTO organizations(id,slug,name,status,created_at) VALUES ($1,'foreign','Foreign','active',now())`, foreign); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.pool.Exec(ctx, `INSERT INTO organization_memberships(id,organization_id,user_id,role,status,created_at) VALUES ('foreign-admin',$1,$2,'admin','active',now())`, foreign, f.admin.ID); err != nil {
+		t.Fatal(err)
+	}
+	foreignHandler, err := api.NewHandler(foreign, s, auth)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request(foreignHandler, "GET", "/v1/machine/self", first.Secret, "", 401)
+	request(foreignHandler, "GET", path, admin, "", 404)
+	request(foreignHandler, "GET", credentials+"/"+cid, admin, "", 404)
+	request(foreignHandler, "POST", credentials+"/"+cid+"/revoke", admin, "", 404)
+	meta, err := s.GetMachineCredential(ctx, f.admin.ID, org, mid, first.Credential.ID)
+	if err != nil || meta.LastUsedAt != nil {
+		t.Fatal("foreign authentication updated last use")
+	}
+	noSecret := func(w *httptest.ResponseRecorder, secrets ...string) {
+		t.Helper()
+		for _, secret := range secrets {
+			if strings.Contains(w.Body.String(), secret) {
+				t.Fatal("credential leaked")
+			}
+		}
+		if strings.Contains(w.Body.String(), `"secret"`) || strings.Contains(w.Body.String(), `"verifier"`) {
+			t.Fatal("credential field leaked")
+		}
+	}
+	noSecret(request(handler, "GET", credentials, admin, "", 200), first.Secret)
+	noSecret(request(handler, "GET", credentials+"/"+cid, admin, "", 200), first.Secret)
+	noSecret(request(handler, "GET", "/v1/machine/self", first.Secret, "", 200), first.Secret)
+	request(handler, "GET", base, first.Secret, "", 401)
+	request(handler, "POST", "/internal/v1/jobs/claim", first.Secret, `{}`, 401)
+	request(handler, "POST", "/v1/deployment-observations", first.Secret, `{}`, 404)
+	request(handler, "GET", "/v1/machine/self", admin, "", 401)
+	request(handler, "GET", "/v1/machine/self", strings.Repeat("w", 32), "", 401)
+	reportBody := fmt.Sprintf(`{"capability":"deployment.observation.report","service_id":%q,"environment_id":%q}`, f.service.ID, f.required.ID)
+	reportID := domain.MachineGrantID(readID(request(handler, "POST", path+"/grants", admin, reportBody, 201)))
+	p, err := s.AuthenticateMachineCredentialForOrganization(ctx, org, first.Secret)
+	if err != nil {
+		t.Fatal(err)
+	}
+	releaseScope := domain.MachineScope{Capability: domain.MachineCapabilityRegisterRelease, ServiceID: f.service.ID}
+	reportScope := domain.MachineScope{Capability: domain.MachineCapabilityReportDeployment, ServiceID: f.service.ID, EnvironmentID: &f.required.ID}
+	if err := s.CheckMachinePrincipalAuthorization(ctx, p, releaseScope); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.CheckMachinePrincipalAuthorization(ctx, p, reportScope); !errors.Is(err, domain.ErrAccessDenied) {
+		t.Fatal("existing credential scope expanded")
+	}
+	rotateBody := fmt.Sprintf(`{"expires_at":%q}`, expires)
+	request(handler, "POST", credentials+"/"+cid+"/rotate", admin, fmt.Sprintf(`{"expires_at":%q,"grant_ids":[%q]}`, expires, reportID), 400)
+	rotated := issued(credentials+"/"+cid+"/rotate", rotateBody)
+	if rotated.Secret == first.Secret || len(rotated.Credential.GrantIDs) != 1 || rotated.Credential.GrantIDs[0] != gid {
+		t.Fatal("rotation altered scope or reused secret")
+	}
+	request(handler, "GET", "/v1/machine/self", first.Secret, "", 401)
+	noSecret(request(handler, "GET", "/v1/machine/self", rotated.Secret, "", 200), first.Secret, rotated.Secret)
+	noSecret(request(handler, "GET", credentials, admin, "", 200), first.Secret, rotated.Secret)
+	request(handler, "POST", path+"/grants/"+string(gid)+"/revoke", admin, "", 200)
+	request(handler, "GET", "/v1/machine/self", rotated.Secret, "", 401)
+	reportIssue := fmt.Sprintf(`{"grant_ids":[%q],"expires_at":%q}`, reportID, expires)
+	third := issued(credentials, reportIssue)
+	noSecret(request(handler, "POST", credentials+"/"+string(third.Credential.ID)+"/revoke", admin, "", 200), third.Secret)
+	request(handler, "GET", "/v1/machine/self", third.Secret, "", 401)
+	expired := issued(credentials, reportIssue)
+	if _, err := s.pool.Exec(ctx, `UPDATE machine_credentials SET created_at=clock_timestamp()-interval '2 hours',expires_at=clock_timestamp()-interval '1 hour' WHERE id=$1`, expired.Credential.ID); err != nil {
+		t.Fatal(err)
+	}
+	request(handler, "GET", "/v1/machine/self", expired.Secret, "", 401)
+	last := issued(credentials, reportIssue)
+	request(handler, "POST", path+"/disable", admin, "", 200)
+	request(handler, "GET", "/v1/machine/self", last.Secret, "", 401)
+	request(handler, "POST", credentials, admin, reportIssue, 409)
+	request(handler, "POST", credentials+"/"+string(last.Credential.ID)+"/rotate", admin, rotateBody, 409)
+	request(handler, "DELETE", path, admin, "", 404)
+	noSecret(request(handler, "GET", credentials, admin, "", 200), first.Secret, rotated.Secret, third.Secret, expired.Secret, last.Secret)
+	var audits string
+	if err := s.pool.QueryRow(ctx, `SELECT string_agg(row_to_json(a)::text,'') FROM audit_events a WHERE organization_id=$1`, org).Scan(&audits); err != nil {
+		t.Fatal(err)
+	}
+	for _, secret := range []string{first.Secret, rotated.Secret, third.Secret, expired.Secret, last.Secret} {
+		if strings.Contains(audits, secret) {
+			t.Fatal("secret in audit")
+		}
+	}
+	var count int
+	if err := s.pool.QueryRow(ctx, `SELECT count(*) FROM audit_events WHERE organization_id=$1 AND target_kind='machine_credential' AND actor_kind='human' AND actor_id=$2`, org, f.admin.ID).Scan(&count); err != nil || count != 7 {
+		t.Fatalf("credential audit count=%d err=%v", count, err)
+	}
+}
