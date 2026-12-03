@@ -55,7 +55,9 @@ and checks the following sequence via the actual HTTP API and CLI:
 7. The human API reads the derived state and three immutable events, historical
    binding reference and explicit not-evaluated authorization/verification.
    The machine credential is revoked and subsequent authentication fails.
-8. The packaging harness takes a checksummed backup, exercises refused restore,
+8. Stop and recover disposable PostgreSQL: readiness becomes 503 while
+   liveness remains 200, and authorized reads recover without an API restart.
+   The packaging harness takes a checksummed backup, exercises refused restore,
    failed-restore rollback and successful restore, then restarts the API.
 9. The disposable project's containers, networks, volumes and credentials
    are removed. The script reports failed assertions or cleanup as non-zero.
@@ -251,8 +253,8 @@ history according to service visibility.
 Migrations are embedded in the platform binary, ordered, checksummed,
 forward-only, and automatically applied at startup under an advisory lock.
 Do not edit historical migration files or the migration ledger. Version
-metadata is available from the binary/OCI labels; /health is still liveness
-only, not readiness. Use a verified previous release and database backup for
+metadata is available from the binary/OCI labels; /health is liveness only
+and /ready checks PostgreSQL. Use a verified previous release and database backup for
 rollback; do not assume an older binary is compatible with a newer schema.
 
 Before upgrade:
@@ -280,7 +282,7 @@ docker compose --env-file /secure/launchpad/prod.env up -d --no-build --force-re
 docker compose --env-file /secure/launchpad/prod.env exec -T platform /launchpad-platform version
 ```
 
-Verify expected version/revision, PostgreSQL health and migration ledger,
+Verify expected version/revision, /health, /ready, PostgreSQL health and migration ledger,
 API logs, human sign-in and authorized list/read of previously registered
 service/release/report records, as well as an authorized reporter identity
 probe. Resume writes only after these succeed. For a failure, preserve logs
@@ -320,14 +322,19 @@ human memberships/session configuration before reopening traffic.
 
 The restore script verifies checksums and the dump listing, stages a separate
 database, makes a pre-restore backup, asks for confirmation, then swaps names
-and checks service liveness. It retains the previous database and rolls back
+and checks service readiness. It retains the previous database and rolls back
 on startup failure. Allow sufficient disk capacity. Verify authorized reads
-and data after restore, not only /health. For backup verification, disaster
+and data after restore, not only /health and /ready. For backup verification, disaster
 recovery, namespace caveats and recovery commands see
 [packaging backup and restore](../packaging/platform/README.md#backup-and-restore).
 Never use down -v on a stack containing data you intend to keep. A PostgreSQL
 major upgrade needs a fresh data directory and tested dump/restore, not an
 in-place major-version image change.
+
+## Runtime monitoring
+
+For single-instance probes, request correlation, local metrics, timeouts, alerting
+and troubleshooting see [runtime observability](runtime-observability.md).
 
 ## 8. Remaining production requirements
 

@@ -6,10 +6,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"log"
 	"net/http"
 
 	"github.com/kkjorsvik/launchpad/platform/domain"
+	"github.com/kkjorsvik/launchpad/platform/operational"
 	"github.com/kkjorsvik/launchpad/platform/sourcecontrol"
 )
 
@@ -254,7 +254,7 @@ func (h *Handler) loadAuthorizationContext(w http.ResponseWriter, r *http.Reques
 		if errors.Is(err, ErrNotFound) {
 			writeError(w, http.StatusUnauthorized, "authentication_required")
 		} else {
-			log.Printf("authorization snapshot load failed internally")
+			operational.Event(r.Context(), "authorization_snapshot_error")
 			writeError(w, http.StatusInternalServerError, "internal_error")
 		}
 		return domain.AuthorizationContext{}, false

@@ -9,7 +9,8 @@ for local configuration and account bootstrapping.
 
 | Route | Behavior |
 | --- | --- |
-| `GET /health` | Health response; no identity required. |
+| `GET /health` | Unchanged liveness response; no identity required. |
+| `GET /ready` | Runtime executable readiness (bounded database pool probe); no identity required. See [runtime observability](runtime-observability.md). |
 | `GET /v1/services` | Lists only services `domain.Authorize` says the caller may view. |
 | `POST /v1/services` | Registers service metadata for an owning team and optionally binds environments. |
 | `GET /v1/services/{serviceID}/releases` | Lists immutable release records for a service the caller may view. |

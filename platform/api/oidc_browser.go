@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log"
 	"net/http"
 	"net/mail"
 	"net/url"
@@ -14,6 +13,7 @@ import (
 	"github.com/MicahParks/keyfunc/v3"
 	"github.com/kkjorsvik/launchpad/platform/auth/oidcclient"
 	"github.com/kkjorsvik/launchpad/platform/domain"
+	"github.com/kkjorsvik/launchpad/platform/operational"
 )
 
 const (
@@ -232,11 +232,11 @@ func (auth *OIDCBrowserAuthenticator) callback(w http.ResponseWriter, r *http.Re
 	identity, err := auth.config.Client.Complete(ctx, flow.Flow, r.URL.Query())
 	if err != nil {
 		if errors.Is(err, oidcclient.ErrProviderUnavailable) {
-			log.Printf("OIDC login failed: identity provider unavailable")
+			operational.Event(ctx, "oidc_login_provider_unavailable")
 			writeError(w, http.StatusServiceUnavailable, "authentication_unavailable")
 			return
 		}
-		log.Printf("OIDC login rejected")
+		operational.Event(ctx, "oidc_login_rejected")
 		writeError(w, http.StatusUnauthorized, "authentication_failed")
 		return
 	}

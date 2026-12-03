@@ -3,10 +3,10 @@ package api
 import (
 	"context"
 	"errors"
-	"log"
 	"net/http"
 
 	"github.com/kkjorsvik/launchpad/platform/domain"
+	"github.com/kkjorsvik/launchpad/platform/operational"
 )
 
 var ErrUnauthenticated = errors.New("unauthenticated")
@@ -97,7 +97,7 @@ func RequireAuthentication(authenticator Authenticator, next http.Handler) http.
 			return
 		}
 		if err != nil {
-			log.Printf("platform authentication failed internally")
+			operational.Event(r.Context(), "authentication_internal_error")
 			writeError(w, http.StatusInternalServerError, "internal_error")
 			return
 		}
