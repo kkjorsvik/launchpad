@@ -93,7 +93,7 @@ func (store *Store) ListServiceReleases(ctx context.Context, organizationID doma
 		}
 		return nil, fmt.Errorf("check service release scope: %w", err)
 	}
-	rows, err := tx.Query(ctx, `SELECT id, service_id, source_commit, image_digest, created_by, created_at
+	rows, err := tx.Query(ctx, `SELECT id, service_id, source_commit, image_digest, COALESCE(created_by,''), created_at, created_by_machine_id, created_by_credential_id
 		FROM releases WHERE organization_id=$1 AND service_id=$2 ORDER BY created_at DESC, id`, organizationID, serviceID)
 	if err != nil {
 		return nil, fmt.Errorf("list service releases: %w", err)
@@ -102,7 +102,7 @@ func (store *Store) ListServiceReleases(ctx context.Context, organizationID doma
 	releases := make([]domain.Release, 0)
 	for rows.Next() {
 		var release domain.Release
-		if err := rows.Scan(&release.ID, &release.ServiceID, &release.SourceCommit, &release.ImageDigest, &release.CreatedBy, &release.CreatedAt); err != nil {
+		if err := rows.Scan(&release.ID, &release.ServiceID, &release.SourceCommit, &release.ImageDigest, &release.CreatedBy, &release.CreatedAt, &release.CreatedByMachineID, &release.CreatedByCredentialID); err != nil {
 			return nil, fmt.Errorf("scan service release: %w", err)
 		}
 		releases = append(releases, release)
@@ -130,7 +130,7 @@ func (store *Store) ListServiceReleases(ctx context.Context, organizationID doma
 
 func (store *Store) CreateRelease(ctx context.Context, actorID domain.UserID, organizationID domain.OrganizationID, serviceID domain.ServiceID, sourceCommit string, registrations []domain.ReleaseSourceRegistration, imageDigest string) (domain.Release, error) {
 	imageDigest = strings.TrimSpace(imageDigest)
-	return store.createRelease(ctx, actorID, organizationID, serviceID, sourceCommit, registrations, []domain.ArtifactSpec{artifacts.LegacyImage(imageDigest)}, false)
+	return store.createRelease(ctx, actorID, nil, organizationID, serviceID, sourceCommit, registrations, []domain.ArtifactSpec{artifacts.LegacyImage(imageDigest)}, false)
 }
 
 // CreateReleaseWithArtifacts is the internal typed entry point. Legacy HTTP
@@ -139,10 +139,34 @@ func (store *Store) CreateReleaseWithArtifacts(ctx context.Context, actorID doma
 	if err := artifacts.Validate(specs); err != nil {
 		return domain.Release{}, err
 	}
-	return store.createRelease(ctx, actorID, organizationID, serviceID, sourceCommit, registrations, specs, true)
+	return store.createRelease(ctx, actorID, nil, organizationID, serviceID, sourceCommit, registrations, specs, true)
 }
 
-func (store *Store) createRelease(ctx context.Context, actorID domain.UserID, organizationID domain.OrganizationID, serviceID domain.ServiceID, sourceCommit string, registrations []domain.ReleaseSourceRegistration, specs []domain.ArtifactSpec, typed bool) (domain.Release, error) {
+// CreateMachineRelease shares the immutable release writer with human registration.
+func (store *Store) CreateMachineRelease(ctx context.Context, p domain.MachinePrincipal, serviceID domain.ServiceID, sourceCommit string, registrations []domain.ReleaseSourceRegistration, imageDigest string, specs []domain.ArtifactSpec) (domain.Release, error) {
+	if len(registrations) > domain.MaxMachineReleaseSources {
+		return domain.Release{}, domain.ErrInvalidReleaseSources
+	}
+	typed := specs != nil
+	if typed {
+		if imageDigest != "" {
+			return domain.Release{}, domain.ErrInvalidReleaseArtifact
+		}
+		if err := artifacts.Validate(specs); err != nil {
+			return domain.Release{}, err
+		}
+	} else {
+		specs = []domain.ArtifactSpec{artifacts.LegacyImage(strings.TrimSpace(imageDigest))}
+	}
+	for _, registration := range registrations {
+		if registration.VerificationState == nil {
+			return domain.Release{}, domain.ErrInvalidReleaseSources
+		}
+	}
+	return store.createRelease(ctx, "", &p, p.OrganizationID, serviceID, sourceCommit, registrations, specs, typed)
+}
+
+func (store *Store) createRelease(ctx context.Context, actorID domain.UserID, machine *domain.MachinePrincipal, organizationID domain.OrganizationID, serviceID domain.ServiceID, sourceCommit string, registrations []domain.ReleaseSourceRegistration, specs []domain.ArtifactSpec, typed bool) (domain.Release, error) {
 	sourceCommit = strings.ToLower(strings.TrimSpace(sourceCommit))
 	imageDigest := ""
 	if len(specs) == 1 && specs[0].Type == domain.ArtifactOCIImage {
@@ -159,11 +183,28 @@ func (store *Store) createRelease(ctx context.Context, actorID domain.UserID, or
 		(len(registrations) > 0 && sourceCommit != "") {
 		return domain.Release{}, domain.ErrInvalidReleaseArtifact
 	}
-	tx, err := store.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.Serializable})
+	isolation := pgx.Serializable
+	// Machine writes take the same organization lock as credential lifecycle
+	// mutations before reading scope; ReadCommitted obtains a fresh snapshot
+	// after a concurrent revocation or configuration change.
+	if machine != nil {
+		isolation = pgx.ReadCommitted
+	}
+	tx, err := store.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: isolation})
 	if err != nil {
 		return domain.Release{}, fmt.Errorf("begin release registration: %w", err)
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
+	scope := domain.MachineScope{Capability: domain.MachineCapabilityRegisterRelease, ServiceID: serviceID}
+	if machine != nil {
+		var status string
+		if err := tx.QueryRow(ctx, `SELECT status FROM organizations WHERE id=$1 FOR UPDATE`, organizationID).Scan(&status); err != nil || status != string(domain.OrganizationActive) {
+			return domain.Release{}, domain.ErrAccessDenied
+		}
+		if err := checkMachinePrincipalAuthorization(ctx, tx, *machine, scope); err != nil {
+			return domain.Release{}, domain.ErrAccessDenied
+		}
+	}
 	var owningTeamID domain.TeamID
 	if err := tx.QueryRow(ctx, `SELECT owning_team_id FROM services WHERE id=$1 AND organization_id=$2`, serviceID, organizationID).Scan(&owningTeamID); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -171,8 +212,10 @@ func (store *Store) createRelease(ctx context.Context, actorID domain.UserID, or
 		}
 		return domain.Release{}, fmt.Errorf("load release service owner: %w", err)
 	}
-	if err := requireServiceRegistrar(ctx, tx, actorID, organizationID, owningTeamID); err != nil {
-		return domain.Release{}, err
+	if machine == nil {
+		if err := requireServiceRegistrar(ctx, tx, actorID, organizationID, owningTeamID); err != nil {
+			return domain.Release{}, err
+		}
 	}
 	links, err := loadServiceRepositorySources(ctx, tx, organizationID, serviceID)
 	if err != nil {
@@ -214,7 +257,7 @@ func (store *Store) createRelease(ctx context.Context, actorID domain.UserID, or
 		fingerprint = typedReleaseFingerprint(sourceCommit, sources, specs)
 	}
 	var existingID domain.ReleaseID
-	if err := tx.QueryRow(ctx, `SELECT id FROM releases WHERE service_id=$1 AND source_fingerprint=$2`, serviceID, fingerprint).Scan(&existingID); err == nil {
+	if err := tx.QueryRow(ctx, `SELECT id FROM releases WHERE organization_id=$1 AND service_id=$2 AND source_fingerprint=$3`, organizationID, serviceID, fingerprint).Scan(&existingID); err == nil {
 		return domain.Release{}, domain.ErrConflict
 	} else if !errors.Is(err, pgx.ErrNoRows) {
 		return domain.Release{}, fmt.Errorf("check duplicate release: %w", err)
@@ -234,8 +277,15 @@ func (store *Store) createRelease(ctx context.Context, actorID domain.UserID, or
 	now := time.Now().UTC()
 	release := domain.Release{ID: domain.ReleaseID(id), ServiceID: serviceID, SourceCommit: sourceCommit, Sources: sources,
 		ImageDigest: imageDigest, CreatedBy: actorID, CreatedAt: now}
-	if _, err := tx.Exec(ctx, `INSERT INTO releases(id, organization_id, service_id, source_commit, image_digest, created_by, created_at, source_fingerprint,artifact_count,typed_artifacts)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`, release.ID, organizationID, serviceID, sourceCommit, imageDigest, actorID, now, fingerprint, len(specs), typed); err != nil {
+	var human *domain.UserID
+	if machine == nil {
+		human = &actorID
+	} else {
+		release.CreatedByMachineID = &machine.MachineIdentityID
+		release.CreatedByCredentialID = &machine.CredentialID
+	}
+	if _, err := tx.Exec(ctx, `INSERT INTO releases(id, organization_id, service_id, source_commit, image_digest, created_by, created_at, source_fingerprint,artifact_count,typed_artifacts,created_by_machine_id,created_by_credential_id)
+  VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`, release.ID, organizationID, serviceID, sourceCommit, imageDigest, human, now, fingerprint, len(specs), typed, release.CreatedByMachineID, release.CreatedByCredentialID); err != nil {
 		return domain.Release{}, translateConstraintError(err)
 	}
 	for index := range release.Sources {
@@ -266,8 +316,17 @@ func (store *Store) createRelease(ctx context.Context, actorID domain.UserID, or
 	if err != nil {
 		return domain.Release{}, err
 	}
-	if err := insertAudit(ctx, tx, organizationID, actorID, "release.create", "release", string(release.ID), now); err != nil {
-		return domain.Release{}, err
+	if machine == nil {
+		if err := insertAudit(ctx, tx, organizationID, actorID, "release.create", "release", string(release.ID), now); err != nil {
+			return domain.Release{}, err
+		}
+	} else {
+		if err := insertMachineAudit(ctx, tx, *machine, "release.create", "release", string(release.ID), "succeeded", now); err != nil {
+			return domain.Release{}, err
+		}
+		if err := checkMachinePrincipalAuthorization(ctx, tx, *machine, scope); err != nil {
+			return domain.Release{}, domain.ErrAccessDenied
+		}
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return domain.Release{}, translateConstraintError(err)
