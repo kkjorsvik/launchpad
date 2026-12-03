@@ -25,6 +25,14 @@ cd "$(dirname "$0")/.."
 repo="$(cd ../.. && pwd)"
 
 project="lp-smoke-$(date +%s)-$$"
+# Compose gives an exported shell variable precedence over --env-file.
+# Never inherit real Launchpad/WorkOS configuration from a caller.
+while IFS= read -r key; do
+  case "$key" in LAUNCHPAD_*|WORKOS_*) unset "$key" ;; esac
+done < <(compgen -e)
+export LAUNCHPAD_IMAGE="lp-smoke-platform:$project"
+export LAUNCHPAD_SMOKE_IDP_IMAGE="lp-smoke-idp:$project"
+
 work="$(mktemp -d)" # mode 0700 from mktemp; also holds the generated secrets
 chmod 700 "$work"
 umask 077
@@ -52,7 +60,13 @@ finish() {
   trap - EXIT
   rm -f "${decoys[@]}"
   "${compose[@]}" --profile bootstrap down -v --remove-orphans >>"$log" 2>&1 || true
-  docker rmi -f "$ctx_image" >>"$log" 2>&1 || true
+  # Remove only the uniquely tagged images owned by this smoke run.
+  local image
+  for image in "$ctx_image" "$LAUNCHPAD_IMAGE" "$LAUNCHPAD_SMOKE_IDP_IMAGE"; do
+    if docker image inspect "$image" >>"$log" 2>&1; then
+      docker rmi "$image" >>"$log" 2>&1 || cleanup_failed=1
+    fi
+  done
   local left
   left="$(leftovers 2>>"$log" || echo UNKNOWN)"
   if [[ -n "$left" ]]; then
@@ -258,8 +272,15 @@ free_port() {
 port="$(free_port)" || die "no free port found"
 base="http://127.0.0.1:$port"
 worker_token="$(openssl rand -hex 32)"
+# Version labels and linker values are synthetic, not a real release/tag.
+smoke_version=v0.1.0
+smoke_revision=0123456789abcdef0123456789abcdef01234567
+export LAUNCHPAD_VERSION="$smoke_version" LAUNCHPAD_REVISION="$smoke_revision"
+
 cat >"$work/smoke.env" <<EOF
 LAUNCHPAD_POSTGRES_PASSWORD=$(openssl rand -hex 32)
+LAUNCHPAD_VERSION=$smoke_version
+LAUNCHPAD_REVISION=$smoke_revision
 LAUNCHPAD_ORGANIZATION_ID=smoke
 LAUNCHPAD_ORGANIZATION_SLUG=smoke
 LAUNCHPAD_ORGANIZATION_NAME=Smoke Test
@@ -303,6 +324,22 @@ check "a garbage bearer token is rejected (401)" expect_status 401 -H "Authoriza
 check "worker endpoints are absent although the env file set a token" a_worker_routes_absent "$worker_token"
 check "worker token is not passed into the platform container" a_worker_token_absent_from_env
 check "all migrations applied, including 000011 (ledger matches files)" a_migrations_current
+a_version_metadata() {
+  local metadata label
+  metadata="$("${compose[@]}" exec -T platform /launchpad-platform version)" || return 1
+  label="$(field platform '{{index .Config.Labels "org.opencontainers.image.version"}} {{index .Config.Labels "org.opencontainers.image.revision"}}')" || return 1
+  [[ "$label" == "$smoke_version $smoke_revision" ]] || return 1
+  python3 -c 'import json,sys; x=json.load(sys.stdin); assert x["version"] == sys.argv[1] and x["revision"] == sys.argv[2]' "$smoke_version" "$smoke_revision" <<<"$metadata"
+}
+check "platform version command and image labels agree" a_version_metadata
+
+a_reporting_evaluation() {
+  (cd "$repo/platform" && CGO_ENABLED=0 go build -trimpath -buildvcs=false     -ldflags="-X github.com/kkjorsvik/launchpad/platform/version.Version=$smoke_version -X github.com/kkjorsvik/launchpad/platform/version.Revision=$smoke_revision"     -o "$work/launchpad-report" ./cmd/launchpad-report) || return 1
+  "$work/launchpad-report" version | python3 -c 'import json,sys; x=json.load(sys.stdin); assert x["version"] == sys.argv[1] and x["revision"] == sys.argv[2]' "$smoke_version" "$smoke_revision" || return 1
+  LAUNCHPAD_SMOKE_ADMIN_TOKEN="$admin_token" python3 scripts/reporting-evaluation.py --url "$base" --reporter "$work/launchpad-report"
+}
+check "machine release and synthetic reports through packaged API" a_reporting_evaluation
+
 
 echo "== isolation and hardening"
 for svc in platform edge; do

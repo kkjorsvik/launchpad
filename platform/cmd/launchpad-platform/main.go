@@ -20,6 +20,7 @@ import (
 	"github.com/kkjorsvik/launchpad/platform/sourcecontrol"
 	"github.com/kkjorsvik/launchpad/platform/sourcecontrol/githubapp"
 	"github.com/kkjorsvik/launchpad/platform/storage/postgres"
+	"github.com/kkjorsvik/launchpad/platform/version"
 )
 
 var (
@@ -40,15 +41,17 @@ func main() {
 
 func run(args []string) error {
 	if len(args) != 1 {
-		return errors.New("usage: launchpad-platform <bootstrap|serve>")
+		return errors.New("usage: launchpad-platform <bootstrap|serve|version>")
 	}
 	switch args[0] {
+	case "version", "--version":
+		return version.Write(os.Stdout)
 	case "bootstrap":
 		return bootstrap()
 	case "serve":
 		return serve()
 	default:
-		return errors.New("usage: launchpad-platform <bootstrap|serve>")
+		return errors.New("usage: launchpad-platform <bootstrap|serve|version>")
 	}
 }
 

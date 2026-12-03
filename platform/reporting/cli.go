@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/kkjorsvik/launchpad/platform/domain"
+	"github.com/kkjorsvik/launchpad/platform/version"
 )
 
 const (
@@ -26,6 +27,7 @@ var shortCode = regexp.MustCompile(`^[a-z0-9][a-z0-9_.-]{0,63}$`)
 const usage = `launchpad-report [--url URL] [--timeout 15s] [--retries 2] [--allow-local-http] COMMAND
 
 Commands:
+  version
   identity
   release register --service ID --input FILE|-
   observation submit --input FILE|-
@@ -49,6 +51,12 @@ func flags(name string) *flag.FlagSet {
 // Run writes exactly one JSON object to stdout on success or a fixed error
 // object to stderr on failure. Help is the only non-JSON output.
 func Run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer, lookup func(string) (string, bool)) int {
+	if len(args) == 1 && (args[0] == "version" || args[0] == "--version") {
+		if err := version.Write(stdout); err != nil {
+			return ExitInternal
+		}
+		return ExitOK
+	}
 	result, credential, err := run(ctx, args, stdin, lookup)
 	if err != nil {
 		_ = json.NewEncoder(stderr).Encode(struct {

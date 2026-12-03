@@ -18,6 +18,10 @@ x-image: &platform-image
     context: ../..
     dockerfile: packaging/platform/Dockerfile
     target: platform
+    args:
+      LAUNCHPAD_VERSION: ${LAUNCHPAD_VERSION:-dev}
+      LAUNCHPAD_REVISION: ${LAUNCHPAD_REVISION:-unknown}
+      GO_IMAGE: ${LAUNCHPAD_GO_IMAGE:-docker.io/library/golang:1.27-bookworm}
 
 # Identity-provider settings shared by serve and bootstrap. Empty values are
 # fine for the provider you are not using; the application fails with a clear

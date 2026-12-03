@@ -10,3 +10,6 @@
 **/*.key
 **/*_test.go
 platform/scripts
+
+platform/build
+platform/dist

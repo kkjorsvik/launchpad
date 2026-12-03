@@ -13,6 +13,8 @@ launchpad-report uses only the [machine identity](../api/machine-identities.md),
 
 ## Build and configuration
 
+For verified prebuilt archives and version metadata, see the [distribution guide](../../packaging/release/README.md).
+
 From the repository root:
 
 ```sh
@@ -67,6 +69,7 @@ Global flags precede the command:
 
 | Command | Input | Meaning |
 | --- | --- | --- |
+| version / --version | none | Show version, source revision and build target (no credentials required) |
 | identity | none | Inspect the authenticated machine, organization, credential ID and registered source |
 | release register --service ID --input FILE | legacy or typed release DTO | Register immutable release metadata |
 | observation submit --input FILE | complete observation DTO with events | Submit advanced, multi-event or custom observation claims |
