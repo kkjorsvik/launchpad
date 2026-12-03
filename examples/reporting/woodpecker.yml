@@ -1,0 +1,24 @@
+# Template only. Use a reviewed job image with Python, launchpad-report and
+# your existing deployment tool. Previous build writes image-digest.txt.
+steps:
+  - name: deploy-and-report
+    image: registry.example.com/ci/deployer:reviewed
+    environment:
+      LAUNCHPAD_API_URL: https://launchpad.example.com
+      LAUNCHPAD_MACHINE_CREDENTIAL:
+        from_secret: launchpad_machine_credential
+    commands:
+      - |
+        set +x
+        digest=$(cat image-digest.txt)
+        # CI_PIPELINE_NUMBER is repository-scoped. For retries use a distinct
+        # pipeline number (or supply an independently tracked attempt).
+        if python3 examples/reporting/prepare.py --target ci/kubernetes-target.json \
+          --output lp-report --commit "$CI_COMMIT_SHA" --digest "$digest"; then
+          python3 examples/reporting/observe.py --release lp-report/release.json \
+            --header lp-report/header.json --evidence-dir lp-report --run-id "$CI_REPO:$CI_PIPELINE_NUMBER:deploy" \
+            -- ./ci/deploy-kubernetes "$digest"
+        else
+          unset LAUNCHPAD_MACHINE_CREDENTIAL LAUNCHPAD_MACHINE_CREDENTIAL_FILE
+          ./ci/deploy-kubernetes "$digest"
+        fi

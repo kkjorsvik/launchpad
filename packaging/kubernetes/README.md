@@ -11,7 +11,15 @@ no worker token is injected, and the platform has no Kubernetes API privileges.
 
 - A standard Kubernetes distribution **1.33 or newer** (including K3s), with
   the stable native sidecar feature. Kubernetes 1.29–1.32 may support the
-  beta SidecarContainers feature but are not the tested baseline.
+  beta SidecarContainers feature but are not the tested baseline. The
+  disposable matrix covers upstream Kubernetes 1.37.0 (kind) and K3s
+  1.35.3+k3s1 (k3d 5.8.3); other versions/distributions are not certified.
+  On K3s keep its network-policy controller enabled (or install an equivalent
+  policy-enforcing CNI), the DNS label/egress rules, and a storage provisioner
+  appropriate to your operator-managed PostgreSQL. The test disables bundled
+  Traefik and ServiceLB because it uses loopback port-forwarding. A production
+  installation may use an existing TLS ingress with explicit allowed peer
+  policy; it does not require these bundled addons.
 - A kubectl version compatible with the target server, including built-in
   Kustomize; no Helm release/controller or additional packaging dependency.
 - A CNI that enforces standard NetworkPolicy for the stated isolation.
@@ -376,6 +384,22 @@ KIND_EXPERIMENTAL_PROVIDER=podman systemd-run --user --scope -p Delegate=yes \
   bash packaging/kubernetes/scripts/smoke-test.sh
 ```
 
+For disposable K3s, use k3d 5.8.3 with a local Docker Engine:
+
+```sh
+./packaging/kubernetes/scripts/smoke-test.sh k3s
+```
+
+The K3s test uses an isolated k3d cluster with server image
+rancher/k3s:v1.35.3-k3s1, private kubeconfig, API listener on loopback only,
+restricted namespace and no existing cluster or kubeconfig access.
+It tests policy denial/re-allow from a peer, a test-only local-path PVC
+carrying the database across Pod replacement, readiness failure and recovery,
+history persistence and the graceful stop marker. K3s local-path storage is
+not a backup or HA database architecture. If using Podman, k3d requires an
+explicit local Docker-compatible socket and image archive import; the
+standard supported CI path is Docker Engine.
+
 The script pins the published kind node image by digest. PostgreSQL
 evaluation uses the same 17-alpine tag as Compose (pin a reviewed digest in
 an operator overlay if exact DB bytes are needed). It renders/manifests,
@@ -390,6 +414,8 @@ architecture or production ingress/OIDC deployment. The test uses a
 WorkOS-shaped local IdP stub; generic OIDC behavior is covered by existing
 Go and Compose interoperability tests, with both configurations wired
 explicitly here.
+
+See the [first installation runbook](../../docs/first-installation.md) and [pipeline examples](../../examples/reporting/README.md) for end-to-end onboarding.
 
 The existing [Compose smoke test](../platform/README.md) remains available
 and is run independently by packaging CI. No live cluster, release

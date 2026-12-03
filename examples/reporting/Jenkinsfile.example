@@ -1,0 +1,17 @@
+// Template only: inside the existing trusted deploy stage. A previous build
+// writes image-digest.txt; configure LAUNCHPAD_API_URL in the job environment.
+withCredentials([string(credentialsId: 'launchpad-reporter', variable: 'LAUNCHPAD_MACHINE_CREDENTIAL')]) {
+    sh '''
+      set +x
+      digest=$(cat image-digest.txt)
+      if python3 examples/reporting/prepare.py --target ci/kubernetes-target.json \
+        --output lp-report --commit "$GIT_COMMIT" --digest "$digest"; then
+        python3 examples/reporting/observe.py --release lp-report/release.json \
+          --header lp-report/header.json --evidence-dir lp-report --run-id "$JOB_NAME:$BUILD_NUMBER:deploy" \
+          -- ./ci/existing-deploy "$digest"
+      else
+        unset LAUNCHPAD_MACHINE_CREDENTIAL LAUNCHPAD_MACHINE_CREDENTIAL_FILE
+        ./ci/existing-deploy "$digest"
+      fi
+    '''
+}

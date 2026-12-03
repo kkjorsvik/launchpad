@@ -344,3 +344,5 @@ container base images and supply-chain vulnerability scanning; native
 validation of the reporter on each target; signing, SBOM/attestation and
 distribution ownership; independent artifact/runtime verification. The
 platform is not yet a hardened HA or managed production distribution.
+
+For first-run onboarding and pipeline integration, see the [first installation runbook](first-installation.md).
