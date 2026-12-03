@@ -91,6 +91,7 @@ services:
   platform:
     <<: [*hardening, *platform-image]
     restart: unless-stopped
+    stop_grace_period: 30s
     network_mode: service:edge
     read_only: true
     tmpfs: ["/tmp:size=16m,mode=1777"]
@@ -101,6 +102,9 @@ services:
       <<: *identity
       # Fixed by the packaging; the application would reject anything else.
       LAUNCHPAD_LISTEN_ADDR: 127.0.0.1:8766
+      # Only inside the shared edge/platform namespace; no published port or
+      # relay target exposes metrics to API clients.
+      LAUNCHPAD_METRICS_LISTEN_ADDR: 127.0.0.1:8767
       WORKOS_REDIRECT_URI: ${WORKOS_REDIRECT_URI:-}
       WORKOS_LOGOUT_REDIRECT_URI: ${WORKOS_LOGOUT_REDIRECT_URI:-}
       WORKOS_COOKIE_PASSWORD: ${WORKOS_COOKIE_PASSWORD:-}
@@ -122,9 +126,9 @@ services:
       LAUNCHPAD_OIDC_SESSION_TTL: ${LAUNCHPAD_OIDC_SESSION_TTL:-}
       LAUNCHPAD_SESSION_SECRET: ${LAUNCHPAD_SESSION_SECRET:-}
     healthcheck:
-      # /health is liveness only: it does not query PostgreSQL. Database
-      # availability is enforced at startup (connect + migrate must succeed).
-      test: ["CMD", "/launchpad-helper", "get", "http://127.0.0.1:8766/health"]
+      # Platform readiness includes a bounded database check. An unhealthy
+      # status is diagnostic; Compose restart policy does not restart it.
+      test: ["CMD", "/launchpad-helper", "get", "http://127.0.0.1:8766/ready"]
       interval: 10s
       timeout: 5s
       retries: 3

@@ -3,7 +3,6 @@ package api
 import (
 	"context"
 	"errors"
-	"log"
 	"net/http"
 	"net/mail"
 	"net/url"
@@ -12,6 +11,7 @@ import (
 	"time"
 
 	"github.com/kkjorsvik/launchpad/platform/domain"
+	"github.com/kkjorsvik/launchpad/platform/operational"
 	"github.com/kkjorsvik/launchpad/platform/sourcecontrol"
 )
 
@@ -213,7 +213,7 @@ func (h *Handler) listUsers(w http.ResponseWriter, r *http.Request) {
 	}
 	users, err := h.management.ListUsers(r.Context(), principal.UserID, h.organizationID)
 	if err != nil {
-		log.Printf("organization user listing failed")
+		operational.Event(r.Context(), "organization_user_list_error")
 		writeManagementError(w, err)
 		return
 	}

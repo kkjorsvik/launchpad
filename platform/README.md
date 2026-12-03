@@ -6,6 +6,13 @@ environment, environment-grant, and invitation management. It also records
 deployment requests and approvals, exposes a local validation-only worker, and
 shows deployment attempt history. Cloud deployment remains disabled.
 
+## Runtime health and observability
+
+The executable keeps /health liveness separate from /ready (bounded PostgreSQL
+readiness). An optional numeric-loopback metrics listener exposes process-local
+metrics without external services. See [runtime observability](../docs/runtime-observability.md)
+for request correlation, operational logging, timeouts and alerting.
+
 ## External CI/CD reporting
 
 Build the standalone, provider-neutral [launchpad-report CLI](reporting/README.md)

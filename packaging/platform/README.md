@@ -30,7 +30,7 @@ execution is disabled.
 | `smoke/idp-stub/main.go` | **Test-only** fake IdP used by the smoke test |
 | `scripts/backup.sh`, `scripts/restore.sh` | Verified, checksummed logical backup; restore through a staging database with rollback |
 | `scripts/oidc-interop-test.sh`, `compose.keycloak-interop.yaml` | Real-provider (Keycloak) login interoperability test; test only |
-| `scripts/smoke-test.sh` | Disposable end-to-end validation (59 assertions), run in CI on Docker Engine |
+| `scripts/smoke-test.sh` | Disposable end-to-end validation (68 assertions), run in CI on Docker Engine |
 | `../../.github/workflows/platform-packaging-ci.yml` | CI: relay tests, shellcheck, Compose validation, smoke test on Docker Engine |
 
 ## Design and reasoning
@@ -85,8 +85,8 @@ waits for the database to be healthy first.
 
 | Engine | Status | Evidence |
 | --- | --- | --- |
-| Docker Engine 29.4.2 + Compose v5.1.3 (GitHub-hosted `ubuntu-latest`, rootful) | **Verified**, 59/59 smoke assertions | `platform-packaging-ci.yml`, every relevant PR/push; the job fails unless `docker version` reports "Docker Engine" |
-| Podman 6.2.1 rootless + Docker Compose 5.8.1 provider (developer workstation) | **Verified**, 59/59 smoke assertions | run manually with `scripts/smoke-test.sh` |
+| Docker Engine 29.4.2 + Compose v5.1.3 (GitHub-hosted `ubuntu-latest`, rootful) | **Verified**, 68/68 smoke assertions | `platform-packaging-ci.yml`, every relevant PR/push; the job fails unless `docker version` reports "Docker Engine" |
+| Podman 6.2.1 rootless + Docker Compose 5.8.1 provider (developer workstation) | **Verified**, 68/68 smoke assertions | run manually with `scripts/smoke-test.sh` |
 | Docker rootless, Docker Desktop, other Podman/Compose versions, Podman-native `podman-compose` | Not tested | |
 
 Engine-specific behavior the packaging accounts for (no compatibility layer is
@@ -115,6 +115,7 @@ docker compose --env-file local.env up -d --build postgres      # 1. database
 docker compose --env-file local.env --profile bootstrap run --rm bootstrap   # 2. org + first admin
 docker compose --env-file local.env up -d --build               # 3. API
 curl -fsS http://127.0.0.1:8766/health                          #    {"ok":true}
+curl -fsS http://127.0.0.1:8766/ready                           #    {"ready":true}
 ```
 
 Open `http://127.0.0.1:8766/console/` (WorkOS or generic OIDC with browser client configured).
@@ -253,13 +254,28 @@ accepted by the bearer-token API path, which requires RFC 9068 `at+jwt` tokens
 
 | Check | Meaning |
 | --- | --- |
-| `GET /health` → `{"ok":true}` | Process liveness only. Does **not** query PostgreSQL |
-| Container health (`platform`, `edge`) | Probes `/health` inside the namespace and through the relay |
-| Startup | The API exits non-zero if it cannot connect to or migrate PostgreSQL, or reach the JWKS URL, so a healthy `platform` implies a working database at boot |
+| `GET /health` → `{"ok":true}` | Process liveness only. Unchanged; does not query PostgreSQL |
+| `GET /ready` → 200 `{"ready":true}` or 503 `{"ready":false}` | A bounded database-pool ping (one second, at most two concurrent probes); no sensitive details |
+| Platform container health | Probes /ready; Compose startup and restore wait for database readiness |
+| Edge container health | Probes /health through the loopback relay |
+| Startup | PostgreSQL connection and migration must succeed before the API listens; monitor OIDC signing-key refresh errors separately |
 
-There is no runtime readiness endpoint. A database that fails after startup will
-produce `5xx` on authenticated routes while `/health` stays green. Monitor
-PostgreSQL separately (its own `pg_isready` health check is enabled).
+A database outage leaves liveness green while readiness fails; on recovery
+readiness returns without an API restart. Docker's restart policy does not
+restart a running unhealthy container. The platform drains requests for up to
+20 seconds, with a 30-second Compose stop grace period.
+
+The metrics listener is fixed to 127.0.0.1:8767 inside the platform/edge
+namespace; no port is published and the relay still targets only the API.
+Inspect it via:
+
+```sh
+docker compose --env-file production.env exec -T platform /launchpad-helper get http://127.0.0.1:8767/metrics
+```
+
+JSON access logs include a server-generated X-Request-ID, bounded route label,
+method, status and duration. See [runtime observability](../../docs/runtime-observability.md)
+for metric contracts, timeouts, alerting and troubleshooting.
 
 ## Backup and restore
 
@@ -291,7 +307,7 @@ and keep them off-host.
 5. stops only `platform`, **renames** the live database to
    `launchpad_pre_restore_<stamp>` and the restored copy to `launchpad`;
 6. starts `platform` and waits (`LAUNCHPAD_START_TIMEOUT`, default 120 s). If it
-   does not become healthy (for example the application rejects the restored
+   does not become ready (for example the application rejects the restored
    migration ledger), the names are **swapped back automatically**, the rejected
    copy is kept as `launchpad_failed_restore_<stamp>`, and the script exits 1.
 
@@ -323,7 +339,7 @@ throwaway stack.
 4. `docker compose --env-file production.env up -d` — recreates `edge` and
    `platform`; migrations apply automatically before the API listens.
 5. Verify `docker compose --env-file production.env exec platform /launchpad-platform version`,
-   `curl -fsS http://127.0.0.1:8766/health` and sign in. Compare the version and
+   `curl -fsS http://127.0.0.1:8766/health`, `curl -fsS http://127.0.0.1:8766/ready` and sign in. Compare the version and
    revision to the verified release manifest. See the operational guide for a
    quiesced-backup, upgrade and rollback checklist.
 
@@ -381,12 +397,12 @@ non-loopback transport.
 | Symptom | Cause / fix |
 | --- | --- |
 | Compose: `required variable X is missing a value` | Pass `--env-file`; fill the named variable. `LAUNCHPAD_BOOTSTRAP_SUBJECT` is required even for `up` |
-| `local API must bind to a loopback address` | Something set `LAUNCHPAD_LISTEN_ADDR` to a non-loopback value. Leave it at `127.0.0.1:8766`; do not override it |
-| `initialize OIDC signing keys` / platform exits at start | The API cannot fetch `*_JWKS_URL` over HTTPS from the `egress` network: check DNS, proxy, firewall, and the URL |
-| `WorkOS client, cookie, redirect, issuer…` | `LAUNCHPAD_BROWSER_ORIGIN`, both redirect URIs must share one origin; callback path must be `/auth/callback`; cookie secret ≥ 32 chars; `https` origin requires `LAUNCHPAD_COOKIE_SECURE=true` |
-| `migration N checksum differs` | The database was migrated by a different build of that migration. Run the matching image or restore a backup. Never edit `schema_migrations` |
+| Startup stage `configuration` | Check required settings; keep the API bind address at 127.0.0.1:8766 in Compose |
+| `oidc_jwks_refresh_error` | Signing-key refresh failed; check the configured JWKS endpoint, DNS, egress and TLS without exposing credentials |
+| Startup stage `identity_provider` | `LAUNCHPAD_BROWSER_ORIGIN`, both redirect URIs must share one origin; callback path must be `/auth/callback`; cookie secret ≥ 32 chars; `https` origin requires `LAUNCHPAD_COOKIE_SECURE=true` |
+| Startup log stage `migration` | Check PostgreSQL and compare migration ledger checksums to the verified source. Run a matching image or restore a verified backup; never edit `schema_migrations` |
 | `password authentication failed` | The `launchpad-postgres-data` volume was initialized with a different password; the env password only applies to a new volume. Reset the role password in psql or recreate the volume (destroys data) |
-| `/health` OK but `5xx` elsewhere | PostgreSQL is unreachable or unhealthy: `docker compose logs postgres` |
+| `/health` OK but `/ready` 503 | PostgreSQL is unreachable, the pool exhausted or API draining: check PostgreSQL and metrics |
 | Console loads but sign-in loops | Redirect URI not registered at the provider, or browser origin differs from what the browser uses |
 | 401 for a valid sign-in | Subject is not a Launchpad user; bootstrap or provision it. Check `iss`/`client_id` match config |
 | Port already in use | Change `LAUNCHPAD_PUBLISH_PORT` and update the origin/redirect URIs to match |
@@ -403,17 +419,16 @@ non-loopback transport.
 4. Secret storage and rotation process; restricted engine access.
 5. Image pinning (Go base and PostgreSQL by digest), vulnerability scanning, and a rebuild cadence.
 6. Host hardening, firewalling, resource limits, disk monitoring for the database volume.
-7. Monitoring/alerting (not included), including a database-level check, since `/health` does not cover it.
+7. Operator-owned monitoring and alerting (no mandatory external service); probe /health and /ready and use local metrics.
 8. High availability is out of scope: single API instance, single PostgreSQL.
 9. A decision on the worker once it has a real executor.
 
 ## Application changes recommended (not implemented)
 
 1. Opt-in non-loopback listen setting (or systemd/socket activation) so the relay can be removed.
-2. `/ready` endpoint that calls the existing `store.Ping`.
+2. Database-backed readiness is implemented; future work may add richer dependency checks without exposing sensitive details.
 3. `*_FILE` support for the database URL, cookie password, and worker token.
 4. A separate `migrate` subcommand (and optionally an option to skip auto-migration on `serve`).
 5. A `healthcheck` subcommand in the main binary, to drop `launchpad-helper get`.
 6. A long-running, authenticated worker transport before the worker is packaged.
-7. Runtime readiness endpoint (version/build metadata is now available through
-   `launchpad-platform version` and OCI image labels; `/health` remains unchanged).
+7. Optional distributed tracing/OpenTelemetry export; local readiness, metrics and structured logs are implemented.

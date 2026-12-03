@@ -9,7 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"log"
 	"net/http"
 	"net/mail"
 	"net/url"
@@ -17,6 +16,7 @@ import (
 	"time"
 
 	"github.com/kkjorsvik/launchpad/platform/domain"
+	"github.com/kkjorsvik/launchpad/platform/operational"
 	workos "github.com/workos/workos-go/v10"
 )
 
@@ -148,7 +148,7 @@ func (auth *WorkOSAuthenticator) requestWithSessionToken(ctx context.Context, w 
 			return nil, fmt.Errorf("refresh WorkOS session: %w", refreshErr)
 		}
 	} else if !result.Authenticated {
-		log.Printf("WorkOS session rejected: %s", result.Reason)
+		operational.Event(request.Context(), "workos_session_rejected")
 		auth.clearSession(w)
 		return nil, ErrUnauthenticated
 	}

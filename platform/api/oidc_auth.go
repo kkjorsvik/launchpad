@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log"
 	"net/http"
 	"net/mail"
 	"net/url"
@@ -16,6 +15,7 @@ import (
 	"github.com/MicahParks/keyfunc/v3"
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/kkjorsvik/launchpad/platform/domain"
+	"github.com/kkjorsvik/launchpad/platform/operational"
 )
 
 type IdentityResolver interface {
@@ -69,7 +69,20 @@ func NewOIDCAuthenticator(ctx context.Context, config OIDCConfig, users Identity
 	if config.UserInfoMethod != http.MethodGet && config.UserInfoMethod != http.MethodPost {
 		return nil, errors.New("OIDC userinfo method must be GET or POST")
 	}
-	keys, err := keyfunc.NewDefaultCtx(ctx, []string{config.JWKSURL})
+	// Keep the existing cache/refresh behavior, but prevent the dependency's
+	// default logger from emitting provider URLs or arbitrary error values.
+	keys, err := keyfunc.NewDefaultOverrideCtx(ctx, []string{config.JWKSURL}, keyfunc.Override{
+		HTTPTimeout: 5 * time.Second,
+		RefreshErrorHandlerFunc: func(string) func(context.Context, error) {
+			return func(refreshCtx context.Context, _ error) {
+				// The library cancels its per-refresh context before this callback.
+				// Suppress only shutdown of the authenticator lifecycle.
+				if ctx.Err() == nil {
+					operational.Event(refreshCtx, "oidc_jwks_refresh_error")
+				}
+			}
+		},
+	})
 	if err != nil {
 		return nil, fmt.Errorf("initialize OIDC signing keys: %w", err)
 	}
@@ -114,7 +127,7 @@ func (auth *OIDCAuthenticator) Authenticate(ctx context.Context, request *http.R
 func (auth *OIDCAuthenticator) AuthenticateExternal(ctx context.Context, request *http.Request) (domain.VerifiedExternalIdentity, error) {
 	claims, bearerToken, err := auth.verifyAccessToken(ctx, request)
 	if err != nil {
-		log.Printf("OIDC external access token rejected")
+		operational.Event(ctx, "oidc_external_token_rejected")
 		return domain.VerifiedExternalIdentity{}, err
 	}
 	userInfoRequest, err := http.NewRequestWithContext(ctx, auth.userInfoMethod, auth.userInfoURL, nil)
@@ -125,17 +138,17 @@ func (auth *OIDCAuthenticator) AuthenticateExternal(ctx context.Context, request
 	userInfoRequest.Header.Set("Accept", "application/json")
 	response, err := auth.httpClient.Do(userInfoRequest)
 	if err != nil {
-		log.Printf("OIDC UserInfo request failed")
+		operational.Event(ctx, "oidc_userinfo_unavailable")
 		return domain.VerifiedExternalIdentity{}, fmt.Errorf("request verified OIDC user information: %w", err)
 	}
 	defer response.Body.Close()
 	if response.StatusCode != http.StatusOK {
-		log.Printf("OIDC UserInfo rejected the access token: status=%d", response.StatusCode)
+		operational.Event(ctx, "oidc_userinfo_rejected")
 		return domain.VerifiedExternalIdentity{}, ErrUnauthenticated
 	}
 	body, err := io.ReadAll(io.LimitReader(response.Body, 16*1024+1))
 	if err != nil || len(body) > 16*1024 {
-		log.Printf("OIDC UserInfo response was unreadable or too large")
+		operational.Event(ctx, "oidc_userinfo_invalid_response")
 		return domain.VerifiedExternalIdentity{}, ErrUnauthenticated
 	}
 	var userInfo struct {
@@ -144,12 +157,12 @@ func (auth *OIDCAuthenticator) AuthenticateExternal(ctx context.Context, request
 		EmailVerified json.RawMessage `json:"email_verified"`
 	}
 	if err := json.Unmarshal(body, &userInfo); err != nil || userInfo.Subject != claims.Subject || !isVerifiedEmail(userInfo.EmailVerified) {
-		log.Printf("OIDC UserInfo subject or verified-email check failed")
+		operational.Event(ctx, "oidc_userinfo_identity_mismatch")
 		return domain.VerifiedExternalIdentity{}, ErrUnauthenticated
 	}
 	address, err := mail.ParseAddress(userInfo.Email)
 	if err != nil || address.Address != strings.TrimSpace(userInfo.Email) {
-		log.Printf("OIDC UserInfo email address was invalid")
+		operational.Event(ctx, "oidc_userinfo_email_invalid")
 		return domain.VerifiedExternalIdentity{}, ErrUnauthenticated
 	}
 	return domain.VerifiedExternalIdentity{Issuer: claims.Issuer, Subject: claims.Subject, Email: strings.TrimSpace(userInfo.Email)}, nil

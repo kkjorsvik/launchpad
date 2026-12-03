@@ -17,6 +17,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/kkjorsvik/launchpad/platform/operational"
 )
 
 //go:embed migrations/*.sql
@@ -34,8 +35,18 @@ func Open(ctx context.Context, connectionString string) (*Store, error) {
 	if err != nil {
 		return nil, errors.New("invalid PostgreSQL connection string")
 	}
+	// Single-instance connection budget. Bound new connection attempts even
+	// when the database is offline. Preserve a shorter configured timeout.
 	config.MaxConns = 8
 	config.MinConns = 0
+	config.MinIdleConns = 0
+	config.MaxConnLifetime = time.Hour
+	config.MaxConnLifetimeJitter = 5 * time.Minute
+	config.MaxConnIdleTime = 10 * time.Minute
+	config.HealthCheckPeriod = 30 * time.Second
+	if config.ConnConfig.ConnectTimeout <= 0 || config.ConnConfig.ConnectTimeout > 5*time.Second {
+		config.ConnConfig.ConnectTimeout = 5 * time.Second
+	}
 	pool, err := pgxpool.NewWithConfig(ctx, config)
 	if err != nil {
 		return nil, fmt.Errorf("open PostgreSQL connection pool: %w", err)
@@ -50,6 +61,12 @@ func Open(ctx context.Context, connectionString string) (*Store, error) {
 func (store *Store) Close() { store.pool.Close() }
 
 func (store *Store) Ping(ctx context.Context) error { return store.pool.Ping(ctx) }
+
+// PoolStats exposes only aggregate counters and gauges, never DSNs or SQL.
+func (store *Store) PoolStats() operational.PoolStats {
+	s := store.pool.Stat()
+	return operational.PoolStats{Max: s.MaxConns(), Total: s.TotalConns(), Acquired: s.AcquiredConns(), Idle: s.IdleConns(), Constructing: s.ConstructingConns(), Acquires: s.AcquireCount(), EmptyAcquires: s.EmptyAcquireCount(), CanceledAcquires: s.CanceledAcquireCount(), AcquireDuration: s.AcquireDuration()}
+}
 
 // Migrate applies embedded, numbered SQL migrations under a PostgreSQL advisory
 // lock. A checksum mismatch fails startup instead of silently changing history.

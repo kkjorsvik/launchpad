@@ -314,6 +314,20 @@ echo "== build and start"
 
 echo "== runtime behavior"
 check "GET /health returns 200 through the published port" expect_status 200 "$base/health"
+a_ready_exact() {
+  local data
+  data="$(curl -fsS --max-time 3 "$base/ready")" || return 1
+  [[ "$data" == '{"ready":true}' ]]
+}
+check "GET /ready reports database readiness" a_ready_exact
+check "metrics not exposed on the API port" expect_status 404 "$base/metrics"
+a_metrics_local() {
+  local data
+  data="$("${compose[@]}" exec -T platform /launchpad-helper get http://127.0.0.1:8767/metrics)" || return 1
+  grep -q '^launchpad_ready 1$' <<<"$data" && grep -q '^launchpad_db_connections{state="max"} 8$' <<<"$data"
+}
+check "metrics available inside the platform namespace" a_metrics_local
+
 check "console assets are served" expect_status 200 "$base/console/"
 check "unauthenticated /v1/users is rejected (401)" expect_status 401 "$base/v1/users"
 admin_token="$(mint smoke-admin)"
@@ -339,6 +353,49 @@ a_reporting_evaluation() {
   LAUNCHPAD_SMOKE_ADMIN_TOKEN="$admin_token" python3 scripts/reporting-evaluation.py --url "$base" --reporter "$work/launchpad-report"
 }
 check "machine release and synthetic reports through packaged API" a_reporting_evaluation
+a_reporting_metrics() {
+  local data
+  data="$("${compose[@]}" exec -T platform /launchpad-helper get http://127.0.0.1:8767/metrics)" || return 1
+  grep -Eq '^launchpad_http_requests_total\{route="machine_release_registration",status="201"\} [1-9][0-9]*$' <<<"$data" &&
+  grep -Eq '^launchpad_http_requests_total\{route="observation_reporting",status="201"\} [1-9][0-9]*$' <<<"$data" &&
+  grep -Eq '^launchpad_http_requests_total\{route="observation_reporting",status="200"\} [1-9][0-9]*$' <<<"$data"
+}
+check "reporting metrics count creation and replay responses" a_reporting_metrics
+a_safe_access_log() {
+  local headers id logs marker
+  # Generate a fresh non-secret canary rather than embedding a bearer-shaped
+  # constant in the test source.
+  marker="synthetic-request-$(openssl rand -hex 8)"
+  headers="$(curl -sS --max-time 3 -D - -o /dev/null -H "X-Request-ID: $marker" -H "Authorization: Bearer $marker" "$base/v1/users?private=$marker")" || return 1
+  id="$(awk 'tolower($1)=="x-request-id:" {gsub("\r","",$2);print $2}' <<<"$headers")"
+  [[ "$id" =~ ^[a-f0-9]{32}$ ]] || return 1
+  logs="$("${compose[@]}" logs --no-color platform 2>&1)" || return 1
+  grep -q "\"request_id\":\"$id\"" <<<"$logs" && ! grep -Fq "$marker" <<<"$logs"
+}
+check "structured request correlation does not leak request data" a_safe_access_log
+
+echo "== runtime database outage and recovery"
+platform_before="$(cid platform)" || die "platform container missing"
+"${compose[@]}" stop postgres >>"$log" 2>&1
+a_unready_exact() {
+  local data
+  data="$(curl -sS --max-time 3 -w '%{http_code}' "$base/ready")" || return 1
+  [[ "$data" == $'{"ready":false}\n503' ]]
+}
+check "database unavailable: readiness returns sanitized 503" a_unready_exact
+check "database unavailable: liveness remains 200" expect_status 200 "$base/health"
+"${compose[@]}" up -d --wait postgres >>"$log" 2>&1
+a_readiness_recovered() {
+  local attempt
+  for ((attempt=0; attempt<20; attempt++)); do
+    if a_ready_exact; then [[ "$(cid platform)" == "$platform_before" ]]; return; fi
+    sleep 1
+  done
+  return 1
+}
+check "database recovery: readiness returns without API restart" a_readiness_recovered
+check "database recovery: authorized human reads work" expect_status 200 -H "Authorization: Bearer $admin_token" "$base/v1/users"
+
 
 
 echo "== isolation and hardening"
@@ -358,7 +415,12 @@ check "the only published port is on host loopback" a_only_published_port_is_loo
 check "backend network is internal" a_backend_network_internal
 check "postgres is attached only to the backend network" a_postgres_only_on_backend
 check "postgres cannot reach the internet" a_postgres_cannot_reach_internet
-check "platform logs show a loopback-only listener" bash -c '"$@" logs platform 2>&1 | grep -q "listening at http://127.0.0.1:8766"' _ "${compose[@]}"
+a_listener_log() {
+  local output
+  output="$("${compose[@]}" logs platform 2>&1)" || return 1
+  grep -q '"api_address":"127.0.0.1:8766"' <<<"$output"
+}
+check "platform logs show a loopback-only listener" a_listener_log
 
 echo "== backup and restore"
 backups="$work/backups"
@@ -386,7 +448,7 @@ check "restore refuses a dump that fails its checksum" a_refuses "checksum misma
 head -c 1000 "$backups/good.dump" >"$backups/truncated.dump"
 check "restore refuses an unreadable (truncated) dump" a_refuses "not a readable" ./scripts/restore.sh "$backups/truncated.dump" --yes
 check "live data untouched after refused restores" a_marker_present
-check "API still healthy after refused restores" expect_status 200 "$base/health"
+check "API still ready after refused restores" a_ready_exact
 
 # Declining the confirmation prompt changes nothing.
 decline() { echo no | ./scripts/restore.sh "$backups/good.dump"; }
@@ -407,7 +469,7 @@ check "restore of an app-rejected dump fails and rolls back" a_refuses "rolling 
 unset LAUNCHPAD_START_TIMEOUT
 "${compose[@]}" up -d --wait --wait-timeout 90 platform >>"$log" 2>&1 || true
 check "after failed restore the original database is live again" a_marker_present
-check "after failed restore the API is healthy" expect_status 200 "$base/health"
+check "after failed restore the API is ready" a_ready_exact
 check "after failed restore the administrator still authenticates" expect_status 200 -H "Authorization: Bearer $admin_token" "$base/v1/users"
 check "rejected copy was preserved for inspection" a_db_exists_like 'launchpad\_failed\_restore\_%'
 check "a verified pre-restore backup was taken" bash -c 'ls "$1"/pre-restore-*.dump.sha256 >/dev/null' _ "$LAUNCHPAD_BACKUP_DIR"
@@ -424,6 +486,6 @@ check "migrations still current after restore" a_migrations_current
 echo "== restart persistence"
 "${compose[@]}" restart platform >>"$log" 2>&1
 "${compose[@]}" up -d --wait >>"$log" 2>&1
-check "API healthy after restart with existing database" expect_status 200 "$base/health"
+check "API ready after restart with existing database" a_ready_exact
 
 [[ "$fail" -eq 0 ]]

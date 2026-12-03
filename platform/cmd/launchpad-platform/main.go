@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log"
+	"log/slog"
 	"net"
 	"net/http"
 	"os"
@@ -16,6 +16,7 @@ import (
 
 	"github.com/kkjorsvik/launchpad/platform/api"
 	"github.com/kkjorsvik/launchpad/platform/domain"
+	"github.com/kkjorsvik/launchpad/platform/operational"
 	"github.com/kkjorsvik/launchpad/platform/providers"
 	"github.com/kkjorsvik/launchpad/platform/sourcecontrol"
 	"github.com/kkjorsvik/launchpad/platform/sourcecontrol/githubapp"
@@ -33,8 +34,18 @@ var (
 )
 
 func main() {
+	logger := slog.New(slog.NewJSONHandler(os.Stderr, nil))
+	slog.SetDefault(logger)
 	if err := run(os.Args[1:]); err != nil {
-		log.Printf("launchpad-platform: %v", err)
+		command := "unknown"
+		if len(os.Args) == 2 && (os.Args[1] == "serve" || os.Args[1] == "bootstrap" || os.Args[1] == "version" || os.Args[1] == "--version") {
+			command = os.Args[1]
+		}
+		if command == "unknown" {
+			logger.Error("platform_command_failed", "command", command, "stage", errorStage(err), "hint", "usage: launchpad-platform <bootstrap|serve|version>")
+		} else {
+			logger.Error("platform_command_failed", "command", command, "stage", errorStage(err))
+		}
 		os.Exit(1)
 	}
 }
@@ -60,11 +71,11 @@ func bootstrap() error {
 	defer cancel()
 	store, err := openStore(ctx)
 	if err != nil {
-		return err
+		return atStage("database", err)
 	}
 	defer store.Close()
 	if err := store.Migrate(ctx); err != nil {
-		return err
+		return atStage("migration", err)
 	}
 	organizationID, err := requiredEnv("LAUNCHPAD_ORGANIZATION_ID")
 	if err != nil {
@@ -88,7 +99,7 @@ func bootstrap() error {
 	}
 	user, err := store.BootstrapOrganization(ctx, domain.OrganizationID(organizationID), slug, name, issuer, subject)
 	if err != nil {
-		return err
+		return atStage("bootstrap", err)
 	}
 	fmt.Printf("Created organization %s and initial administrator %s.\n", organizationID, user.ID)
 	return nil
@@ -102,27 +113,37 @@ func serve() error {
 	if err := requireLoopbackAddress(listenAddress); err != nil {
 		return err
 	}
+	metricsAddress := strings.TrimSpace(os.Getenv("LAUNCHPAD_METRICS_LISTEN_ADDR"))
+	if metricsAddress != "" {
+		host, _, err := net.SplitHostPort(metricsAddress)
+		if err != nil || net.ParseIP(host) == nil || !net.ParseIP(host).IsLoopback() {
+			return atStage("metrics_configuration", errors.New("metrics must bind to a numeric loopback address"))
+		}
+	}
 	organizationID, err := requiredEnv("LAUNCHPAD_ORGANIZATION_ID")
 	if err != nil {
 		return err
 	}
 	rootCtx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	store, err := openStore(rootCtx)
+	startupCtx, cancelStartup := context.WithTimeout(rootCtx, 60*time.Second)
+	defer cancelStartup()
+	store, err := openStore(startupCtx)
 	if err != nil {
-		return err
+		return atStage("database", err)
 	}
 	defer store.Close()
-	if err := store.Migrate(rootCtx); err != nil {
-		return err
+	if err := store.Migrate(startupCtx); err != nil {
+		return atStage("migration", err)
 	}
+	cancelStartup()
 	config, err := configuredAuth()
 	if err != nil {
 		return err
 	}
 	tokenAuthenticator, err := api.NewOIDCAuthenticator(rootCtx, config, store)
 	if err != nil {
-		return err
+		return atStage("identity_provider", err)
 	}
 	var authenticator api.Authenticator = tokenAuthenticator
 	var browserWrap func(http.Handler) http.Handler
@@ -152,7 +173,7 @@ func serve() error {
 			Issuer: config.Issuer, CookiePassword: cookiePassword, CookieSecure: cookieSecure, BrowserOrigin: browserOrigin,
 		}, tokenAuthenticator)
 		if err != nil {
-			return err
+			return atStage("identity_provider", err)
 		}
 		authenticator, browserWrap = workOSAuth, workOSAuth.Wrap
 	} else {
@@ -160,7 +181,7 @@ func serve() error {
 		// operator configured a client for it.
 		oidcBrowser, err := configuredOIDCBrowser(rootCtx, config, tokenAuthenticator, store)
 		if err != nil {
-			return err
+			return atStage("identity_provider", err)
 		}
 		if oidcBrowser != nil {
 			authenticator, browserWrap = oidcBrowser, oidcBrowser.Wrap
@@ -190,32 +211,18 @@ func serve() error {
 	if browserWrap != nil {
 		handler = browserWrap(handler)
 	}
-	server := &http.Server{
-		Addr:              listenAddress,
-		Handler:           handler,
-		ReadHeaderTimeout: 5 * time.Second,
-		ReadTimeout:       15 * time.Second,
-		WriteTimeout:      30 * time.Second,
-		IdleTimeout:       60 * time.Second,
-		MaxHeaderBytes:    16 * 1024,
+	logger := slog.Default()
+	ops := operational.New(store.Ping, store.PoolStats, logger)
+	server := newAPIServer(listenAddress, ops.Handler(handler), logger)
+	var metricsServer *http.Server
+	if metricsAddress != "" {
+		metricsServer = newMetricsServer(metricsAddress, ops.MetricsHandler(), logger)
 	}
-	errCh := make(chan error, 1)
-	go func() { errCh <- server.ListenAndServe() }()
-	log.Printf("Launchpad local API listening at http://%s", listenAddress)
-	select {
-	case <-rootCtx.Done():
-		shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
-		if err := server.Shutdown(shutdownCtx); err != nil {
-			return fmt.Errorf("shut down local API: %w", err)
-		}
-		return nil
-	case err := <-errCh:
-		if errors.Is(err, http.ErrServerClosed) {
-			return nil
-		}
-		return fmt.Errorf("run local API: %w", err)
+	targets, err := openRuntimeListeners(server, metricsServer)
+	if err != nil {
+		return err
 	}
+	return runRuntime(rootCtx, targets, ops, logger, shutdownGrace)
 }
 
 func configuredRepositoryVerifier() (sourcecontrol.Verifier, error) {
