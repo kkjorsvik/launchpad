@@ -1,13 +1,19 @@
 #!/usr/bin/env bash
-# Disposable kind-only evaluation. Never reads or changes an existing cluster
+# Disposable kind or k3d evaluation. Never reads or changes an existing cluster
 # or kubeconfig. Images are built/loaded locally, never pushed.
 set -euo pipefail
 umask 077
 cd "$(dirname "$0")/../../.."
 repo="$PWD"
+mode="${1:-kind}"
+case "$mode" in kind|k3s) ;; *) echo "usage: $0 [kind|k3s]" >&2; exit 64 ;; esac
+[[ $# -le 1 ]]
+
 work="$(mktemp -d)"
 cluster="lp-kube-$(openssl rand -hex 6)"
 context="kind-$cluster"
+if [[ "$mode" == k3s ]]; then context="k3d-$cluster"; fi
+k3s_image="docker.io/rancher/k3s:v1.35.3-k3s1"
 namespace=launchpad-evaluation
 platform_image="docker.io/library/lp-kube-platform:$cluster"
 stub_image="docker.io/library/lp-kube-stub:$cluster"
@@ -42,7 +48,11 @@ finish() {
     echo "disposable Kubernetes evaluation failed" >&2
   fi
   if [[ "$created" == true ]]; then
-    kind delete cluster --name "$cluster" --kubeconfig "$KUBECONFIG" || rc=1
+    if [[ "$mode" == kind ]]; then
+      kind delete cluster --name "$cluster" --kubeconfig "$KUBECONFIG" || rc=1
+    else
+      k3d cluster delete "$cluster" || rc=1
+    fi
   fi
   for image in "$platform_image" "$stub_image"; do
     if "$engine" image inspect "$image" >/dev/null 2>&1; then
@@ -57,14 +67,37 @@ trap finish EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
-for binary in kind kubectl go openssl python3 curl "$engine"; do command -v "$binary" >/dev/null; done
-if kind get clusters | grep -Fxq "$cluster"; then
+cluster_tool=kind
+if [[ "$mode" == k3s ]]; then cluster_tool=k3d; fi
+for binary in "$cluster_tool" kubectl go openssl python3 curl timeout "$engine"; do command -v "$binary" >/dev/null; done
+if [[ "$mode" == kind ]] && kind get clusters | grep -Fxq "$cluster"; then
   echo "refusing an existing kind cluster" >&2
   exit 1
 fi
+if [[ "$mode" == k3s ]]; then
+  case "${DOCKER_HOST:-unix:///var/run/docker.sock}" in
+    unix:///*) ;;
+    *) echo "K3s evaluation requires a local Unix Docker socket" >&2; exit 1 ;;
+  esac
+  if k3d cluster list "$cluster" --no-headers >/dev/null 2>&1; then
+    echo "refusing an existing k3d cluster" >&2
+    exit 1
+  fi
+fi
 created=true
-echo "== create disposable kind cluster $cluster ($engine)"
-kind create cluster --name "$cluster" --image "$node_image" --wait 180s --kubeconfig "$KUBECONFIG"
+echo "== create disposable $mode cluster $cluster ($engine)"
+if [[ "$mode" == kind ]]; then
+  kind create cluster --name "$cluster" --image "$node_image" --wait 180s --kubeconfig "$KUBECONFIG"
+else
+  # No default kubeconfig updates and no published workload ports.
+  # k3d needs a local Docker-compatible engine; on Podman explicitly select
+  # the local socket through DOCKER_HOST.
+  api_port="$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')"
+  k3d cluster create "$cluster" --image "$k3s_image" --api-port "127.0.0.1:$api_port" \
+    --no-lb --k3s-arg '--disable=traefik@server:0' --k3s-arg '--disable=servicelb@server:0' \
+    --kubeconfig-update-default=false --kubeconfig-switch-context=false --timeout 180s
+  k3d kubeconfig get "$cluster" >"$KUBECONFIG"
+fi
 [[ "$("${kc[@]}" config current-context)" == "$context" ]]
 "${kc[@]}" create namespace "$namespace"
 "${kc[@]}" label namespace "$namespace" pod-security.kubernetes.io/enforce=restricted
@@ -75,12 +108,18 @@ echo "== build and load local images"
 # alias image names during kind import. Use explicit Docker-compatible names
 # and separate imports; protect the actual PostgreSQL image identity.
 for image in "$platform_image" "$stub_image"; do
-  kind load docker-image --name "$cluster" "$image"
+  if [[ "$mode" == kind ]]; then
+    kind load docker-image --name "$cluster" "$image"
+  else
+    "$engine" save -o "$work/image.tar" "$image"
+    k3d image import --mode direct --cluster "$cluster" "$work/image.tar"
+    rm "$work/image.tar"
+  fi
 done
 # Docker's containerd image store can export an incomplete multi-platform
 # archive for a registry image. Let kind's kubelet pull PostgreSQL directly
 # in Docker CI. On rootless Podman, retain the locally tested import path.
-if [[ "$engine" == podman ]]; then
+if [[ "$engine" == podman && "$mode" == kind ]]; then
   "$engine" image inspect "$postgres_image" >/dev/null 2>&1 || "$engine" pull "$postgres_image"
   kind load docker-image --name "$cluster" "$postgres_image"
 fi
@@ -102,6 +141,35 @@ images:
     newName: docker.io/library/lp-kube-stub
     newTag: $cluster
 YAML
+if [[ "$mode" == k3s ]]; then
+  # Deliberate test-only persistent volume. The shipped evaluation remains
+  # disposable emptyDir; simulate a separately managed database with PVC.
+  cat >>"$work/manifests/smoke/kustomization.yaml" <<'YAML'
+patches:
+  - target:
+      kind: Deployment
+      name: launchpad-evaluation-postgres
+    patch: |-
+      - op: replace
+        path: /spec/template/spec/volumes/0
+        value:
+          name: data
+          persistentVolumeClaim:
+            claimName: evaluation-data
+YAML
+  cat >"$work/pvc.yaml" <<'YAML'
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: evaluation-data
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: 1Gi
+YAML
+  "${kn[@]}" apply -f "$work/pvc.yaml"
+fi
 cat >"$work/manifests/bootstrap-smoke/kustomization.yaml" <<YAML
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
@@ -222,6 +290,27 @@ if "${kn[@]}" exec pod/launchpad-api-peer -- /launchpad-helper get "http://$pod_
   exit 1
 fi
 [[ "$("${kn[@]}" exec pod/launchpad-api-peer -- /launchpad-helper get http://launchpad:8080/health)" == '{"ok":true}' ]]
+if [[ "$mode" == k3s ]]; then
+  [[ "$("${kn[@]}" exec pod/launchpad-api-peer -- /launchpad-helper get "http://$pod_ip:8080/health")" == '{"ok":true}' ]]
+  "${kn[@]}" label pod launchpad-api-peer launchpad.io/api-client-
+  # Allow the network-policy controller to converge; require a denied
+  # direct Pod-IP connection, not merely a service routing failure.
+  denied=false
+  for ((attempt=0; attempt<10; attempt++)); do
+    if ! "${kn[@]}" exec pod/launchpad-api-peer -- /launchpad-helper get "http://$pod_ip:8080/health" >/dev/null 2>&1; then
+      denied=true
+      break
+    fi
+    sleep 1
+  done
+  [[ "$denied" == true ]]
+  "${kn[@]}" label pod launchpad-api-peer launchpad.io/api-client=true
+  for ((attempt=0; attempt<10; attempt++)); do
+    if [[ "$("${kn[@]}" exec pod/launchpad-api-peer -- /launchpad-helper get "http://$pod_ip:8080/health" 2>/dev/null || true)" == '{"ok":true}' ]]; then break; fi
+    sleep 1
+  done
+  [[ "$("${kn[@]}" exec pod/launchpad-api-peer -- /launchpad-helper get "http://$pod_ip:8080/health")" == '{"ok":true}' ]]
+fi
 "${kn[@]}" delete pod launchpad-api-peer --wait=true
 
 # The stub has no Service or external port. Only exec in the same Pod can mint
@@ -229,8 +318,50 @@ fi
 admin="$("${kn[@]}" exec deployment/launchpad -c idp-stub -- /launchpad-helper get 'http://127.0.0.1:9000/mint?sub=smoke-admin')"
 (cd platform && CGO_ENABLED=0 go build -trimpath -o "$work/launchpad-report" ./cmd/launchpad-report)
 LAUNCHPAD_SMOKE_ADMIN_TOKEN="$admin" python3 packaging/platform/scripts/reporting-evaluation.py --url "$base" --reporter "$work/launchpad-report"
+if [[ "$mode" == k3s ]]; then
+  echo "== verify database outage, persisted data and API shutdown/restart"
+  db_pod="$("${kn[@]}" get pod -l app.kubernetes.io/name=launchpad-evaluation-postgres -o jsonpath='{.items[0].metadata.name}')"
+  "${kn[@]}" scale deployment/launchpad-evaluation-postgres --replicas=0
+  "${kn[@]}" wait --for=delete "pod/$db_pod" --timeout=90s
+  for ((attempt=0; attempt<20; attempt++)); do
+    if [[ "$(curl -sS -o /dev/null -w '%{http_code}' --max-time 3 "$base/ready" || true)" == 503 ]]; then break; fi
+    sleep 1
+  done
+  [[ "$(curl -sS -o /dev/null -w '%{http_code}' --max-time 3 "$base/ready")" == 503 ]]
+  [[ "$(curl -fsS --max-time 3 "$base/health")" == '{"ok":true}' ]]
+  "${kn[@]}" scale deployment/launchpad-evaluation-postgres --replicas=1
+  "${kn[@]}" rollout status deployment/launchpad-evaluation-postgres --timeout=180s
+  "${kn[@]}" rollout status deployment/launchpad --timeout=180s
+  # Let the existing connection pool recover.
+  for ((attempt=0; attempt<30; attempt++)); do
+    if [[ "$(curl -fsS --max-time 3 "$base/ready" 2>/dev/null || true)" == '{"ready":true}' ]]; then break; fi
+    sleep 1
+  done
+  [[ "$(curl -fsS --max-time 3 "$base/ready")" == '{"ready":true}' ]]
+  # Verify prior bootstrap and observation rows after the DB Pod replacement.
+  LAUNCHPAD_SMOKE_ADMIN_TOKEN="$admin" python3 - "$base" <<'PYREAD'
+import json, os, sys, urllib.request
+request = urllib.request.Request(sys.argv[1] + "/v1/deployment-observations",
+    headers={"Authorization": "Bearer " + os.environ["LAUNCHPAD_SMOKE_ADMIN_TOKEN"]})
+with urllib.request.urlopen(request, timeout=10) as response:
+    assert len(json.load(response)["items"]) >= 3
+PYREAD
+fi
 unset admin
 metrics="$("${kn[@]}" exec deployment/launchpad -c platform -- /launchpad-helper get http://127.0.0.1:8767/metrics)"
 grep -Eq '^launchpad_http_requests_total\{route="observation_reporting",status="201"\} [1-9][0-9]*$' <<<"$metrics"
 [[ "$(curl -sS -o /dev/null -w '%{http_code}' --max-time 3 -X POST "$base/internal/v1/jobs/claim")" == 404 ]]
+if [[ "$mode" == k3s ]]; then
+  # Check the platform's sanitized graceful stop marker with no raw log dump,
+  # and require the Pod to be removed within its termination budget.
+  pod="$("${kn[@]}" get pod -l app.kubernetes.io/name=launchpad,app.kubernetes.io/component=platform -o jsonpath='{.items[0].metadata.name}')"
+  timeout 50s "${kn[@]}" logs --follow "pod/$pod" -c platform 2>/dev/null |
+    grep -F '"msg":"server_stopped"' >"$work/shutdown-marker" &
+  shutdown_pid=$!
+  "${kn[@]}" scale deployment/launchpad --replicas=0
+  "${kn[@]}" wait --for=delete "pod/$pod" --timeout=45s
+  wait "$shutdown_pid"
+  [[ -s "$work/shutdown-marker" ]]
+  echo "PASS: K3s NetworkPolicy, persistent PostgreSQL recovery and bounded platform shutdown"
+fi
 echo "PASS: Kubernetes restricted Pod admission, probes, bootstrap, typed release, synthetic reports, metrics isolation and worker disabled"

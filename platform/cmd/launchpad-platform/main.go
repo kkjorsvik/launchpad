@@ -69,7 +69,7 @@ func run(args []string) error {
 func bootstrap() error {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	store, err := openStore(ctx)
+	store, err := awaitBootstrapStore(ctx, time.Second, openStore)
 	if err != nil {
 		return atStage("database", err)
 	}
@@ -293,6 +293,26 @@ func configuredAuth() (api.OIDCConfig, error) {
 		return api.OIDCConfig{Issuer: issuer, Audience: clientID, ClientID: clientID, JWKSURL: jwksURL, UserInfoURL: userInfoURL, UserInfoMethod: http.MethodPost}, nil
 	}
 	return api.OIDCConfig{}, errors.New("LAUNCHPAD_AUTH_PROVIDER must be oidc or workos")
+}
+
+// A freshly admitted Kubernetes Job can start before the network policy
+// controller has installed its DNS/database rules. Retry only establishing
+// the database connection, never migrations or the bootstrap transaction.
+// The caller's existing 30-second deadline bounds all attempts.
+func awaitBootstrapStore(ctx context.Context, interval time.Duration, open func(context.Context) (*postgres.Store, error)) (*postgres.Store, error) {
+	for {
+		store, err := open(ctx)
+		if err == nil {
+			return store, nil
+		}
+		timer := time.NewTimer(interval)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return nil, err
+		case <-timer.C:
+		}
+	}
 }
 
 func openStore(ctx context.Context) (*postgres.Store, error) {

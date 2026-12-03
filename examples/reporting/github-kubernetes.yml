@@ -1,0 +1,20 @@
+# Template only; NOT an active workflow. Add to an existing trusted job after
+# its build step. The existing deploy script must deploy the immutable digest
+# and wait for rollout/health before returning. Never run on untrusted PRs.
+- name: Deploy OCI website and report
+  env:
+    LAUNCHPAD_API_URL: ${{ vars.LAUNCHPAD_API_URL }}
+    LAUNCHPAD_MACHINE_CREDENTIAL: ${{ secrets.LAUNCHPAD_MACHINE_CREDENTIAL }}
+    IMAGE_DIGEST: ${{ steps.build.outputs.digest }}
+  shell: bash
+  run: |
+    set +x
+    if python3 examples/reporting/prepare.py --target ci/kubernetes-target.json \
+      --output lp-report --commit "$GITHUB_SHA" --digest "$IMAGE_DIGEST"; then
+      python3 examples/reporting/observe.py --release lp-report/release.json \
+        --header lp-report/header.json --evidence-dir lp-report --run-id "$GITHUB_REPOSITORY_ID:$GITHUB_RUN_ID:$GITHUB_JOB" \
+        --attempt "$GITHUB_RUN_ATTEMPT" -- ./ci/deploy-kubernetes "$IMAGE_DIGEST"
+    else
+      unset LAUNCHPAD_MACHINE_CREDENTIAL LAUNCHPAD_MACHINE_CREDENTIAL_FILE
+      ./ci/deploy-kubernetes "$IMAGE_DIGEST"
+    fi

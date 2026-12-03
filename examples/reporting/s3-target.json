@@ -1,0 +1,16 @@
+{
+  "artifact": {
+    "name": "site",
+    "type": "static-bundle",
+    "media_type": "application/zip",
+    "locator": {"bucket": "example-build-artifacts", "key": "website/build.zip"}
+  },
+  "header": {
+    "schema": 1,
+    "source": {"system": "github-actions", "instance": "github.com"},
+    "kind": "deploy",
+    "target": {"service": {"id": "svc_example"}, "environment": {"id": "env_example"}},
+    "destination": {"type": "aws-s3", "locator": {"account_id": "123456789012", "region": "us-east-1", "bucket": "example-website", "prefix": "www"}},
+    "binding": {"id": "binding_example", "revision": 1}
+  }
+}

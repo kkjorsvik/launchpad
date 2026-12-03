@@ -11,6 +11,7 @@ on:
     paths:
       - "packaging/platform/**"
       - "packaging/kubernetes/**"
+      - "examples/reporting/**"
       - "platform/**"
       - "!platform/**/*_test.go"
       - "!platform/**/*.md"
@@ -20,6 +21,7 @@ on:
     paths:
       - "packaging/platform/**"
       - "packaging/kubernetes/**"
+      - "examples/reporting/**"
       - "platform/**"
       - "!platform/**/*_test.go"
       - "!platform/**/*.md"
@@ -87,6 +89,9 @@ jobs:
             echo "::error::compose accepted an empty environment"; exit 1
           fi
 
+      - name: Exercise reporting templates with synthetic commands
+        run: python3 examples/reporting/test_reporting.py
+
       - name: Run disposable smoke test
         working-directory: packaging/platform
         timeout-minutes: 15
@@ -104,7 +109,11 @@ jobs:
           true
 
   kubernetes:
-    name: Disposable Kubernetes packaging smoke test
+    name: Disposable Kubernetes packaging smoke test (${{ matrix.mode }})
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [kind, k3s]
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -121,16 +130,25 @@ jobs:
       - name: Install pinned local Kubernetes tools
         run: |
           set -euo pipefail
-          go install sigs.k8s.io/kind@v0.33.0
-          echo "$(go env GOPATH)/bin" >>"$GITHUB_PATH"
+          if [[ "${{ matrix.mode }}" == kind ]]; then
+            go install sigs.k8s.io/kind@v0.33.0
+            echo "$(go env GOPATH)/bin" >>"$GITHUB_PATH"
+          fi
           mkdir -p "$RUNNER_TEMP/kube-tools"
           cd "$RUNNER_TEMP/kube-tools"
-          curl -fsSL --retry 3 https://dl.k8s.io/release/v1.37.0/bin/linux/amd64/kubectl -o kubectl
-          curl -fsSL --retry 3 https://dl.k8s.io/release/v1.37.0/bin/linux/amd64/kubectl.sha256 -o kubectl.sha256
+          kube_version=v1.37.0
+          if [[ "${{ matrix.mode }}" == k3s ]]; then kube_version=v1.35.3; fi
+          curl -fsSL --retry 3 "https://dl.k8s.io/release/$kube_version/bin/linux/amd64/kubectl" -o kubectl
+          curl -fsSL --retry 3 "https://dl.k8s.io/release/$kube_version/bin/linux/amd64/kubectl.sha256" -o kubectl.sha256
           checksum="$(tr -d '[:space:]' <kubectl.sha256)"
           [[ "$checksum" =~ ^[a-f0-9]{64}$ ]]
           printf '%s  kubectl\n' "$checksum" | sha256sum --strict -c -
           chmod 0755 kubectl
+          if [[ "${{ matrix.mode }}" == k3s ]]; then
+            curl -fsSL --retry 3 https://github.com/k3d-io/k3d/releases/download/v5.8.3/k3d-linux-amd64 -o k3d
+            printf '%s  k3d\n' 'dbaa79a76ace7f4ca230a1ff41dc7d8a5036a8ad0309e9c54f9bf3836dbe853e' | sha256sum --strict -c -
+            chmod 0755 k3d
+          fi
           echo "$RUNNER_TEMP/kube-tools" >>"$GITHUB_PATH"
       - name: Lint and render Kustomize variants
         run: |
@@ -139,7 +157,7 @@ jobs:
           for variant in base bootstrap evaluation tests; do
             kubectl kustomize "packaging/kubernetes/$variant" >/dev/null
           done
-      - name: Disposable kind evaluation
+      - name: Disposable Kubernetes evaluation
         env:
           KIND_EXPERIMENTAL_PROVIDER: docker
-        run: ./packaging/kubernetes/scripts/smoke-test.sh
+        run: ./packaging/kubernetes/scripts/smoke-test.sh ${{ matrix.mode }}
