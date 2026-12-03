@@ -254,7 +254,7 @@ def evaluate(url, reporter):
                 with drop_registration_response(url, site) as (proxy, requests):
                     pipeline("website-success-" + dest_type, 0, dict(child_env, LAUNCHPAD_API_URL=proxy))
                     if requests != [(f"/v1/machine/services/{site}/releases", 201),
-                                    ("/v1/deployment-observations", 201), ("/v1/deployment-observations", 200)]:
+                                    ("/v1/deployment-observations", 201), ("/v1/deployment-observations", 201)]:
                         raise RuntimeError("uncertain registration was retried or observations were lost")
             else:
                 pipeline("website-success-" + dest_type, 0, child_env)

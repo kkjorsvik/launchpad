@@ -164,7 +164,7 @@ done
 echo "== provider facts"
 check "Keycloak discovery issuer equals the configured issuer" bash -c '[[ "$(grep -o "\"issuer\":\"[^\"]*\"" "$1" | head -1)" == "\"issuer\":\"$2\"" ]]' _ "$work/discovery.json" "$issuer"
 check "Keycloak advertises PKCE S256" grep -q '"S256"' "$work/discovery.json"
-check "Launchpad started using discovery against Keycloak" bash -c '"$@" logs platform 2>&1 | grep -q "listening at"' _ "${compose[@]}"
+check "Launchpad started using discovery against Keycloak" bash -c '"$@" logs platform 2>&1 | grep -Fq "\"msg\":\"server_started\""' _ "${compose[@]}"
 
 echo "== browser login"
 jar="$work/launchpad.jar"
