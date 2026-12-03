@@ -1,0 +1,89 @@
+# Run once and explicitly after creating the configuration, database, and SA.
+# The platform refuses duplicate organization bootstrap.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: launchpad-bootstrap
+  labels:
+    app.kubernetes.io/name: launchpad
+    app.kubernetes.io/component: bootstrap
+spec:
+  backoffLimit: 0
+  activeDeadlineSeconds: 90
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: launchpad
+        app.kubernetes.io/component: bootstrap
+    spec:
+      serviceAccountName: launchpad
+      automountServiceAccountToken: false
+      restartPolicy: Never
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: bootstrap
+          image: launchpad-platform:local
+          imagePullPolicy: Never
+          command: ["/launchpad-platform"]
+          args: ["bootstrap"]
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          resources:
+            requests:
+              cpu: 100m
+              memory: 64Mi
+            limits:
+              cpu: "1"
+              memory: 256Mi
+          env:
+            - name: LAUNCHPAD_ORGANIZATION_ID
+              valueFrom:
+                configMapKeyRef:
+                  name: launchpad-config
+                  key: LAUNCHPAD_ORGANIZATION_ID
+            - name: LAUNCHPAD_ORGANIZATION_SLUG
+              valueFrom:
+                configMapKeyRef:
+                  name: launchpad-config
+                  key: LAUNCHPAD_ORGANIZATION_SLUG
+            - name: LAUNCHPAD_ORGANIZATION_NAME
+              valueFrom:
+                configMapKeyRef:
+                  name: launchpad-config
+                  key: LAUNCHPAD_ORGANIZATION_NAME
+            - name: LAUNCHPAD_AUTH_PROVIDER
+              valueFrom:
+                configMapKeyRef:
+                  name: launchpad-config
+                  key: LAUNCHPAD_AUTH_PROVIDER
+            - name: WORKOS_ISSUER
+              valueFrom:
+                configMapKeyRef:
+                  name: launchpad-config
+                  key: WORKOS_ISSUER
+                  optional: true
+            - name: LAUNCHPAD_OIDC_ISSUER
+              valueFrom:
+                configMapKeyRef:
+                  name: launchpad-config
+                  key: LAUNCHPAD_OIDC_ISSUER
+                  optional: true
+            - name: LAUNCHPAD_DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: launchpad-secrets
+                  key: LAUNCHPAD_DATABASE_URL
+            - name: LAUNCHPAD_BOOTSTRAP_SUBJECT
+              valueFrom:
+                secretKeyRef:
+                  name: launchpad-bootstrap
+                  key: LAUNCHPAD_BOOTSTRAP_SUBJECT

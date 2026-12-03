@@ -1,0 +1,47 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: launchpad
+spec:
+  template:
+    spec:
+      initContainers:
+        - name: idp-stub
+          image: launchpad-idp-stub:smoke
+          imagePullPolicy: Never
+          restartPolicy: Always
+          command: ["/idp-stub"]
+          env:
+            - name: STUB_ISSUER
+              valueFrom:
+                configMapKeyRef:
+                  name: launchpad-config
+                  key: WORKOS_ISSUER
+            - name: STUB_CLIENT_ID
+              valueFrom:
+                configMapKeyRef:
+                  name: launchpad-config
+                  key: WORKOS_CLIENT_ID
+          startupProbe:
+            exec:
+              command: ["/launchpad-helper", "get", "http://127.0.0.1:9000/jwks"]
+            periodSeconds: 2
+            timeoutSeconds: 6
+            failureThreshold: 30
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          resources:
+            requests:
+              cpu: 25m
+              memory: 16Mi
+            limits:
+              cpu: 250m
+              memory: 64Mi
+      containers:
+        - name: platform
+          env:
+            - name: LAUNCHPAD_COOKIE_SECURE
+              value: "false"

@@ -1,0 +1,36 @@
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: launchpad-evaluation-database-egress
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: launchpad
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: launchpad-evaluation-postgres
+      ports:
+        - port: 5432
+          protocol: TCP
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: launchpad-evaluation-database-boundary
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: launchpad-evaluation-postgres
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: launchpad
+      ports:
+        - port: 5432
+          protocol: TCP
+  egress: []
