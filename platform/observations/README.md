@@ -129,6 +129,13 @@ reads, filtering/cursor pagination and HTTP response mapping are deferred.
 Storage loads only scoped records and recomputes projections using DB time.
 All database errors exposed by the observation path use fixed classifications.
 
+## Reporting and read API (increment 2)
+
+See [the implemented HTTP contract](../api/deployment-observations.md) for
+closed DTOs, machine authentication and transactional scope validation, human
+service visibility, pagination, rate limits and accepted-report diagnostics.
+The historical descriptions above are the Increment 1 baseline.
+
 ## Follow-up
 
 HTTP closed DTOs, machine authentication accessor/federation and corroborated

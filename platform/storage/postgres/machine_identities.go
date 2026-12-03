@@ -10,7 +10,7 @@ import (
 )
 
 const machineInsertColumns = `id,organization_id,name,status,created_by,updated_by,created_at,updated_at`
-const machineColumns = machineInsertColumns + `,source_system,source_instance,last_used_at`
+const machineColumns = machineInsertColumns + `,source_system,source_instance,last_used_at,last_reported_at`
 const machineGrantColumns = `id,organization_id,machine_identity_id,capability,service_id,environment_id,granted_by,granted_at,revoked_by,revoked_at`
 
 func machineError(err error) error {
@@ -34,7 +34,7 @@ func machineError(err error) error {
 func scanMachine(row pgx.Row) (domain.MachineIdentity, error) {
 	var m domain.MachineIdentity
 	var system, instance *string
-	err := row.Scan(&m.ID, &m.OrganizationID, &m.Name, &m.Status, &m.CreatedBy, &m.UpdatedBy, &m.CreatedAt, &m.UpdatedAt, &system, &instance, &m.LastUsedAt)
+	err := row.Scan(&m.ID, &m.OrganizationID, &m.Name, &m.Status, &m.CreatedBy, &m.UpdatedBy, &m.CreatedAt, &m.UpdatedAt, &system, &instance, &m.LastUsedAt, &m.LastReportedAt)
 	if err == nil && system != nil && instance != nil {
 		m.Source = &domain.MachineSource{System: *system, Instance: *instance}
 	}

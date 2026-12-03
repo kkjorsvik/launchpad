@@ -142,7 +142,7 @@ func TestMachineHTTPPersistenceLifecycle(t *testing.T) {
 	noSecret(request(handler, "GET", "/v1/machine/self", first.Secret, "", 200), first.Secret)
 	request(handler, "GET", base, first.Secret, "", 401)
 	request(handler, "POST", "/internal/v1/jobs/claim", first.Secret, `{}`, 401)
-	request(handler, "POST", "/v1/deployment-observations", first.Secret, `{}`, 404)
+	request(handler, "POST", "/v1/deployment-observations", first.Secret, `{}`, 422)
 	request(handler, "GET", "/v1/machine/self", admin, "", 401)
 	request(handler, "GET", "/v1/machine/self", strings.Repeat("w", 32), "", 401)
 	reportBody := fmt.Sprintf(`{"capability":"deployment.observation.report","service_id":%q,"environment_id":%q}`, f.service.ID, f.required.ID)

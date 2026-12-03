@@ -1,8 +1,8 @@
 # Machine identity management and authentication — increment 3
 
 The internal lifecycle from #83/#85 is exposed through administrator-only HTTP
-routes. #86's observation records are unchanged: no machine reporting or
-machine-authorized release creation endpoint is registered here.
+routes. Reporting is documented separately in [deployment observations](deployment-observations.md).
+Machine-authorized release creation remains disabled.
 
 ## Authentication boundaries
 
@@ -28,7 +28,7 @@ cookie is present. Existing human and worker token formats and execution
 behavior otherwise remain unchanged. Operators must not use the reserved
 machine credential format for worker tokens.
 
-The sole machine-authenticated route in this increment is:
+The machine identity diagnostic route is:
 
 | Method | Path | Result |
 | --- | --- | --- |
@@ -80,7 +80,7 @@ Example identity creation body:
 ```
 
 Identity responses include id, organization_id, name, status, source (null
-until registered), created_by, updated_by, created_at, updated_at, last_used_at.
+until registered), created_by, updated_by, created_at, updated_at, last_used_at, last_reported_at (last accepted observation event receipt, null until reporting).
 Names are validated by the existing domain rules; rename does not change ID.
 Disable is terminal, and disabled identities remain visible to administrators.
 Source registration uses e.g. {"system":"github-actions","instance":"github.com"}

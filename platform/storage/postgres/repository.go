@@ -34,9 +34,22 @@ func (store *Store) LoadAuthorizationContext(ctx context.Context, userID domain.
 		return domain.AuthorizationContext{}, fmt.Errorf("begin authorization snapshot: %w", err)
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
+	snapshot, err := loadAuthorizationContextInTx(ctx, tx, userID, organizationID)
+	if err != nil {
+		return domain.AuthorizationContext{}, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return domain.AuthorizationContext{}, fmt.Errorf("finish authorization snapshot: %w", err)
+	}
+	return snapshot, nil
+}
+
+// Keep the existing evaluator's authoritative snapshot reusable within a
+// resource read transaction, so membership and visibility share one snapshot.
+func loadAuthorizationContextInTx(ctx context.Context, tx pgx.Tx, userID domain.UserID, organizationID domain.OrganizationID) (domain.AuthorizationContext, error) {
 	snapshot := domain.AuthorizationContext{}
 	var userStatus string
-	err = tx.QueryRow(ctx, `SELECT id, identity_issuer, identity_subject, status, created_at FROM users WHERE id=$1`, userID).
+	err := tx.QueryRow(ctx, `SELECT id, identity_issuer, identity_subject, status, created_at FROM users WHERE id=$1`, userID).
 		Scan(&snapshot.User.ID, &snapshot.User.IdentityIssuer, &snapshot.User.IdentitySubject, &userStatus, &snapshot.User.CreatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return domain.AuthorizationContext{}, domain.ErrNotFound
@@ -195,9 +208,6 @@ func (store *Store) LoadAuthorizationContext(ctx context.Context, userID domain.
 		return domain.AuthorizationContext{}, fmt.Errorf("read environment grants: %w", err)
 	}
 	rows.Close()
-	if err := tx.Commit(ctx); err != nil {
-		return domain.AuthorizationContext{}, fmt.Errorf("finish authorization snapshot: %w", err)
-	}
 	return snapshot, nil
 }
 

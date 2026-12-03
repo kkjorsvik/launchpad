@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"github.com/kkjorsvik/launchpad/platform/domain"
+	"github.com/kkjorsvik/launchpad/platform/machineidentity"
+	"github.com/kkjorsvik/launchpad/platform/observations"
 )
 
 func observationFixture(t *testing.T) (*lifecycleFixture, domain.MachinePrincipal, domain.ObservationHeader) {
@@ -197,6 +199,10 @@ func TestObservationUnmatchedAndConcurrentIngest(t *testing.T) {
 	if _, err := s.pool.Exec(ctx, `CREATE FUNCTION fail_observation_audit() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.action='deployment_observation.run.finished' THEN RAISE EXCEPTION 'audit canary'; END IF; RETURN NEW; END; $$; CREATE TRIGGER fail_observation_audit BEFORE INSERT ON audit_events FOR EACH ROW EXECUTE FUNCTION fail_observation_audit()`); err != nil {
 		t.Fatal(err)
 	}
+	beforeReport, err := s.GetMachineIdentity(ctx, f.admin.ID, f.organization, p.MachineIdentityID)
+	if err != nil || beforeReport.LastReportedAt == nil {
+		t.Fatal("missing accepted report diagnostic", err)
+	}
 	terminal := observedEvent("failed", 2, domain.ObservationFinished, at, domain.ObservationEventData{Result: domain.ObservationFailed, Effect: domain.EffectUnknown, FailureCode: "rollback_failed", Rollback: &domain.ObservationRollbackClaim{Attempted: true}})
 	if _, err := s.IngestDeploymentObservation(ctx, p, h, []domain.ObservationEventInput{terminal}); err == nil || strings.Contains(err.Error(), "audit canary") {
 		t.Fatalf("unsafe audit failure=%v", err)
@@ -204,6 +210,10 @@ func TestObservationUnmatchedAndConcurrentIngest(t *testing.T) {
 	r, err := s.GetDeploymentObservation(ctx, f.admin.ID, f.organization, id, time.Nanosecond)
 	if err != nil || len(r.Events) != 1 || r.Derived.State != domain.ObservationInProgress || !r.Derived.Stale {
 		t.Fatalf("rollback or stale=%+v err=%v", r, err)
+	}
+	afterReport, err := s.GetMachineIdentity(ctx, f.admin.ID, f.organization, p.MachineIdentityID)
+	if err != nil || afterReport.LastReportedAt == nil || !afterReport.LastReportedAt.Equal(*beforeReport.LastReportedAt) {
+		t.Fatal("failed audit advanced diagnostics", err)
 	}
 	h.ExternalRunID = "new-run"
 	if _, err := s.IngestDeploymentObservation(ctx, p, h, []domain.ObservationEventInput{terminal}); err == nil {
@@ -315,7 +325,7 @@ func TestConcurrentObservationSequenceConflict(t *testing.T) {
 func TestObservationMigrationCompatibility(t *testing.T) {
 	ctx := t.Context()
 	s := integrationStore(t)
-	applyMigrationsThrough(t, s, 16)
+	applyMigrationsThrough(t, s, 17)
 	const org domain.OrganizationID = "org_upgrade"
 	admin, err := s.BootstrapOrganization(ctx, org, "upgrade", "Upgrade", "issuer", "admin")
 	if err != nil {
@@ -341,23 +351,64 @@ func TestObservationMigrationCompatibility(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	m, err := s.CreateMachineIdentity(ctx, admin.ID, org, "old reporter")
+	// Seed the historical schema directly, rather than querying new columns
+	// through the current-version repository before applying migrations.
+	token, verifier, err := machineidentity.Generate("mcred_01234567-89ab-cdef-0123-456789abcdef")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.RegisterMachineSource(ctx, admin.ID, org, m.ID, domain.MachineSource{System: "ci", Instance: "test"}); err != nil {
-		t.Fatal(err)
-	}
-	grant, err := s.CreateMachineGrant(ctx, admin.ID, org, m.ID, domain.MachineScope{Capability: domain.MachineCapabilityReportDeployment, ServiceID: service.ID, EnvironmentID: &env.ID})
+	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, token, err := s.IssueMachineCredential(ctx, admin.ID, org, m.ID, []domain.MachineGrantID{grant.ID}, time.Now().Add(time.Hour))
+	defer tx.Rollback(ctx)
+	for _, statement := range []struct {
+		sql  string
+		args []any
+	}{
+		{`INSERT INTO machine_identities(id,organization_id,name,status,created_by,updated_by,created_at,updated_at,source_system,source_instance) VALUES ('machine_old',$1,'old reporter','active',$2,$2,now(),now(),'ci','test')`, []any{org, admin.ID}},
+		{`INSERT INTO machine_grants(id,organization_id,machine_identity_id,capability,service_id,environment_id,granted_by,granted_at) VALUES ('grant_old',$1,'machine_old','deployment.observation.report',$2,$3,$4,now())`, []any{org, service.ID, env.ID, admin.ID}},
+		{`INSERT INTO machine_credentials(id,organization_id,machine_identity_id,verifier,scope_count,created_by,created_at,expires_at) VALUES ('mcred_01234567-89ab-cdef-0123-456789abcdef',$1,'machine_old',$2,1,$3,now(),now()+interval '1 hour')`, []any{org, verifier[:], admin.ID}},
+		{`INSERT INTO machine_credential_grants(organization_id,machine_identity_id,credential_id,grant_id) VALUES ($1,'machine_old','mcred_01234567-89ab-cdef-0123-456789abcdef','grant_old')`, []any{org}},
+	} {
+		if _, err := tx.Exec(ctx, statement.sql, statement.args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	receipt := time.Now().UTC().Add(-time.Minute).Truncate(time.Microsecond)
+	header := domain.ObservationHeader{Source: domain.MachineSource{System: "ci", Instance: "test"}, ExternalRunID: "old-run", Attempt: 1, ServiceID: service.ID, EnvironmentID: env.ID, Kind: domain.ObservationDeploy, Release: domain.ObservedRelease{ID: release.ID}, Destination: domain.ObservedDestination{Type: domain.DestinationECS, Locator: bindingSettings().Locator}}
+	header, err = observations.CanonicalHeader(header)
 	if err != nil {
+		t.Fatal(err)
+	}
+	hash, err := observations.Hash(header)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.pool.Exec(ctx, `INSERT INTO deployment_observations(id,organization_id,source_system,source_instance,external_run_id,external_attempt,external_job,service_id,environment_id,reporter_identity_id,first_received_at,reported_header,header_hash,release_id,release_match,artifact_ids,source_mismatch,binding_match,binding_disabled) VALUES ('old-run',$1,'ci','test','old-run',1,'',$2,$3,'machine_old',$4,$5,$6,$7,'reference_only','[]',false,'no_binding',false)`, org, service.ID, env.ID, receipt, header, hash[:], release.ID); err != nil {
+		t.Fatal(err)
+	}
+	event := observedEvent("start", 1, domain.ObservationStarted, receipt, domain.ObservationEventData{})
+	eventHash, err := observations.Hash(event)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.pool.Exec(ctx, `INSERT INTO deployment_observation_events(organization_id,run_id,event_id,sequence,kind,occurred_at,received_at,ingest_sequence,payload,payload_hash,reporter_identity_id,credential_id,binding_changed) VALUES ($1,'old-run','start',1,'started',$2,$2,1,$3,$4,'machine_old','mcred_01234567-89ab-cdef-0123-456789abcdef',false)`, org, receipt, event, eventHash[:]); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.Migrate(ctx); err != nil {
 		t.Fatal(err)
+	}
+	m, err := s.GetMachineIdentity(ctx, admin.ID, org, "machine_old")
+	if err != nil || m.LastReportedAt == nil || !m.LastReportedAt.Equal(receipt) {
+		t.Fatal("historical receipt not backfilled", err)
+	}
+	run, err := s.GetVisibleDeploymentObservation(ctx, admin.ID, org, "old-run")
+	if err != nil || len(run.Events) != 1 || !run.Events[0].ReceivedAt.Equal(receipt) {
+		t.Fatal("historical event changed", err)
 	}
 	if _, err := s.LoadRelease(ctx, release.ID); err != nil {
 		t.Fatal(err)
@@ -369,8 +420,8 @@ func TestObservationMigrationCompatibility(t *testing.T) {
 		t.Fatal(err)
 	}
 	var count int
-	if err := s.pool.QueryRow(ctx, `SELECT count(*) FROM deployment_observations`).Scan(&count); err != nil || count != 0 {
-		t.Fatal("migration invented runs")
+	if err := s.pool.QueryRow(ctx, `SELECT count(*) FROM deployment_observations`).Scan(&count); err != nil || count != 1 {
+		t.Fatal("migration changed runs")
 	}
 	if err := s.Migrate(ctx); err != nil {
 		t.Fatal(err)
