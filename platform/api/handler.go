@@ -108,6 +108,7 @@ func newHandler(organizationID domain.OrganizationID, repository Repository, aut
 	h.registerProviderConnectionRoutes(mux, authenticator)
 	h.registerDestinationBindingRoutes(mux, authenticator)
 	h.registerMachineIdentityRoutes(mux, authenticator)
+	h.registerObservationRoutes(mux, authenticator)
 	mux.Handle("PUT /v1/services/{serviceID}/repositories/{linkID}/provider-connection", RequireAuthentication(authenticator, http.HandlerFunc(h.setRepositoryConnection)))
 	if workerAuthenticator != nil {
 		workerJobs, ok := repository.(WorkerRepository)

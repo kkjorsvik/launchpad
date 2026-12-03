@@ -28,6 +28,7 @@ var ErrInvalidMachineGrant = errors.New("invalid machine grant")
 type MachineIdentity struct {
 	Source         *MachineSource
 	LastUsedAt     *time.Time
+	LastReportedAt *time.Time
 	ID             MachineIdentityID
 	OrganizationID OrganizationID
 	Name           string

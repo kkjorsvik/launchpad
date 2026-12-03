@@ -87,8 +87,7 @@ type machineSelfResponse struct {
 	Source               machineSourceResponse              `json:"source"`
 }
 
-// This diagnostic is the sole machine-authenticated HTTP operation in this
-// increment. It does not authorize release registration or observation.
+// This diagnostic does not itself authorize release registration or observation.
 func machineSelf(w http.ResponseWriter, r *http.Request) {
 	p, ok := MachinePrincipalFromContext(r.Context())
 	if !ok {

@@ -95,8 +95,21 @@ func projectObservation(run *domain.ObservationRun, stored []storedObservationEv
 // principal. Recheck its live credential and exact grant under the organization
 // lock in a fresh read-committed transaction; never authorize a deployment.
 func (store *Store) IngestDeploymentObservation(ctx context.Context, p domain.MachinePrincipal, header domain.ObservationHeader, events []domain.ObservationEventInput) (domain.ObservationIngestResult, error) {
+	return store.ingestDeploymentObservation(ctx, p, header, events, nil)
+}
+
+// ReportDeploymentObservation resolves ID/slug selectors inside the same
+// organization-locked ingest transaction before checking the exact grant.
+func (store *Store) ReportDeploymentObservation(ctx context.Context, p domain.MachinePrincipal, target domain.ObservationTarget, header domain.ObservationHeader, events []domain.ObservationEventInput) (domain.ObservationIngestResult, error) {
+	if !target.Service.Valid() || !target.Environment.Valid() {
+		return domain.ObservationIngestResult{}, domain.ErrInvalidObservation
+	}
+	return store.ingestDeploymentObservation(ctx, p, header, events, &target)
+}
+func (store *Store) ingestDeploymentObservation(ctx context.Context, p domain.MachinePrincipal, header domain.ObservationHeader, events []domain.ObservationEventInput, target *domain.ObservationTarget) (domain.ObservationIngestResult, error) {
+
 	var result domain.ObservationIngestResult
-	if p.OrganizationID == "" || header.ServiceID == "" || header.EnvironmentID == "" {
+	if p.OrganizationID == "" || (target == nil && (header.ServiceID == "" || header.EnvironmentID == "")) {
 		return result, domain.ErrAccessDenied
 	}
 	tx, err := store.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.ReadCommitted})
@@ -107,6 +120,13 @@ func (store *Store) IngestDeploymentObservation(ctx context.Context, p domain.Ma
 	var orgStatus string
 	if err := tx.QueryRow(ctx, `SELECT status FROM organizations WHERE id=$1 FOR UPDATE`, p.OrganizationID).Scan(&orgStatus); err != nil || orgStatus != string(domain.OrganizationActive) {
 		return result, domain.ErrAccessDenied
+	}
+	if target != nil {
+		err := tx.QueryRow(ctx, `SELECT s.id,e.id FROM service_environments se JOIN services s ON s.organization_id=se.organization_id AND s.id=se.service_id JOIN environments e ON e.organization_id=se.organization_id AND e.id=se.environment_id
+  WHERE se.organization_id=$1 AND (($2<>'' AND s.id=$2) OR ($3<>'' AND s.slug=$3)) AND (($4<>'' AND e.id=$4) OR ($5<>'' AND e.slug=$5))`, p.OrganizationID, target.Service.ID, target.Service.Slug, target.Environment.ID, target.Environment.Slug).Scan(&header.ServiceID, &header.EnvironmentID)
+		if err != nil {
+			return result, domain.ErrAccessDenied
+		}
 	}
 	scope := domain.MachineScope{Capability: domain.MachineCapabilityReportDeployment, ServiceID: header.ServiceID, EnvironmentID: &header.EnvironmentID}
 	if err := checkMachinePrincipalAuthorization(ctx, tx, p, scope); err != nil {
@@ -240,6 +260,11 @@ func (store *Store) IngestDeploymentObservation(ctx context.Context, p domain.Ma
 	}
 	if before != domain.ObservationDisputed && r.Derived.State == domain.ObservationDisputed {
 		if err := audit("deployment_observation.disputed"); err != nil {
+			return result, observationError(err)
+		}
+	}
+	if len(accepted) > 0 {
+		if _, err := tx.Exec(ctx, `UPDATE machine_identities SET last_reported_at=GREATEST(last_reported_at,$3) WHERE organization_id=$1 AND id=$2`, p.OrganizationID, p.MachineIdentityID, now); err != nil {
 			return result, observationError(err)
 		}
 	}

@@ -46,6 +46,7 @@ type machineIdentityResponse struct {
 	CreatedAt      time.Time                    `json:"created_at"`
 	UpdatedAt      time.Time                    `json:"updated_at"`
 	LastUsedAt     *time.Time                   `json:"last_used_at"`
+	LastReportedAt *time.Time                   `json:"last_reported_at"`
 }
 type machineGrantResponse struct {
 	ID                domain.MachineGrantID    `json:"id"`
@@ -80,7 +81,7 @@ type issuedMachineCredentialResponse struct {
 }
 
 func formatMachineIdentity(m domain.MachineIdentity) machineIdentityResponse {
-	out := machineIdentityResponse{ID: m.ID, OrganizationID: m.OrganizationID, Name: m.Name, Status: m.Status, CreatedBy: m.CreatedBy, UpdatedBy: m.UpdatedBy, CreatedAt: m.CreatedAt, UpdatedAt: m.UpdatedAt, LastUsedAt: m.LastUsedAt}
+	out := machineIdentityResponse{ID: m.ID, OrganizationID: m.OrganizationID, Name: m.Name, Status: m.Status, CreatedBy: m.CreatedBy, UpdatedBy: m.UpdatedBy, CreatedAt: m.CreatedAt, UpdatedAt: m.UpdatedAt, LastUsedAt: m.LastUsedAt, LastReportedAt: m.LastReportedAt}
 	if m.Source != nil {
 		out.Source = &machineSourceResponse{System: m.Source.System, Instance: m.Source.Instance}
 	}
