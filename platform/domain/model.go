@@ -205,18 +205,23 @@ type ServiceEnvironment struct {
 	CreatedAt     time.Time
 }
 
+// MaxMachineReleaseSources bounds the source verification fan-out per machine request.
+const MaxMachineReleaseSources = 100
+
 // Release identifies immutable source and artifact inputs for a service.
 // SourceCommit is retained as the compatibility primary commit; Sources is
 // empty only for older or explicitly unattributed single-commit releases.
 type Release struct {
-	Artifacts    []ReleaseArtifact
-	ID           ReleaseID
-	ServiceID    ServiceID
-	SourceCommit string
-	Sources      []ReleaseSource
-	ImageDigest  string
-	CreatedBy    UserID
-	CreatedAt    time.Time
+	Artifacts             []ReleaseArtifact
+	ID                    ReleaseID
+	ServiceID             ServiceID
+	SourceCommit          string
+	Sources               []ReleaseSource
+	ImageDigest           string
+	CreatedBy             UserID
+	CreatedByMachineID    *MachineIdentityID
+	CreatedByCredentialID *MachineCredentialID
+	CreatedAt             time.Time
 }
 
 // ReleaseSource records one immutable repository revision included in a

@@ -2,7 +2,7 @@
 
 The internal lifecycle from #83/#85 is exposed through administrator-only HTTP
 routes. Reporting is documented separately in [deployment observations](deployment-observations.md).
-Machine-authorized release creation remains disabled.
+Machine-authorized release creation is documented in [releases](releases.md#machine-authorized-release-registration).
 
 ## Authentication boundaries
 

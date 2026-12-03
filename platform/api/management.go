@@ -90,10 +90,12 @@ type releaseResponse struct {
 	// ImageDigest is the legacy compatibility projection: the digest of the
 	// release's single OCI image, or "" for static-only and multi-artifact
 	// releases. Typed clients should read Artifacts.
-	ImageDigest string                    `json:"image_digest"`
-	Artifacts   []releaseArtifactResponse `json:"artifacts"`
-	CreatedBy   domain.UserID             `json:"created_by"`
-	CreatedAt   string                    `json:"created_at"`
+	ImageDigest           string                      `json:"image_digest"`
+	Artifacts             []releaseArtifactResponse   `json:"artifacts"`
+	CreatedBy             domain.UserID               `json:"created_by"`
+	CreatedAt             string                      `json:"created_at"`
+	CreatedByMachineID    *domain.MachineIdentityID   `json:"created_by_machine_id,omitempty"`
+	CreatedByCredentialID *domain.MachineCredentialID `json:"created_by_credential_id,omitempty"`
 }
 
 type releaseSourceResponse struct {
@@ -677,6 +679,10 @@ func (h *Handler) createRelease(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	h.registerRelease(w, r, serviceID, principal.UserID, nil)
+}
+
+func (h *Handler) registerRelease(w http.ResponseWriter, r *http.Request, serviceID domain.ServiceID, actor domain.UserID, machine *domain.MachinePrincipal) {
 	var input createReleaseInput
 	size, ok := decodeJSONBodyMeasured(w, r, &input, releaseBodyLimit)
 	if !ok {
@@ -713,10 +719,14 @@ func (h *Handler) createRelease(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusBadRequest, code)
 			return
 		}
-		if typedRepository, ok = h.management.(TypedReleaseRepository); !ok {
+		if typedRepository, ok = h.management.(TypedReleaseRepository); machine == nil && !ok {
 			writeError(w, http.StatusServiceUnavailable, "typed_releases_unavailable")
 			return
 		}
+	}
+	if machine != nil && len(input.Sources) > domain.MaxMachineReleaseSources {
+		writeError(w, http.StatusBadRequest, "invalid_release_sources")
+		return
 	}
 	registrations := make([]domain.ReleaseSourceRegistration, 0, len(input.Sources))
 	if len(input.Sources) == 0 {
@@ -760,6 +770,10 @@ func (h *Handler) createRelease(w http.ResponseWriter, r *http.Request) {
 			writeManagementError(w, err)
 			return
 		}
+		if machine != nil && len(links) != len(registrations) {
+			writeError(w, http.StatusBadRequest, "invalid_release_sources")
+			return
+		}
 		linksByID := make(map[domain.ServiceRepositoryID]domain.ServiceRepository, len(links))
 		for _, link := range links {
 			linksByID[link.ID] = link
@@ -784,19 +798,25 @@ func (h *Handler) createRelease(w http.ResponseWriter, r *http.Request) {
 	}
 	var release domain.Release
 	var err error
-	if legacy {
-		release, err = h.management.CreateRelease(r.Context(), principal.UserID, h.organizationID,
+	if machine != nil {
+		release, err = h.repository.(MachineReleaseRepository).CreateMachineRelease(r.Context(), *machine, serviceID, input.SourceCommit, registrations, imageDigest, specs)
+	} else if legacy {
+		release, err = h.management.CreateRelease(r.Context(), actor, h.organizationID,
 			serviceID, input.SourceCommit, registrations, imageDigest)
 	} else {
-		release, err = typedRepository.CreateReleaseWithArtifacts(r.Context(), principal.UserID, h.organizationID,
+		release, err = typedRepository.CreateReleaseWithArtifacts(r.Context(), actor, h.organizationID,
 			serviceID, input.SourceCommit, registrations, specs)
-		if err == nil && !releaseMatchesSpecs(release, serviceID, specs) {
-			writeError(w, http.StatusInternalServerError, "internal_error")
-			return
-		}
 	}
 	if err != nil {
 		writeManagementError(w, err)
+		return
+	}
+	if typed && !releaseMatchesSpecs(release, serviceID, specs) {
+		writeError(w, 500, "internal_error")
+		return
+	}
+	if machine != nil && (release.ID == "" || release.ServiceID != serviceID || release.CreatedBy != "" || release.CreatedByMachineID == nil || *release.CreatedByMachineID != machine.MachineIdentityID || release.CreatedByCredentialID == nil || *release.CreatedByCredentialID != machine.CredentialID) {
+		writeError(w, 500, "internal_error")
 		return
 	}
 	writeJSON(w, http.StatusCreated, formatRelease(release))
@@ -1064,7 +1084,7 @@ func formatRelease(release domain.Release) releaseResponse {
 			RepositoryID: source.RepositoryID, RepositoryURL: source.RepositoryURL, SourcePath: source.SourcePath, Commit: source.Commit})
 	}
 	return releaseResponse{ID: release.ID, ServiceID: release.ServiceID, SourceCommit: release.SourceCommit, Sources: sources,
-		ImageDigest: release.ImageDigest, Artifacts: formatReleaseArtifacts(release), CreatedBy: release.CreatedBy,
+		ImageDigest: release.ImageDigest, Artifacts: formatReleaseArtifacts(release), CreatedBy: release.CreatedBy, CreatedByMachineID: release.CreatedByMachineID, CreatedByCredentialID: release.CreatedByCredentialID,
 		CreatedAt: release.CreatedAt.UTC().Format(time.RFC3339Nano)}
 }
 

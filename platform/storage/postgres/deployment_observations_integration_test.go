@@ -343,8 +343,10 @@ func TestObservationMigrationCompatibility(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	release, err := s.CreateRelease(ctx, admin.ID, org, service.ID, strings.Repeat("a", 40), nil, "sha256:"+strings.Repeat("b", 64))
-	if err != nil {
+	// This fixture is intentionally on schema 17; seed the existing human release
+	// directly rather than calling the current (schema 19) writer.
+	release := domain.Release{ID: "legacy-release"}
+	if _, err := s.pool.Exec(ctx, `INSERT INTO releases(id,organization_id,service_id,source_commit,image_digest,created_by,created_at) VALUES($1,$2,$3,$4,$5,$6,now())`, release.ID, org, service.ID, strings.Repeat("a", 40), "sha256:"+strings.Repeat("b", 64), admin.ID); err != nil {
 		t.Fatal(err)
 	}
 	binding, err := s.CreateDestinationBinding(ctx, admin.ID, org, service.ID, env.ID, bindingSettings())
@@ -410,8 +412,8 @@ func TestObservationMigrationCompatibility(t *testing.T) {
 	if err != nil || len(run.Events) != 1 || !run.Events[0].ReceivedAt.Equal(receipt) {
 		t.Fatal("historical event changed", err)
 	}
-	if _, err := s.LoadRelease(ctx, release.ID); err != nil {
-		t.Fatal(err)
+	if r, err := s.LoadRelease(ctx, release.ID); err != nil || r.CreatedBy != admin.ID || r.CreatedByMachineID != nil || r.CreatedByCredentialID != nil {
+		t.Fatal("human release attribution changed", err)
 	}
 	if _, err := s.GetDestinationBindingRevision(ctx, admin.ID, org, binding.ID, 1); err != nil {
 		t.Fatal(err)

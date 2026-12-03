@@ -10,6 +10,7 @@ are no endpoints to modify or delete a release or an artifact.
 | --- | --- | --- |
 | `POST /v1/services/{serviceID}/releases` | Register a release (`201`) | Active owner/developer of the owning team, or organization admin (`manage_service`) |
 | `GET /v1/services/{serviceID}/releases` | List releases with artifacts (`200`) | Anyone who can view the service |
+| `POST /v1/machine/services/{serviceID}/releases` | Machine register (`201`) | Machine credential with exact service `release.register` grant |
 
 ## Registering a release
 
@@ -155,3 +156,92 @@ curl -sS -X POST "$API/v1/services/$SVC/releases" -H "Authorization: Bearer $TOK
 - Typed releases other than a single OCI image have no execution path. Future
   execution must pin artifact IDs and digests and require a trusted destination
   binding (`destination-bindings.md`); nothing here infers authority from a locator.
+
+## Machine-authorized release registration
+
+`POST /v1/machine/services/{serviceID}/releases` accepts the **same closed
+JSON request and response schemas** as human registration. It is deliberately
+a separate route: human bearer tokens or browser sessions cannot use it,
+and machine credentials cannot use human routes (including release listing)
+or internal worker routes. The server chooses the organization, not the body.
+
+Supply a single `Authorization: Bearer <machine credential>` header. The
+credential must be active, unexpired and unrevoked, the machine active, and
+the credential's fixed grant set must include a live `release.register`
+grant for exactly the path service ID (no environment). An observation-only
+grant is insufficient. The grant is checked before loading repository links
+or invoking a verifier, and rechecked inside the registration transaction
+under the organization lock and again before commit. No new release or audit
+is committed if the grant, credential or machine becomes invalid.
+
+Example (synthetic IDs, digest and locator; credential supplied at runtime):
+
+```sh
+curl -sS -X POST "$API/v1/machine/services/svc_example/releases" \
+  -H "Authorization: Bearer $MACHINE_CREDENTIAL" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "sources":[{"service_repository_id":"link_example","commit":"0123456789abcdef0123456789abcdef01234567"}],
+    "artifacts":[{"name":"site","type":"static-bundle",
+      "digest":"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "media_type":"application/zip",
+      "locator":{"bucket":"example-artifacts","key":"site/v1.zip","version_id":"example-v1"}}]
+  }'
+```
+
+Example successful response (synthetic):
+
+```json
+{
+  "id":"rel_example",
+  "service_id":"svc_example",
+  "source_commit":"0123456789abcdef0123456789abcdef01234567",
+  "sources":[{"id":"relsrc_example","service_repository_id":"link_example","repository_id":"repo_example","repository_url":"https://github.com/example/site","source_path":".","commit":"0123456789abcdef0123456789abcdef01234567"}],
+  "image_digest":"",
+  "artifacts":[{"id":"artifact_example","name":"site","type":"static-bundle","digest":"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","media_type":"application/zip","locator":{"bucket":"example-artifacts","key":"site/v1.zip","version_id":"example-v1"}}],
+  "created_by":"",
+  "created_by_machine_id":"machine_example",
+  "created_by_credential_id":"mcred_example",
+  "created_at":"2026-12-02T10:00:00Z"
+}
+```
+
+These actor IDs are immutable and non-secret. The existing human
+`created_by` field remains a user ID for human-created releases (unchanged);
+it is the empty string for a machine-created release. The two new fields are
+omitted on human releases. Human reads include machine attribution when
+present. Audit action `release.create` uses the machine and credential actor
+fields, never a fabricated user. Audit and release/source/artifact inserts
+are atomic.
+
+**Verification:** the established source-control verifier checks each
+linked repository commit; storage checks complete source coverage and the
+routing/connection revision under the same transaction. For an unlinked
+service, the existing source_commit-only form records an unverified source
+claim. Neither source verification nor a valid artifact digest/locator
+establishes artifact existence, authenticity, provenance or the correctness
+of the claimed build. No artifact registry/object-store client is used.
+
+**Retry and duplicates:** the same release fingerprint and uniqueness rules
+apply across human and machine routes. A successful creation is 201; a
+duplicate returns 409 conflict, without changing the original release or
+adding a success audit. In particular, single OCI typed and legacy forms
+share identity, so a 409 does not establish that the submitted locator or
+other metadata exactly matched the existing record. After a lost response,
+an operator with human service visibility can reconcile the immutable
+record. The machine route grants no release listing or deployment rights.
+A retried POST reauthenticates and reverifies source commits before storage
+checks for a duplicate. A transient failure also may return conflict; clients
+must not blindly assume a 409 established artifact identity.
+
+**Limits and errors:** the same 16 KiB legacy and 128 KiB typed body caps
+apply, with at most 100 artifacts and (for machine requests) 100 sources.
+A bounded process-local limiter allows 60 authenticated attempts per minute
+per organization/machine, regardless of credential rotation, with at most
+4096 active windows. A 429 rate_limited returns Retry-After seconds.
+Missing/invalid credentials yield 401 machine_authentication_required;
+missing target scope (including absent/other-tenant target) yields 403
+access_denied. Missing adapter yields 503 machine_releases_unavailable.
+Other validation, provider and duplicate errors follow the existing table.
+No input values, credential material or provider diagnostics are echoed.
+Distributed and pre-authentication ingress limits are an operator concern.
