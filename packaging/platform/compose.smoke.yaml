@@ -4,7 +4,7 @@
 # production.
 services:
   idp-stub:
-    image: launchpad-idp-stub:smoke
+    image: ${LAUNCHPAD_SMOKE_IDP_IMAGE:-launchpad-idp-stub:smoke}
     build:
       context: ../..
       dockerfile: packaging/platform/Dockerfile

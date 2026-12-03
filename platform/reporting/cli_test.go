@@ -325,3 +325,11 @@ func TestInputBoundsAndEscapedCredential(t *testing.T) {
 		t.Fatal("invalid input sent")
 	}
 }
+
+func TestVersionDoesNotReadCredentials(t *testing.T) {
+	var out, diag bytes.Buffer
+	lookup := func(string) (string, bool) { t.Fatal("version read the environment"); return "", false }
+	if code := Run(t.Context(), []string{"version"}, strings.NewReader(""), &out, &diag, lookup); code != 0 || diag.Len() != 0 || !json.Valid(out.Bytes()) {
+		t.Fatal("invalid version output")
+	}
+}

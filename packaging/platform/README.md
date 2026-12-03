@@ -5,8 +5,9 @@ embedded console, PostgreSQL storage) plus PostgreSQL 17, run with Docker
 Compose. It adds no platform functionality. **Cloud execution stays disabled**:
 no worker runs and the internal worker endpoints are off.
 
-Everything here lives in `packaging/platform/`; no application code, migrations,
-CI, or existing Compose/README files were changed.
+For distribution assets, version metadata and installation from a verified release
+see the [v0.1 distribution guide](../release/README.md). For initial configuration
+and a disposable reporting evaluation see the [operational guide](../../docs/operational-readiness.md).
 
 ## Status
 
@@ -29,7 +30,7 @@ execution is disabled.
 | `smoke/idp-stub/main.go` | **Test-only** fake IdP used by the smoke test |
 | `scripts/backup.sh`, `scripts/restore.sh` | Verified, checksummed logical backup; restore through a staging database with rollback |
 | `scripts/oidc-interop-test.sh`, `compose.keycloak-interop.yaml` | Real-provider (Keycloak) login interoperability test; test only |
-| `scripts/smoke-test.sh` | Disposable end-to-end validation (57 assertions), run in CI on Docker Engine |
+| `scripts/smoke-test.sh` | Disposable end-to-end validation (59 assertions), run in CI on Docker Engine |
 | `../../.github/workflows/platform-packaging-ci.yml` | CI: relay tests, shellcheck, Compose validation, smoke test on Docker Engine |
 
 ## Design and reasoning
@@ -79,13 +80,13 @@ waits for the database to be healthy first.
 ## Prerequisites and engine compatibility
 
 - Docker Engine **or** rootless Podman with the Compose plugin/provider,
-  curl, openssl; an external identity provider reachable over HTTPS; for
+  curl, openssl, Go 1.27.4 and Python 3.12+ for the disposable smoke test; an external identity provider reachable over HTTPS; for
   production, a TLS reverse proxy you operate.
 
 | Engine | Status | Evidence |
 | --- | --- | --- |
-| Docker Engine 29.4.2 + Compose v5.1.3 (GitHub-hosted `ubuntu-latest`, rootful) | **Verified**, 57/57 smoke assertions | `platform-packaging-ci.yml`, every relevant PR/push; the job fails unless `docker version` reports "Docker Engine" |
-| Podman 6.2.1 rootless + Docker Compose 5.8.1 provider (developer workstation) | **Verified**, 57/57 smoke assertions | run manually with `scripts/smoke-test.sh` |
+| Docker Engine 29.4.2 + Compose v5.1.3 (GitHub-hosted `ubuntu-latest`, rootful) | **Verified**, 59/59 smoke assertions | `platform-packaging-ci.yml`, every relevant PR/push; the job fails unless `docker version` reports "Docker Engine" |
+| Podman 6.2.1 rootless + Docker Compose 5.8.1 provider (developer workstation) | **Verified**, 59/59 smoke assertions | run manually with `scripts/smoke-test.sh` |
 | Docker rootless, Docker Desktop, other Podman/Compose versions, Podman-native `podman-compose` | Not tested | |
 
 Engine-specific behavior the packaging accounts for (no compatibility layer is
@@ -116,9 +117,9 @@ docker compose --env-file local.env up -d --build               # 3. API
 curl -fsS http://127.0.0.1:8766/health                          #    {"ok":true}
 ```
 
-Open `http://127.0.0.1:8766/console/` (WorkOS provider only).
+Open `http://127.0.0.1:8766/console/` (WorkOS or generic OIDC with browser client configured).
 
-Prove the packaging without any external service or credentials:
+Prove the packaging without any external service or credentials (from repository root):
 
 ```sh
 ./packaging/platform/scripts/smoke-test.sh
@@ -321,7 +322,10 @@ throwaway stack.
 3. `docker compose --env-file production.env build` (skip if using a registry image).
 4. `docker compose --env-file production.env up -d` — recreates `edge` and
    `platform`; migrations apply automatically before the API listens.
-5. Verify `curl -fsS http://127.0.0.1:8766/health` and sign in.
+5. Verify `docker compose --env-file production.env exec platform /launchpad-platform version`,
+   `curl -fsS http://127.0.0.1:8766/health` and sign in. Compare the version and
+   revision to the verified release manifest. See the operational guide for a
+   quiesced-backup, upgrade and rollback checklist.
 
 Rollback: migrations have no down-steps. To roll back, run the previous image
 and `restore.sh` the pre-upgrade dump.
@@ -411,4 +415,5 @@ non-loopback transport.
 4. A separate `migrate` subcommand (and optionally an option to skip auto-migration on `serve`).
 5. A `healthcheck` subcommand in the main binary, to drop `launchpad-helper get`.
 6. A long-running, authenticated worker transport before the worker is packaged.
-7. Version/build information in the binary and `/health` for upgrade verification.
+7. Runtime readiness endpoint (version/build metadata is now available through
+   `launchpad-platform version` and OCI image labels; `/health` remains unchanged).

@@ -1,0 +1,121 @@
+name: Platform Distribution CI
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "platform/**"
+      - "packaging/**"
+      - "docs/**"
+      - ".github/workflows/platform-distribution.yml"
+  push:
+    branches: [main]
+    tags: ["v*.*.*"]
+    paths:
+      - "platform/**"
+      - "packaging/**"
+      - "docs/**"
+      - ".github/workflows/platform-distribution.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    name: Build and verify distribution
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs:
+      revision: ${{ steps.metadata.outputs.revision }}
+    steps:
+      - name: Check out exact source
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Set up pinned Go toolchain
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        with:
+          go-version: "1.27.4"
+          check-latest: false
+          cache-dependency-path: platform/go.sum
+      - name: Select release metadata
+        id: metadata
+        env:
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          revision="$(git rev-parse HEAD)"
+          version=v0.1.0
+          if [[ "$REF_TYPE" == tag ]]; then
+            [[ "$REF_NAME" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] || exit 1
+            git merge-base --is-ancestor "$revision" origin/main
+            version="$REF_NAME"
+          fi
+          printf 'version=%s\nrevision=%s\n' "$version" "$revision" >>"$GITHUB_OUTPUT"
+      - name: Package and verify targets
+        env:
+          VERSION: ${{ steps.metadata.outputs.version }}
+          REVISION: ${{ steps.metadata.outputs.revision }}
+        run: |
+          python3 packaging/release/build.py build --version "$VERSION" --ref "$REVISION" --output "$RUNNER_TEMP/launchpad-dist"
+          python3 packaging/release/build.py verify "$RUNNER_TEMP/launchpad-dist" --native-smoke
+          python3 packaging/release/build.py build --version "$VERSION" --ref "$REVISION" --output "$RUNNER_TEMP/launchpad-dist-repeat"
+          diff -r "$RUNNER_TEMP/launchpad-dist" "$RUNNER_TEMP/launchpad-dist-repeat"
+          printf 'tampered\n' >>"$RUNNER_TEMP/launchpad-dist-repeat/launchpad-report-$VERSION-linux-amd64.zip"
+          if python3 packaging/release/build.py verify "$RUNNER_TEMP/launchpad-dist-repeat"; then
+            echo "checksum verification accepted modified data" >&2
+            exit 1
+          fi
+      - name: Store verified distribution (no publishing)
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: launchpad-distribution
+          path: ${{ runner.temp }}/launchpad-dist/
+          if-no-files-found: error
+          retention-days: 7
+
+  draft:
+    name: Create draft release from verified tag
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: package
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    concurrency:
+      group: platform-release-${{ github.ref }}
+      cancel-in-progress: false
+    steps:
+      - name: Download verified distribution
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: launchpad-distribution
+          path: ${{ runner.temp }}/launchpad-dist
+      - name: Check hashes and create draft (never publish automatically)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+          REVISION: ${{ needs.package.outputs.revision }}
+        working-directory: ${{ runner.temp }}/launchpad-dist
+        run: |
+          set -euo pipefail
+          [[ "$TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
+          # Recheck the remote tag's commit before creating a draft: a moved
+          # tag must never attach assets built from a different revision.
+          read -r object_type object_sha <<<"$(gh api "repos/$GH_REPO/git/ref/tags/$TAG" --jq '.object.type + " " + .object.sha')"
+          if [[ "$object_type" == tag ]]; then
+            read -r object_type object_sha <<<"$(gh api "repos/$GH_REPO/git/tags/$object_sha" --jq '.object.type + " " + .object.sha')"
+          fi
+          [[ "$object_type" == commit && "$object_sha" == "$REVISION" ]]
+          [[ "$(jq -r .version release-manifest.json)" == "$TAG" ]]
+          [[ "$(jq -r .revision release-manifest.json)" == "$REVISION" ]]
+          sha256sum --strict -c SHA256SUMS
+          # Do not replace assets or an existing release; duplicate runs fail.
+          gh release create "$TAG" --verify-tag --draft --title "Launchpad $TAG" --notes "Review the manifest and checksums before publishing." \
+            "launchpad-report-$TAG-linux-amd64.zip" "launchpad-report-$TAG-linux-arm64.zip" \
+            "launchpad-report-$TAG-darwin-amd64.zip" "launchpad-report-$TAG-darwin-arm64.zip" \
+            "launchpad-report-$TAG-windows-amd64.zip" "launchpad-platform-$TAG-source.tar.gz" \
+            release-manifest.json SHA256SUMS

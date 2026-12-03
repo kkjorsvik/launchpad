@@ -15,7 +15,13 @@ WORKDIR /src/platform
 COPY platform/go.mod platform/go.sum ./
 RUN go mod download
 COPY platform/ ./
-RUN go build -ldflags="-s -w" -o /out/launchpad-platform ./cmd/launchpad-platform
+ARG LAUNCHPAD_VERSION=dev
+ARG LAUNCHPAD_REVISION=unknown
+# The release manifest supplies these two values; no build timestamp or
+# ambient VCS state is embedded. Local source builds default to dev/unknown.
+RUN { [ "$LAUNCHPAD_VERSION" = dev ] || printf '%s\n' "$LAUNCHPAD_VERSION" | grep -Eq '^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'; } && \
+    { [ "$LAUNCHPAD_REVISION" = unknown ] || printf '%s\n' "$LAUNCHPAD_REVISION" | grep -Eq '^[0-9a-f]{40}$'; } && \
+    go build -buildvcs=false -ldflags="-s -w -buildid= -X github.com/kkjorsvik/launchpad/platform/version.Version=${LAUNCHPAD_VERSION} -X github.com/kkjorsvik/launchpad/platform/version.Revision=${LAUNCHPAD_REVISION}" -o /out/launchpad-platform ./cmd/launchpad-platform
 WORKDIR /src/helper
 COPY packaging/platform/helper/ ./
 RUN go build -ldflags="-s -w" -o /out/launchpad-helper .
@@ -36,6 +42,9 @@ ENTRYPOINT ["/idp-stub"]
 # Final image: static binaries, CA roots for HTTPS calls to the identity
 # provider, no shell, no package manager, non-root numeric user.
 FROM scratch AS platform
+ARG LAUNCHPAD_VERSION=dev
+ARG LAUNCHPAD_REVISION=unknown
+LABEL org.opencontainers.image.version="${LAUNCHPAD_VERSION}" org.opencontainers.image.revision="${LAUNCHPAD_REVISION}"
 COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
 COPY --from=build /out/launchpad-platform /launchpad-platform
 COPY --from=build /out/launchpad-helper /launchpad-helper
