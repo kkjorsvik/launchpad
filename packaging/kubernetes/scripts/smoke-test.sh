@@ -71,13 +71,19 @@ kind create cluster --name "$cluster" --image "$node_image" --wait 180s --kubeco
 echo "== build and load local images"
 "$engine" build -f "$repo/packaging/platform/Dockerfile" --target platform -t "$platform_image" "$repo" >/dev/null
 "$engine" build -f "$repo/packaging/platform/Dockerfile" --target smoke-idp-stub -t "$stub_image" "$repo" >/dev/null
-"$engine" image inspect "$postgres_image" >/dev/null 2>&1 || "$engine" pull "$postgres_image"
 # Podman normalizes bare tags to localhost and its multi-image save can
 # alias image names during kind import. Use explicit Docker-compatible names
 # and separate imports; protect the actual PostgreSQL image identity.
-for image in "$platform_image" "$stub_image" "$postgres_image"; do
+for image in "$platform_image" "$stub_image"; do
   kind load docker-image --name "$cluster" "$image"
 done
+# Docker's containerd image store can export an incomplete multi-platform
+# archive for a registry image. Let kind's kubelet pull PostgreSQL directly
+# in Docker CI. On rootless Podman, retain the locally tested import path.
+if [[ "$engine" == podman ]]; then
+  "$engine" image inspect "$postgres_image" >/dev/null 2>&1 || "$engine" pull "$postgres_image"
+  kind load docker-image --name "$cluster" "$postgres_image"
+fi
 
 # Build in a private temporary tree: never edit or generate secrets in the
 # tracked Kustomize directories.
