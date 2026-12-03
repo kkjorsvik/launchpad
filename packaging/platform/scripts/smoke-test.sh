@@ -387,7 +387,7 @@ check "database unavailable: liveness remains 200" expect_status 200 "$base/heal
 "${compose[@]}" up -d --wait postgres >>"$log" 2>&1
 a_readiness_recovered() {
   local attempt
-  for attempt in $(seq 1 20); do
+  for ((attempt=0; attempt<20; attempt++)); do
     if a_ready_exact; then [[ "$(cid platform)" == "$platform_before" ]]; return; fi
     sleep 1
   done
