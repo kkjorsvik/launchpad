@@ -13,13 +13,26 @@ import (
 // HTTP authenticator. Every failure is indistinguishable. A successful check
 // updates last-use timestamps but does not authorize a specific action.
 func (store *Store) AuthenticateMachineCredential(ctx context.Context, token string) (domain.MachinePrincipal, error) {
+	return store.authenticateMachineCredential(ctx, "", token)
+}
+
+// AuthenticateMachineCredentialForOrganization refuses a foreign credential
+// before any last-use update. The HTTP listener owns the organization scope.
+func (store *Store) AuthenticateMachineCredentialForOrganization(ctx context.Context, org domain.OrganizationID, token string) (domain.MachinePrincipal, error) {
+	if org == "" {
+		return domain.MachinePrincipal{}, domain.ErrAccessDenied
+	}
+	return store.authenticateMachineCredential(ctx, org, token)
+}
+
+func (store *Store) authenticateMachineCredential(ctx context.Context, expectedOrg domain.OrganizationID, token string) (domain.MachinePrincipal, error) {
 	id, digest, err := machineidentity.ParseVerifier(token)
 	if err != nil {
 		return domain.MachinePrincipal{}, domain.ErrAccessDenied
 	}
 	var org domain.OrganizationID
 	var expected []byte
-	if err := store.pool.QueryRow(ctx, `SELECT organization_id,verifier FROM machine_credentials WHERE id=$1`, id).Scan(&org, &expected); err != nil || !machineidentity.Matches(expected, digest) {
+	if err := store.pool.QueryRow(ctx, `SELECT organization_id,verifier FROM machine_credentials WHERE id=$1 AND ($2='' OR organization_id=$2)`, id, expectedOrg).Scan(&org, &expected); err != nil || !machineidentity.Matches(expected, digest) {
 		return domain.MachinePrincipal{}, domain.ErrAccessDenied
 	}
 	tx, err := store.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.ReadCommitted})
