@@ -1,0 +1,29 @@
+# Optional Kustomize Deployment patch for the EXISTING read-only GitHub App
+# verifier. Create launchpad-github-app Secret from a protected key file.
+# Add its endpoint egress separately. No execution credential is injected.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: launchpad
+spec:
+  template:
+    spec:
+      containers:
+        - name: platform
+          env:
+            - name: LAUNCHPAD_GITHUB_APP_ID
+              valueFrom:
+                configMapKeyRef:
+                  name: launchpad-config
+                  key: LAUNCHPAD_GITHUB_APP_ID
+            - name: LAUNCHPAD_GITHUB_APP_PRIVATE_KEY_FILE
+              value: /run/launchpad/github-app/private-key.pem
+          volumeMounts:
+            - name: github-app
+              mountPath: /run/launchpad/github-app
+              readOnly: true
+      volumes:
+        - name: github-app
+          secret:
+            secretName: launchpad-github-app
+            defaultMode: 0440

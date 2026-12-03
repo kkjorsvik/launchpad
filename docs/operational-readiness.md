@@ -14,7 +14,7 @@ Git commit and build the reporting executable with the same source revision.
 Read [self-hosted packaging](../packaging/platform/README.md) for Compose
 topology, engine requirements, hardening, limitations and troubleshooting.
 
-The platform distribution is a source-based Compose installation; no
+The platform distribution includes source-based Compose and [Kubernetes installation](../packaging/kubernetes/README.md) options; no
 published container registry or multi-node availability is assumed. Verify
 version/revision from the manifest and retain the release assets, checksums,
 previous image ID and configuration securely. Protect your Docker/Podman

@@ -1,0 +1,109 @@
+# Evaluation only: deleting this Pod destroys its database.
+# Real installations must use an operator-managed persistent PostgreSQL 17.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: launchpad-evaluation-postgres
+  labels:
+    app.kubernetes.io/name: launchpad-evaluation-postgres
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: launchpad-evaluation-postgres
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: launchpad-evaluation-postgres
+    spec:
+      serviceAccountName: launchpad
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        # Official Alpine PostgreSQL image's numeric postgres UID/GID.
+        runAsUser: 70
+        runAsGroup: 70
+        fsGroup: 70
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: postgres
+          image: docker.io/library/postgres:17-alpine
+          imagePullPolicy: IfNotPresent
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              cpu: "1"
+              memory: 512Mi
+          env:
+            - name: POSTGRES_USER
+              value: launchpad
+            - name: POSTGRES_DB
+              value: launchpad
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: launchpad-evaluation-postgres
+                  key: POSTGRES_PASSWORD
+            - name: PGDATA
+              value: /var/lib/postgresql/data/pgdata
+          ports:
+            - name: postgres
+              containerPort: 5432
+          startupProbe:
+            exec:
+              command: ["pg_isready", "-U", "launchpad", "-d", "launchpad"]
+            periodSeconds: 2
+            timeoutSeconds: 2
+            failureThreshold: 60
+          readinessProbe:
+            exec:
+              command: ["pg_isready", "-U", "launchpad", "-d", "launchpad"]
+            periodSeconds: 5
+            timeoutSeconds: 2
+            failureThreshold: 2
+          livenessProbe:
+            exec:
+              command: ["pg_isready", "-U", "launchpad", "-d", "launchpad"]
+            periodSeconds: 10
+            timeoutSeconds: 2
+            failureThreshold: 6
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/postgresql/data
+            - name: socket
+              mountPath: /var/run/postgresql
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: data
+          emptyDir:
+            sizeLimit: 1Gi
+        - name: socket
+          emptyDir:
+            sizeLimit: 16Mi
+        - name: tmp
+          emptyDir:
+            sizeLimit: 16Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: launchpad-evaluation-postgres
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: launchpad-evaluation-postgres
+  ports:
+    - name: postgres
+      port: 5432
+      targetPort: postgres

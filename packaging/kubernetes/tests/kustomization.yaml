@@ -1,0 +1,8 @@
+# Test-only overlay used by scripts/smoke-test.sh. Never deploy this stub
+# to a real cluster: it mints synthetic human access tokens without auth.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../evaluation
+patches:
+  - path: idp-patch.yaml

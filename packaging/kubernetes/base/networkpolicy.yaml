@@ -1,0 +1,36 @@
+# Standard NetworkPolicy, enforced only if the cluster CNI supports it.
+# Operator must add narrow DB and identity-provider egress rules.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: launchpad-boundary
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: launchpad
+  policyTypes: [Ingress, Egress]
+  ingress:
+    # The public relay is the only API port. Same-namespace clients must
+    # be explicitly labeled; external ingress controllers need another rule.
+    - from:
+        - podSelector:
+            matchLabels:
+              launchpad.io/api-client: "true"
+      ports:
+        - port: 8080
+          protocol: TCP
+  egress:
+    # Standard DNS label for K3s/most Kubernetes deployments. Operators
+    # using NodeLocal DNSCache or alternative DNS must adjust this rule.
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - port: 53
+          protocol: UDP
+        - port: 53
+          protocol: TCP

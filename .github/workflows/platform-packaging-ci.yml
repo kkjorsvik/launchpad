@@ -10,6 +10,7 @@ on:
     branches: [main]
     paths:
       - "packaging/platform/**"
+      - "packaging/kubernetes/**"
       - "platform/**"
       - "!platform/**/*_test.go"
       - "!platform/**/*.md"
@@ -18,6 +19,7 @@ on:
     branches: [main]
     paths:
       - "packaging/platform/**"
+      - "packaging/kubernetes/**"
       - "platform/**"
       - "!platform/**/*_test.go"
       - "!platform/**/*.md"
@@ -100,3 +102,44 @@ jobs:
           docker network ls --format '{{.ID}} {{.Name}}' | awk '$2 ~ /^lp-smoke-/ {print $1}' | xargs -r docker network rm
           docker volume ls -q | grep '^lp-smoke-' | xargs -r docker volume rm
           true
+
+  kubernetes:
+    name: Disposable Kubernetes packaging smoke test
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Set up Go
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        with:
+          go-version: "1.27.4"
+          check-latest: false
+          cache-dependency-path: platform/go.sum
+      - name: Install pinned local Kubernetes tools
+        run: |
+          set -euo pipefail
+          go install sigs.k8s.io/kind@v0.33.0
+          echo "$(go env GOPATH)/bin" >>"$GITHUB_PATH"
+          mkdir -p "$RUNNER_TEMP/kube-tools"
+          cd "$RUNNER_TEMP/kube-tools"
+          curl -fsSL --retry 3 https://dl.k8s.io/release/v1.37.0/bin/linux/amd64/kubectl -o kubectl
+          curl -fsSL --retry 3 https://dl.k8s.io/release/v1.37.0/bin/linux/amd64/kubectl.sha256 -o kubectl.sha256
+          checksum="$(tr -d '[:space:]' <kubectl.sha256)"
+          [[ "$checksum" =~ ^[a-f0-9]{64}$ ]]
+          printf '%s  kubectl\n' "$checksum" | sha256sum --strict -c -
+          chmod 0755 kubectl
+          echo "$RUNNER_TEMP/kube-tools" >>"$GITHUB_PATH"
+      - name: Lint and render Kustomize variants
+        run: |
+          bash -n packaging/kubernetes/scripts/smoke-test.sh
+          shellcheck -S warning packaging/kubernetes/scripts/smoke-test.sh
+          for variant in base bootstrap evaluation tests; do
+            kubectl kustomize "packaging/kubernetes/$variant" >/dev/null
+          done
+      - name: Disposable kind evaluation
+        env:
+          KIND_EXPERIMENTAL_PROVIDER: docker
+        run: ./packaging/kubernetes/scripts/smoke-test.sh

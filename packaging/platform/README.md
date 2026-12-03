@@ -5,6 +5,8 @@ embedded console, PostgreSQL storage) plus PostgreSQL 17, run with Docker
 Compose. It adds no platform functionality. **Cloud execution stays disabled**:
 no worker runs and the internal worker endpoints are off.
 
+For an alternative single-instance Kubernetes installation, see the [Kubernetes packaging guide](../kubernetes/README.md). This Compose option remains supported.
+
 For distribution assets, version metadata and installation from a verified release
 see the [v0.1 distribution guide](../release/README.md). For initial configuration
 and a disposable reporting evaluation see the [operational guide](../../docs/operational-readiness.md).

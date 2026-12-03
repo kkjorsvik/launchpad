@@ -1,0 +1,23 @@
+# EXAMPLE ONLY: use your installed ingress class, hostname and TLS Secret.
+# This does not provision a load balancer, certificate or ingress controller.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: launchpad
+spec:
+  ingressClassName: traefik
+  tls:
+    - hosts:
+        - launchpad.example.invalid
+      secretName: launchpad-ingress-tls
+  rules:
+    - host: launchpad.example.invalid
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: launchpad
+                port:
+                  name: http

@@ -1,0 +1,287 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: launchpad
+  labels:
+    app.kubernetes.io/name: launchpad
+    app.kubernetes.io/component: platform
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: launchpad
+      app.kubernetes.io/component: platform
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: launchpad
+        app.kubernetes.io/component: platform
+    spec:
+      serviceAccountName: launchpad
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 40
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      # Native sidecar (stable in Kubernetes 1.33): the relay starts before
+      # the platform and is terminated after the main container drains.
+      initContainers:
+        - name: edge
+          image: launchpad-platform:local
+          imagePullPolicy: Never
+          restartPolicy: Always
+          command: ["/launchpad-helper"]
+          args: ["forward", "0.0.0.0:8080", "127.0.0.1:8766"]
+          ports:
+            - name: http
+              containerPort: 8080
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          resources:
+            requests:
+              cpu: 25m
+              memory: 16Mi
+            limits:
+              cpu: 250m
+              memory: 64Mi
+          startupProbe:
+            tcpSocket:
+              port: http
+            periodSeconds: 2
+            timeoutSeconds: 2
+            failureThreshold: 30
+          livenessProbe:
+            tcpSocket:
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 2
+            failureThreshold: 3
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 2
+      containers:
+        - name: platform
+          image: launchpad-platform:local
+          imagePullPolicy: Never
+          command: ["/launchpad-platform"]
+          args: ["serve"]
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          resources:
+            requests:
+              cpu: 100m
+              memory: 64Mi
+            limits:
+              cpu: "1"
+              memory: 256Mi
+          env:
+            - name: LAUNCHPAD_LISTEN_ADDR
+              value: "127.0.0.1:8766"
+            - name: LAUNCHPAD_METRICS_LISTEN_ADDR
+              value: "127.0.0.1:8767"
+            - name: LAUNCHPAD_ORGANIZATION_ID
+              valueFrom:
+                configMapKeyRef:
+                  name: launchpad-config
+                  key: LAUNCHPAD_ORGANIZATION_ID
+            - name: LAUNCHPAD_AUTH_PROVIDER
+              valueFrom:
+                configMapKeyRef:
+                  name: launchpad-config
+                  key: LAUNCHPAD_AUTH_PROVIDER
+            - name: LAUNCHPAD_COOKIE_SECURE
+              value: "true"
+            - name: LAUNCHPAD_BROWSER_ORIGIN
+              valueFrom:
+                configMapKeyRef:
+                  name: launchpad-config
+                  key: LAUNCHPAD_BROWSER_ORIGIN
+                  optional: true
+            - name: WORKOS_CLIENT_ID
+              valueFrom:
+                configMapKeyRef:
+                  name: launchpad-config
+                  key: WORKOS_CLIENT_ID
+                  optional: true
+            - name: WORKOS_ISSUER
+              valueFrom:
+                configMapKeyRef:
+                  name: launchpad-config
+                  key: WORKOS_ISSUER
+                  optional: true
+            - name: WORKOS_JWKS_URL
+              valueFrom:
+                configMapKeyRef:
+                  name: launchpad-config
+                  key: WORKOS_JWKS_URL
+                  optional: true
+            - name: WORKOS_USERINFO_URL
+              valueFrom:
+                configMapKeyRef:
+                  name: launchpad-config
+                  key: WORKOS_USERINFO_URL
+                  optional: true
+            - name: WORKOS_REDIRECT_URI
+              valueFrom:
+                configMapKeyRef:
+                  name: launchpad-config
+                  key: WORKOS_REDIRECT_URI
+                  optional: true
+            - name: WORKOS_LOGOUT_REDIRECT_URI
+              valueFrom:
+                configMapKeyRef:
+                  name: launchpad-config
+                  key: WORKOS_LOGOUT_REDIRECT_URI
+                  optional: true
+            - name: LAUNCHPAD_OIDC_ISSUER
+              valueFrom:
+                configMapKeyRef:
+                  name: launchpad-config
+                  key: LAUNCHPAD_OIDC_ISSUER
+                  optional: true
+            - name: LAUNCHPAD_OIDC_AUDIENCE
+              valueFrom:
+                configMapKeyRef:
+                  name: launchpad-config
+                  key: LAUNCHPAD_OIDC_AUDIENCE
+                  optional: true
+            - name: LAUNCHPAD_OIDC_JWKS_URL
+              valueFrom:
+                configMapKeyRef:
+                  name: launchpad-config
+                  key: LAUNCHPAD_OIDC_JWKS_URL
+                  optional: true
+            - name: LAUNCHPAD_OIDC_USERINFO_URL
+              valueFrom:
+                configMapKeyRef:
+                  name: launchpad-config
+                  key: LAUNCHPAD_OIDC_USERINFO_URL
+                  optional: true
+            - name: LAUNCHPAD_OIDC_CLIENT_ID
+              valueFrom:
+                configMapKeyRef:
+                  name: launchpad-config
+                  key: LAUNCHPAD_OIDC_CLIENT_ID
+                  optional: true
+            - name: LAUNCHPAD_OIDC_CLIENT_AUTH_METHOD
+              valueFrom:
+                configMapKeyRef:
+                  name: launchpad-config
+                  key: LAUNCHPAD_OIDC_CLIENT_AUTH_METHOD
+                  optional: true
+            - name: LAUNCHPAD_OIDC_SCOPES
+              valueFrom:
+                configMapKeyRef:
+                  name: launchpad-config
+                  key: LAUNCHPAD_OIDC_SCOPES
+                  optional: true
+            - name: LAUNCHPAD_OIDC_REDIRECT_URI
+              valueFrom:
+                configMapKeyRef:
+                  name: launchpad-config
+                  key: LAUNCHPAD_OIDC_REDIRECT_URI
+                  optional: true
+            - name: LAUNCHPAD_OIDC_LOGOUT_REDIRECT_URI
+              valueFrom:
+                configMapKeyRef:
+                  name: launchpad-config
+                  key: LAUNCHPAD_OIDC_LOGOUT_REDIRECT_URI
+                  optional: true
+            - name: LAUNCHPAD_OIDC_AUTHORIZATION_URL
+              valueFrom:
+                configMapKeyRef:
+                  name: launchpad-config
+                  key: LAUNCHPAD_OIDC_AUTHORIZATION_URL
+                  optional: true
+            - name: LAUNCHPAD_OIDC_TOKEN_URL
+              valueFrom:
+                configMapKeyRef:
+                  name: launchpad-config
+                  key: LAUNCHPAD_OIDC_TOKEN_URL
+                  optional: true
+            - name: LAUNCHPAD_OIDC_END_SESSION_URL
+              valueFrom:
+                configMapKeyRef:
+                  name: launchpad-config
+                  key: LAUNCHPAD_OIDC_END_SESSION_URL
+                  optional: true
+            - name: LAUNCHPAD_OIDC_EXTRA_ENDPOINT_HOSTS
+              valueFrom:
+                configMapKeyRef:
+                  name: launchpad-config
+                  key: LAUNCHPAD_OIDC_EXTRA_ENDPOINT_HOSTS
+                  optional: true
+            - name: LAUNCHPAD_OIDC_SESSION_TTL
+              valueFrom:
+                configMapKeyRef:
+                  name: launchpad-config
+                  key: LAUNCHPAD_OIDC_SESSION_TTL
+                  optional: true
+            - name: LAUNCHPAD_DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: launchpad-secrets
+                  key: LAUNCHPAD_DATABASE_URL
+            - name: WORKOS_COOKIE_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: launchpad-secrets
+                  key: WORKOS_COOKIE_PASSWORD
+                  optional: true
+            - name: LAUNCHPAD_OIDC_CLIENT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: launchpad-secrets
+                  key: LAUNCHPAD_OIDC_CLIENT_SECRET
+                  optional: true
+            - name: LAUNCHPAD_SESSION_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: launchpad-secrets
+                  key: LAUNCHPAD_SESSION_SECRET
+                  optional: true
+
+          # Loopback-only application/metrics ports are deliberately not
+          # published. Kubelet HTTP probes use the pod IP, so probe the
+          # application with the packaged helper instead.
+          startupProbe:
+            exec:
+              command: ["/launchpad-helper", "get", "http://127.0.0.1:8766/health"]
+            periodSeconds: 5
+            timeoutSeconds: 6
+            failureThreshold: 30
+          livenessProbe:
+            exec:
+              command: ["/launchpad-helper", "get", "http://127.0.0.1:8766/health"]
+            periodSeconds: 10
+            timeoutSeconds: 6
+            failureThreshold: 3
+          readinessProbe:
+            exec:
+              command: ["/launchpad-helper", "get", "http://127.0.0.1:8766/ready"]
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 1
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 16Mi

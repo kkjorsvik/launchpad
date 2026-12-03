@@ -1,0 +1,236 @@
+#!/usr/bin/env bash
+# Disposable kind-only evaluation. Never reads or changes an existing cluster
+# or kubeconfig. Images are built/loaded locally, never pushed.
+set -euo pipefail
+umask 077
+cd "$(dirname "$0")/../../.."
+repo="$PWD"
+work="$(mktemp -d)"
+cluster="lp-kube-$(openssl rand -hex 6)"
+context="kind-$cluster"
+namespace=launchpad-evaluation
+platform_image="docker.io/library/lp-kube-platform:$cluster"
+stub_image="docker.io/library/lp-kube-stub:$cluster"
+node_image="kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5"
+postgres_image="docker.io/library/postgres:17-alpine"
+export KUBECONFIG="$work/kubeconfig"
+# Use the explicitly selected local engine. In a rootless Podman environment
+# invoke this script in a delegated systemd user scope (see README).
+engine=docker
+if [[ "${KIND_EXPERIMENTAL_PROVIDER:-}" == podman ]]; then
+  engine=podman
+elif docker version 2>/dev/null | grep -qi podman; then
+  engine=podman
+fi
+export KIND_EXPERIMENTAL_PROVIDER="$engine"
+# Prevent inherited app/identity configuration from reaching the test.
+while IFS= read -r key; do
+  case "$key" in LAUNCHPAD_*|WORKOS_*) unset "$key" ;; esac
+done < <(compgen -e)
+kc=(kubectl --kubeconfig "$KUBECONFIG" --context "$context")
+kn=("${kc[@]}" --namespace "$namespace")
+pf_pid=""
+created=false
+
+finish() {
+  local rc=$?
+  trap - EXIT
+  if [[ -n "$pf_pid" ]]; then kill "$pf_pid" 2>/dev/null || true; wait "$pf_pid" 2>/dev/null || true; fi
+  if ((rc != 0)); then
+    # Only status and events, never Secrets or raw application output.
+    "${kn[@]}" get pods,deployments,jobs,services 2>/dev/null || true
+    echo "disposable Kubernetes evaluation failed" >&2
+  fi
+  if [[ "$created" == true ]]; then
+    kind delete cluster --name "$cluster" --kubeconfig "$KUBECONFIG" || rc=1
+  fi
+  for image in "$platform_image" "$stub_image"; do
+    if "$engine" image inspect "$image" >/dev/null 2>&1; then
+      "$engine" rmi "$image" >/dev/null 2>&1 || rc=1
+    fi
+  done
+  # The path is a private directory created by this run, never user supplied.
+  rm -rf -- "$work"
+  exit "$rc"
+}
+trap finish EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+for binary in kind kubectl go openssl python3 curl "$engine"; do command -v "$binary" >/dev/null; done
+if kind get clusters | grep -Fxq "$cluster"; then
+  echo "refusing an existing kind cluster" >&2
+  exit 1
+fi
+created=true
+echo "== create disposable kind cluster $cluster ($engine)"
+kind create cluster --name "$cluster" --image "$node_image" --wait 180s --kubeconfig "$KUBECONFIG"
+[[ "$("${kc[@]}" config current-context)" == "$context" ]]
+"${kc[@]}" create namespace "$namespace"
+"${kc[@]}" label namespace "$namespace" pod-security.kubernetes.io/enforce=restricted
+echo "== build and load local images"
+"$engine" build -f "$repo/packaging/platform/Dockerfile" --target platform -t "$platform_image" "$repo" >/dev/null
+"$engine" build -f "$repo/packaging/platform/Dockerfile" --target smoke-idp-stub -t "$stub_image" "$repo" >/dev/null
+# Podman normalizes bare tags to localhost and its multi-image save can
+# alias image names during kind import. Use explicit Docker-compatible names
+# and separate imports; protect the actual PostgreSQL image identity.
+for image in "$platform_image" "$stub_image"; do
+  kind load docker-image --name "$cluster" "$image"
+done
+# Docker's containerd image store can export an incomplete multi-platform
+# archive for a registry image. Let kind's kubelet pull PostgreSQL directly
+# in Docker CI. On rootless Podman, retain the locally tested import path.
+if [[ "$engine" == podman ]]; then
+  "$engine" image inspect "$postgres_image" >/dev/null 2>&1 || "$engine" pull "$postgres_image"
+  kind load docker-image --name "$cluster" "$postgres_image"
+fi
+
+# Build in a private temporary tree: never edit or generate secrets in the
+# tracked Kustomize directories.
+cp -a packaging/kubernetes "$work/manifests"
+mkdir "$work/manifests/smoke" "$work/manifests/bootstrap-smoke"
+cat >"$work/manifests/smoke/kustomization.yaml" <<YAML
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../tests
+images:
+  - name: launchpad-platform
+    newName: docker.io/library/lp-kube-platform
+    newTag: $cluster
+  - name: launchpad-idp-stub
+    newName: docker.io/library/lp-kube-stub
+    newTag: $cluster
+YAML
+cat >"$work/manifests/bootstrap-smoke/kustomization.yaml" <<YAML
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../bootstrap
+images:
+  - name: launchpad-platform
+    newName: docker.io/library/lp-kube-platform
+    newTag: $cluster
+YAML
+
+# Random loopback port for the test-only browser configuration and forwarding.
+port="$(python3 - <<'PY'
+import socket
+with socket.socket() as s:
+    s.bind(("127.0.0.1", 0))
+    print(s.getsockname()[1])
+PY
+)"
+base="http://127.0.0.1:$port"
+pw="$(openssl rand -hex 32)"
+cat >"$work/config.env" <<ENV
+LAUNCHPAD_ORGANIZATION_ID=smoke
+LAUNCHPAD_ORGANIZATION_SLUG=smoke
+LAUNCHPAD_ORGANIZATION_NAME=Kubernetes disposable smoke
+LAUNCHPAD_AUTH_PROVIDER=workos
+WORKOS_CLIENT_ID=client_smoke
+WORKOS_ISSUER=http://127.0.0.1:9000
+WORKOS_JWKS_URL=http://127.0.0.1:9000/jwks
+WORKOS_USERINFO_URL=http://127.0.0.1:9000/userinfo
+WORKOS_REDIRECT_URI=$base/auth/callback
+WORKOS_LOGOUT_REDIRECT_URI=$base/
+LAUNCHPAD_BROWSER_ORIGIN=$base
+ENV
+cat >"$work/secret.env" <<ENV
+LAUNCHPAD_DATABASE_URL=postgres://launchpad:$pw@launchpad-evaluation-postgres:5432/launchpad?sslmode=disable
+WORKOS_COOKIE_PASSWORD=$(openssl rand -hex 32)
+ENV
+printf 'POSTGRES_PASSWORD=%s\n' "$pw" >"$work/postgres.env"
+printf 'LAUNCHPAD_BOOTSTRAP_SUBJECT=smoke-admin\n' >"$work/bootstrap.env"
+unset pw
+"${kn[@]}" create configmap launchpad-config --from-env-file="$work/config.env"
+"${kn[@]}" create secret generic launchpad-secrets --from-env-file="$work/secret.env"
+"${kn[@]}" create secret generic launchpad-evaluation-postgres --from-env-file="$work/postgres.env"
+"${kn[@]}" create secret generic launchpad-bootstrap --from-env-file="$work/bootstrap.env"
+
+echo "== render and server-validate base, evaluation and bootstrap"
+for variant in base evaluation bootstrap; do
+  kubectl kustomize "$work/manifests/$variant" >/dev/null
+  "${kn[@]}" apply --dry-run=server -k "$work/manifests/$variant" >/dev/null
+done
+"${kn[@]}" apply --dry-run=server -k "$work/manifests/smoke" >/dev/null
+"${kn[@]}" apply -k "$work/manifests/smoke"
+"${kn[@]}" rollout status deployment/launchpad-evaluation-postgres --timeout=180s
+"${kn[@]}" rollout status deployment/launchpad --timeout=240s
+"${kn[@]}" apply -k "$work/manifests/bootstrap-smoke"
+"${kn[@]}" wait --for=condition=complete job/launchpad-bootstrap --timeout=100s
+"${kn[@]}" delete job launchpad-bootstrap --wait=true
+"${kn[@]}" delete secret launchpad-bootstrap
+
+echo "== probe and report through ClusterIP service port-forward"
+"${kn[@]}" port-forward --address 127.0.0.1 service/launchpad "$port:8080" >"$work/forward.log" 2>&1 &
+pf_pid=$!
+for ((attempt=0; attempt<30; attempt++)); do
+  if [[ "$(curl -fsS --max-time 2 "$base/ready" 2>/dev/null || true)" == '{"ready":true}' ]]; then break; fi
+  sleep 1
+done
+[[ "$(curl -fsS --max-time 3 "$base/health")" == '{"ok":true}' ]]
+[[ "$(curl -fsS --max-time 3 "$base/ready")" == '{"ready":true}' ]]
+[[ "$(curl -sS -o /dev/null -w '%{http_code}' --max-time 3 "$base/metrics")" == 404 ]]
+metrics="$("${kn[@]}" exec deployment/launchpad -c platform -- /launchpad-helper get http://127.0.0.1:8767/metrics)"
+grep -q '^launchpad_ready 1$' <<<"$metrics"
+[[ "$("${kn[@]}" get service launchpad -o jsonpath='{.spec.type}')" == ClusterIP ]]
+[[ "$("${kn[@]}" get service launchpad -o jsonpath='{.spec.ports[*].port}')" == 8080 ]]
+[[ "$("${kn[@]}" get deployment launchpad -o jsonpath='{.spec.template.spec.automountServiceAccountToken}')" == false ]]
+pod_ip="$("${kn[@]}" get pod -l app.kubernetes.io/name=launchpad,app.kubernetes.io/component=platform -o jsonpath='{.items[0].status.podIP}')"
+pod_volumes="$("${kn[@]}" get pod -l app.kubernetes.io/name=launchpad,app.kubernetes.io/component=platform -o jsonpath='{.items[0].spec.volumes[*].name}')"
+[[ -n "$pod_ip" && "$pod_volumes" != *kube-api-access* ]]
+echo "== verify ClusterIP from an approved peer and Pod-IP metrics isolation"
+# A restricted peer with no API token. The helper is used as an idle process
+# and can only dial loopback as a relay; exec runs its normal GET client.
+"${kn[@]}" apply -f - <<YAML
+apiVersion: v1
+kind: Pod
+metadata:
+  name: launchpad-api-peer
+  labels:
+    launchpad.io/api-client: "true"
+spec:
+  serviceAccountName: launchpad
+  automountServiceAccountToken: false
+  restartPolicy: Never
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 65532
+    runAsGroup: 65532
+    seccompProfile:
+      type: RuntimeDefault
+  containers:
+    - name: peer
+      image: $platform_image
+      imagePullPolicy: Never
+      command: ["/launchpad-helper"]
+      args: ["forward", "127.0.0.1:9999", "127.0.0.1:1"]
+      resources:
+        requests: {cpu: 25m, memory: 16Mi}
+        limits: {cpu: 250m, memory: 64Mi}
+      securityContext:
+        allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
+        capabilities:
+          drop: [ALL]
+YAML
+"${kn[@]}" wait --for=condition=Ready pod/launchpad-api-peer --timeout=60s
+[[ "$("${kn[@]}" exec pod/launchpad-api-peer -- /launchpad-helper get http://launchpad:8080/health)" == '{"ok":true}' ]]
+if "${kn[@]}" exec pod/launchpad-api-peer -- /launchpad-helper get "http://$pod_ip:8767/metrics" >/dev/null 2>&1; then
+  echo "metrics reachable from peer pod" >&2
+  exit 1
+fi
+[[ "$("${kn[@]}" exec pod/launchpad-api-peer -- /launchpad-helper get http://launchpad:8080/health)" == '{"ok":true}' ]]
+"${kn[@]}" delete pod launchpad-api-peer --wait=true
+
+# The stub has no Service or external port. Only exec in the same Pod can mint
+# this synthetic test token. Never print it or put it on the CLI.
+admin="$("${kn[@]}" exec deployment/launchpad -c idp-stub -- /launchpad-helper get 'http://127.0.0.1:9000/mint?sub=smoke-admin')"
+(cd platform && CGO_ENABLED=0 go build -trimpath -o "$work/launchpad-report" ./cmd/launchpad-report)
+LAUNCHPAD_SMOKE_ADMIN_TOKEN="$admin" python3 packaging/platform/scripts/reporting-evaluation.py --url "$base" --reporter "$work/launchpad-report"
+unset admin
+metrics="$("${kn[@]}" exec deployment/launchpad -c platform -- /launchpad-helper get http://127.0.0.1:8767/metrics)"
+grep -Eq '^launchpad_http_requests_total\{route="observation_reporting",status="201"\} [1-9][0-9]*$' <<<"$metrics"
+[[ "$(curl -sS -o /dev/null -w '%{http_code}' --max-time 3 -X POST "$base/internal/v1/jobs/claim")" == 404 ]]
+echo "PASS: Kubernetes restricted Pod admission, probes, bootstrap, typed release, synthetic reports, metrics isolation and worker disabled"
