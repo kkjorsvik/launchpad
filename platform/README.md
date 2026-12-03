@@ -6,6 +6,12 @@ environment, environment-grant, and invitation management. It also records
 deployment requests and approvals, exposes a local validation-only worker, and
 shows deployment attempt history. Cloud deployment remains disabled.
 
+## External CI/CD reporting
+
+Build the standalone, provider-neutral [launchpad-report CLI](reporting/README.md)
+to register typed releases and submit external observations using scoped machine
+credentials. The CLI does not issue deployment requests or run deployments.
+
 ## PostgreSQL integration tests
 
 The PostgreSQL integration tests are separate from `go test ./...` and run
