@@ -102,7 +102,10 @@ needed beyond these):
   into the build stage; `-f ./Dockerfile` or an absolute path does not). Compose
   passes a resolved path, so `docker compose build` is safe; if you build by
   hand, use `-f packaging/platform/Dockerfile` from the repository root. The
-  smoke test plants decoy `.env`/`.pem`/test files and fails if any enter the image build.
+  root .dockerignore mirrors the Dockerfile-specific allowlist, so legacy
+  client-side context archiving (including Podman Compose) does not transfer
+  unrelated Terraform caches, virtual environments or root-level secrets to the
+  engine. Keep the two files identical; CI checks this. The smoke test plants decoy `.env`/`.pem`/test files and fails if any enter the image build.
 - **Container removal chatter.** Podman prints "Emulate Docker CLI using
   podman"; harmless (`sudo touch /etc/containers/nodocker`).
 - Rootless engines cannot publish ports below 1024; the default is 8766.
