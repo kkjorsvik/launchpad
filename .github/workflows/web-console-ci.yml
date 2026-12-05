@@ -1,0 +1,54 @@
+name: Web Console CI
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "web/console/**"
+      - "platform/api/console/**"
+      - ".github/workflows/web-console-ci.yml"
+  push:
+    branches: [main]
+    paths:
+      - "web/console/**"
+      - "platform/api/console/**"
+      - ".github/workflows/web-console-ci.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  console:
+    name: Console type-check, tests and embedded bundle
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web/console
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: web/console/package-lock.json
+
+      # Lifecycle scripts are disabled by .npmrc; the lockfile is authoritative.
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Audit dependencies
+        run: npm audit --audit-level=high
+
+      - name: Type-check and run tests
+        run: npm run typecheck && npm test
+
+      # Fails if platform/api/console (the files the Go binary embeds) differ
+      # from a fresh build of web/console, so source and output cannot drift.
+      - name: Verify the committed bundle matches the source
+        run: npm run build:check

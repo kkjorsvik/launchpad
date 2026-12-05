@@ -1,1295 +1,2458 @@
-const byId = (id) => document.getElementById(id);
-
-const views = ["login-view", "access-view", "member-view", "admin-view"];
-const notice = byId("notice");
-let organizationUsers = [];
-let organizationTeams = [];
-let organizationEnvironments = [];
-let catalogServices = [];
-let catalogTeams = [];
-let catalogProjects = [];
-let catalogEnvironments = [];
-let catalogSort = { key: "name", direction: "asc" };
-let selectedTeam = null;
-let selectedEnvironment = null;
-let selectedService = null;
-let selectedRepositoryService = null;
-let deploymentIdempotencyKey = newDeploymentIdempotencyKey();
-let activeConsolePage = "overview";
-
-const consolePages = {
-  overview: ["Overview", "Your organization, services, and delivery activity at a glance."],
-  catalog: ["Catalog", "Browse services and group related work into projects."],
-  delivery: ["Delivery", "Manage releases, deployment requests, environments, and capabilities."],
-  organization: ["Organization & access", "Manage teams, people, roles, and invitations."],
-};
-
-function showConsolePage(page) {
-  if (!Object.hasOwn(consolePages, page)) return;
-  activeConsolePage = page;
-  for (const element of document.querySelectorAll("[data-console-page]")) {
-    element.classList.toggle("page-inactive", element.dataset.consolePage !== page);
-  }
-  for (const button of document.querySelectorAll("#console-navigation [data-page]")) {
-    const selected = button.dataset.page === page;
-    button.classList.toggle("is-active", selected);
-    if (selected) button.setAttribute("aria-current", "page");
-    else button.removeAttribute("aria-current");
-  }
-  byId("workspace-title").textContent = consolePages[page][0];
-  byId("workspace-subtitle").textContent = consolePages[page][1];
-}
-
-function showView(id) {
-  for (const viewId of views) byId(viewId).hidden = viewId !== id;
-}
-
-function showNotice(message, kind = "") {
-  notice.textContent = message;
-  notice.className = `notice${kind ? ` notice-${kind}` : ""}`;
-  notice.hidden = !message;
-}
-
-function csrfToken() {
-  const item = document.cookie.split(";").map((part) => part.trim()).find((part) => part.startsWith("launchpad_csrf="));
-  return item ? decodeURIComponent(item.slice("launchpad_csrf=".length)) : "";
-}
-
-async function api(path, options = {}) {
-  const headers = new Headers(options.headers || {});
-  headers.set("Accept", "application/json");
-  if (options.body !== undefined) {
-    headers.set("Content-Type", "application/json");
-    headers.set("X-CSRF-Token", csrfToken());
-  }
-  const response = await fetch(path, { ...options, headers, credentials: "same-origin", cache: "no-store" });
-  const data = response.status === 204 ? null : await response.json().catch(() => null);
-  if (!response.ok) {
-    const error = new Error((data && data.error) || `Request failed (${response.status})`);
-    error.status = response.status;
-    throw error;
-  }
-  return data;
-}
-
-function formatDate(value) {
-  if (!value) return "—";
-  const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? "—" : new Intl.DateTimeFormat(undefined, { dateStyle: "medium" }).format(date);
-}
-
-function formatTimestamp(value) {
-  if (!value) return "—";
-  const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? "—" : new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" }).format(date);
-}
-
-function newDeploymentIdempotencyKey() {
-  const bytes = new Uint8Array(16);
-  crypto.getRandomValues(bytes);
-  return Array.from(bytes, (value) => value.toString(16).padStart(2, "0")).join("");
-}
-
-function createCell(text) {
-  const cell = document.createElement("td");
-  cell.textContent = text || "—";
-  return cell;
-}
-
-function createPill(value) {
-  const cell = document.createElement("td");
-  const pill = document.createElement("span");
-  const state = String(value || "unknown").toLowerCase();
-  pill.className = `pill pill-${state}`;
-  pill.textContent = state;
-  cell.append(pill);
-  return cell;
-}
-
-function renderPeople(users) {
-  const body = byId("people-rows");
-  body.replaceChildren();
-  byId("people-empty").hidden = users.length !== 0;
-  for (const user of users) {
-    const row = document.createElement("tr");
-    row.append(createCell(user.email));
-    row.append(createCell(user.organization_role));
-    row.append(createPill(user.status));
-    body.append(row);
-  }
-  byId("people-count").textContent = String(users.length);
-}
-
-function renderInvitations(invitations) {
-  const body = byId("invitation-rows");
-  body.replaceChildren();
-  byId("invitations-empty").hidden = invitations.length !== 0;
-  const pending = invitations.filter((item) => item.status === "pending");
-  byId("invitation-count").textContent = String(pending.length);
-
-  for (const invitation of invitations) {
-    const row = document.createElement("tr");
-    row.append(createCell(invitation.email));
-    row.append(createCell(invitation.organization_role));
-    row.append(createPill(invitation.status));
-    row.append(createCell(formatDate(invitation.expires_at)));
-    const actions = document.createElement("td");
-    if (invitation.status === "pending") {
-      const revoke = document.createElement("button");
-      revoke.className = "button button-small";
-      revoke.type = "button";
-      revoke.textContent = "Revoke";
-      revoke.addEventListener("click", () => revokeInvitation(invitation.id, invitation.email));
-      actions.append(revoke);
-    }
-    row.append(actions);
-    body.append(row);
-  }
-}
-
-function renderTeams(teams) {
-  const body = byId("team-rows");
-  body.replaceChildren();
-  byId("teams-empty").hidden = teams.length !== 0;
-  byId("team-count").textContent = String(teams.length);
-  for (const team of teams) {
-    const row = document.createElement("tr");
-    row.append(createCell(team.name));
-    row.append(createCell(team.slug));
-    const actions = document.createElement("td");
-    const manage = document.createElement("button");
-    manage.className = "button button-small button-manage";
-    manage.type = "button";
-    manage.textContent = "Manage members";
-    manage.addEventListener("click", () => openTeam(team));
-    actions.append(manage);
-    row.append(actions);
-    body.append(row);
-  }
-}
-
-function renderProjects(projects) {
-  const body = byId("project-rows");
-  body.replaceChildren();
-  byId("projects-empty").hidden = projects.length !== 0;
-  byId("project-count").textContent = String(projects.length);
-  for (const project of projects) {
-    const row = document.createElement("tr");
-    row.append(createCell(project.name));
-    row.append(createCell(project.slug));
-    body.append(row);
-  }
-}
-
-function renderServiceFormOptions(teams, projects, environments) {
-  const teamSelect = byId("service-team");
-  teamSelect.replaceChildren();
-  const submit = byId("service-form").querySelector("button[type=submit]");
-  byId("service-team-hint").hidden = teams.length !== 0;
-  if (teams.length === 0) {
-    const option = document.createElement("option");
-    option.value = "";
-    option.textContent = "Create a team first";
-    teamSelect.append(option);
-    teamSelect.disabled = true;
-    submit.disabled = true;
-  } else {
-    teamSelect.disabled = false;
-    submit.disabled = false;
-    for (const team of teams) {
-      const option = document.createElement("option");
-      option.value = team.id;
-      option.textContent = `${team.name} (${team.slug})`;
-      teamSelect.append(option);
-    }
-  }
-
-  const projectSelect = byId("service-project");
-  projectSelect.replaceChildren();
-  const noProject = document.createElement("option");
-  noProject.value = "";
-  noProject.textContent = "No project";
-  projectSelect.append(noProject);
-  for (const project of projects) {
-    const option = document.createElement("option");
-    option.value = project.id;
-    option.textContent = `${project.name} (${project.slug})`;
-    projectSelect.append(option);
-  }
-
-  const environmentSelect = byId("service-environments");
-  environmentSelect.replaceChildren();
-  for (const environment of environments) {
-    const label = document.createElement("label");
-    label.className = "environment-option";
-    const checkbox = document.createElement("input");
-    checkbox.type = "checkbox";
-    checkbox.name = "environment_ids";
-    checkbox.value = environment.id;
-    checkbox.setAttribute("aria-label", `${environment.name} (${environment.slug})`);
-    const text = document.createElement("span");
-    text.textContent = `${environment.name} (${environment.slug})`;
-    label.append(checkbox, text);
-    environmentSelect.append(label);
-  }
-}
-
-function renderServices(services, teams, projects, environments) {
-  const body = byId("service-rows");
-  body.replaceChildren();
-  const teamNames = new Map(teams.map((team) => [team.id, team.name]));
-  const projectNames = new Map(projects.map((project) => [project.id, project.name]));
-  const environmentNames = new Map(environments.map((environment) => [environment.id, environment.name]));
-  const query = byId("service-search").value.trim().toLocaleLowerCase();
-  const teamFilter = byId("service-team-filter").value;
-  const projectFilter = byId("service-project-filter").value;
-  const environmentFilter = byId("service-environment-filter").value;
-  const filteredServices = services.filter((service) => {
-    if (teamFilter && service.owning_team_id !== teamFilter) return false;
-    if (projectFilter && service.project_id !== projectFilter) return false;
-    if (environmentFilter && !(service.environment_ids || []).includes(environmentFilter)) return false;
-    const searchableValues = [
-      service.name,
-      service.slug,
-      teamNames.get(service.owning_team_id),
-      projectNames.get(service.project_id),
-      ...(service.environment_ids || []).map((id) => environmentNames.get(id)),
-    ];
-    return searchableValues.some((value) => value?.toLocaleLowerCase().includes(query));
-  });
-  const sortValue = (service) => {
-    switch (catalogSort.key) {
-      case "slug": return service.slug;
-      case "team": return teamNames.get(service.owning_team_id) || service.owning_team_id;
-      case "project": return projectNames.get(service.project_id) || "";
-      case "environment": return (service.environment_ids || []).map((id) => environmentNames.get(id) || id).join(", ");
-      default: return service.name;
+// GENERATED by web/console (npm run build). Do not edit; edit the sources under web/console.
+"use strict";
+(() => {
+  // src/api/errors.ts
+  var ApiError = class extends Error {
+    status;
+    code;
+    constructor(status, code) {
+      super(code);
+      this.name = "ApiError";
+      this.status = status;
+      this.code = code;
     }
   };
-  filteredServices.sort((left, right) => {
-    const result = sortValue(left).localeCompare(sortValue(right), undefined, { sensitivity: "base", numeric: true });
-    return catalogSort.direction === "asc" ? result : -result;
-  });
-  updateCatalogSortHeaders();
-  byId("services-empty").hidden = filteredServices.length !== 0;
-  const hasFilters = Boolean(query || teamFilter || projectFilter || environmentFilter);
-  byId("clear-service-filters").hidden = !hasFilters;
-  byId("catalog-result-count").textContent = hasFilters
-    ? `${filteredServices.length} of ${services.length} services`
-    : `${services.length} ${services.length === 1 ? "service" : "services"}`;
-  for (const service of filteredServices) {
-    const row = document.createElement("tr");
-    row.append(createCell(service.name));
-    row.append(createCell(service.slug));
-    row.append(createCell(teamNames.get(service.owning_team_id) || service.owning_team_id));
-    row.append(createCell(service.project_id ? projectNames.get(service.project_id) || service.project_id : "—"));
-    row.append(createCell((service.environment_ids || []).map((id) => environmentNames.get(id) || id).join(", ") || "—"));
-    const actions = document.createElement("td");
-    const releases = document.createElement("button");
-    releases.className = "button button-small button-manage";
-    releases.type = "button";
-    releases.textContent = "Releases";
-    releases.addEventListener("click", () => openServiceReleases(service));
-    actions.append(releases);
-    const repositories = document.createElement("button");
-    repositories.className = "button button-small button-manage";
-    repositories.type = "button";
-    repositories.textContent = "Repositories";
-    repositories.addEventListener("click", () => openServiceRepositories(service));
-    actions.append(repositories);
-    row.append(actions);
-    body.append(row);
-  }
-}
-
-function updateCatalogSortHeaders() {
-  for (const button of document.querySelectorAll(".catalog-sort")) {
-    const active = button.dataset.sortKey === catalogSort.key;
-    const direction = active ? catalogSort.direction : "none";
-    button.closest("th").setAttribute("aria-sort", direction === "asc" ? "ascending" : direction === "desc" ? "descending" : "none");
-    button.querySelector("span").textContent = active ? (catalogSort.direction === "asc" ? "↑" : "↓") : "";
-  }
-}
-
-function renderCatalogFilters(teams, projects, environments) {
-  const definitions = [
-    ["service-team-filter", teams, "All teams"],
-    ["service-project-filter", projects, "All projects"],
-    ["service-environment-filter", environments, "All environments"],
-  ];
-  for (const [id, items, allLabel] of definitions) {
-    const select = byId(id);
-    const currentValue = select.value;
-    select.replaceChildren(new Option(allLabel, ""));
-    for (const item of items) select.add(new Option(item.name, item.id));
-    if (items.some((item) => item.id === currentValue)) select.value = currentValue;
-  }
-}
-
-function renderReleases(releases) {
-  const body = byId("release-rows");
-  body.replaceChildren();
-  byId("releases-empty").hidden = releases.length !== 0;
-  const usersByID = new Map(organizationUsers.map((user) => [user.id, user]));
-  for (const release of releases) {
-    const row = document.createElement("tr");
-    const sourcesCell = document.createElement("td");
-    if (Array.isArray(release.sources) && release.sources.length > 0) {
-      const list = document.createElement("ul");
-      list.className = "release-source-list";
-      for (const source of release.sources) {
-        const item = document.createElement("li");
-        const repository = document.createElement("span");
-        repository.textContent = `${source.repository_url} · ${source.source_path}`;
-        const commit = document.createElement("code");
-        commit.textContent = source.commit;
-        item.append(repository, commit);
-        list.append(item);
-      }
-      sourcesCell.append(list);
-    } else {
-      sourcesCell.textContent = `Unattributed · ${release.source_commit || "commit unavailable"}`;
+  var NetworkError = class extends Error {
+    constructor() {
+      super("network_error");
+      this.name = "NetworkError";
     }
-    row.append(sourcesCell);
-    row.append(createCell(releaseArtifactSummary(release)));
-    row.append(createCell(usersByID.get(release.created_by)?.email || release.created_by));
-    row.append(createCell(formatDate(release.created_at)));
-    body.append(row);
-  }
-}
-
-function renderReleaseSourceFields(repositories) {
-  const fields = byId("release-source-fields");
-  const legacy = byId("release-legacy-source-field");
-  const help = byId("release-source-help");
-  fields.replaceChildren();
-  legacy.hidden = repositories.length !== 0;
-  byId("release-source-commit").required = repositories.length === 0;
-  help.hidden = repositories.length === 0;
-  help.textContent = repositories.length === 0
-    ? ""
-    : "Enter one full commit hash for each linked repository and source directory.";
-  for (const repository of repositories) {
-    const field = document.createElement("div");
-    field.className = "field";
-    const label = document.createElement("label");
-    const input = document.createElement("input");
-    input.type = "text";
-    input.minLength = 40;
-    input.maxLength = 64;
-    input.pattern = "([a-fA-F0-9]{40}|[a-fA-F0-9]{64})";
-    input.autocomplete = "off";
-    input.required = true;
-    input.placeholder = "40 or 64 character commit hash";
-    input.dataset.serviceRepositoryId = repository.id;
-    const inputID = `release-source-${repository.id}`;
-    input.id = inputID;
-    label.htmlFor = inputID;
-    label.textContent = `${repository.repository_url} · ${repository.source_path}`;
-    field.append(label, input);
-    fields.append(field);
-  }
-}
-
-function releaseArtifactSummary(release) {
-  if (release.image_digest) {
-    return release.image_digest;
-  }
-  const artifacts = release.artifacts || [];
-  return artifacts.length ? artifacts.map((artifact) => `${artifact.name} (${artifact.type})`).join(", ") : "No artifacts";
-}
-
-function renderDeploymentRequestOptions(service, releases) {
-  const releaseSelect = byId("request-release");
-  const environmentSelect = byId("request-environment");
-  releaseSelect.replaceChildren();
-  environmentSelect.replaceChildren();
-  for (const release of releases) {
-    // Only releases with a single OCI image can be requested; typed static or
-    // multi-artifact releases are catalog records without an execution path.
-    if (!release.image_digest) {
-      continue;
+  };
+  var ContractError = class extends Error {
+    path;
+    constructor(path, expectation) {
+      super(`Unexpected response at ${path}: expected ${expectation}`);
+      this.name = "ContractError";
+      this.path = path;
     }
-    const option = document.createElement("option");
-    option.value = release.id;
-    const revision = release.source_commit || release.sources?.[0]?.commit || release.id;
-    option.textContent = `${revision.slice(0, 12)} · ${release.image_digest.slice(0, 24)}…`;
-    releaseSelect.append(option);
-  }
-  const environmentsByID = new Map(organizationEnvironments.map((environment) => [environment.id, environment]));
-  for (const environmentID of service.requestable_environment_ids || []) {
-    const environment = environmentsByID.get(environmentID);
-    const option = document.createElement("option");
-    option.value = environmentID;
-    option.textContent = environment ? `${environment.name} (${formatApprovalPolicy(environment.approval_policy)})` : environmentID;
-    environmentSelect.append(option);
-  }
-  const enabled = releases.length > 0 && environmentSelect.options.length > 0;
-  releaseSelect.disabled = releases.length === 0;
-  environmentSelect.disabled = environmentSelect.options.length === 0;
-  byId("deployment-request-form").querySelector("button[type=submit]").disabled = !enabled;
-  byId("deployment-request-hint").hidden = enabled;
-}
-
-function renderDeploymentRequests(requests) {
-  const body = byId("deployment-request-rows");
-  body.replaceChildren();
-  byId("deployment-requests-empty").hidden = requests.length !== 0;
-  const environmentsByID = new Map(organizationEnvironments.map((environment) => [environment.id, environment]));
-  const releasesByID = new Map((selectedService?.releases || []).map((release) => [release.id, release]));
-  const usersByID = new Map(organizationUsers.map((user) => [user.id, user]));
-  for (const request of requests) {
-    const row = document.createElement("tr");
-    row.append(createCell(environmentsByID.get(request.environment_id)?.name || request.environment_id));
-    const release = releasesByID.get(request.release_id);
-    row.append(createCell(release ? release.source_commit.slice(0, 12) : request.release_id));
-    row.append(createCell(usersByID.get(request.requested_by)?.email || request.requested_by));
-    row.append(createCell(request.approval_decision ? `${request.approval_decision} · ${usersByID.get(request.decided_by)?.email || request.decided_by}` : formatApprovalPolicy(request.approval_policy)));
-    row.append(createCell(request.job_id ? request.job_id.slice(0, 12) : "—"));
-    row.append(createPill(request.status));
-    row.append(renderDeploymentAttemptHistory(request));
-    const actions = document.createElement("td");
-    if (request.can_approve) {
-      for (const decision of ["approved", "rejected"]) {
-        const button = document.createElement("button");
-        button.className = decision === "approved" ? "button button-small button-save" : "button button-small";
-        button.type = "button";
-        button.textContent = decision === "approved" ? "Approve" : "Reject";
-        button.addEventListener("click", () => recordApproval(request, decision, button));
-        actions.append(button);
+  };
+  function describeError(error) {
+    if (error instanceof ApiError) {
+      const code = /^[a-z0-9_]{1,64}$/.test(error.code) ? error.code : "unknown";
+      switch (error.status) {
+        case 401:
+          return { kind: "unauthenticated", title: "Your session has ended", detail: "Sign in again to continue." };
+        case 403:
+          return { kind: "forbidden", title: "You don't have access to this", detail: "Your role does not allow this view. Ask an organization administrator if you need access." };
+        case 404:
+          return { kind: "not_found", title: "Not found", detail: "It does not exist, or you are not allowed to see it." };
+        case 409:
+          return { kind: "conflict", title: "Conflict", detail: `The request conflicts with the current state (${code}).` };
+        case 400:
+        case 422:
+          return { kind: "invalid", title: "The request was not accepted", detail: `Launchpad rejected the request (${code}).` };
+        case 429:
+          return { kind: "rate_limited", title: "Too many requests", detail: "Wait a moment and try again." };
+        case 503:
+          return { kind: "unavailable", title: "This feature is not available", detail: `The server reports it is unavailable (${code}).` };
+        default:
+          return { kind: "server", title: "Launchpad could not complete the request", detail: `The server returned an error (${error.status}, ${code}).` };
       }
     }
-    row.append(actions);
-    body.append(row);
+    if (error instanceof NetworkError) {
+      return { kind: "network", title: "Could not reach Launchpad", detail: "Check your connection and try again." };
+    }
+    if (error instanceof ContractError) {
+      return { kind: "contract", title: "Unexpected response from Launchpad", detail: `This console and the server may be different versions. ${error.message}` };
+    }
+    return { kind: "server", title: "Something went wrong", detail: "An unexpected error occurred." };
   }
-}
 
-function renderDeploymentAttemptHistory(request) {
-  const cell = document.createElement("td");
-  const attempts = Array.isArray(request.attempts) ? request.attempts : [];
-  if (!attempts.length) {
-    cell.textContent = request.job_id ? "No attempts yet" : "No job queued";
+  // src/api/client.ts
+  var csrfCookie = "launchpad_csrf";
+  function csrfToken(doc = document) {
+    for (const part of doc.cookie.split(";")) {
+      const item = part.trim();
+      if (item.startsWith(`${csrfCookie}=`)) {
+        try {
+          return decodeURIComponent(item.slice(csrfCookie.length + 1));
+        } catch {
+          return "";
+        }
+      }
+    }
+    return "";
+  }
+  function withQuery(path, query) {
+    if (!query) return path;
+    const params = new URLSearchParams();
+    for (const [key, value] of Object.entries(query)) {
+      if (value === void 0 || value === null || value === "") continue;
+      params.set(key, String(value));
+    }
+    const text = params.toString();
+    return text ? `${path}?${text}` : path;
+  }
+  async function request(method, path, options = {}) {
+    const headers = new Headers({ Accept: "application/json" });
+    const init = { method, headers, credentials: "same-origin", cache: "no-store" };
+    if (options.signal) init.signal = options.signal;
+    if (options.body !== void 0) {
+      headers.set("Content-Type", "application/json");
+      init.body = JSON.stringify(options.body);
+    }
+    if (method !== "GET" && method !== "HEAD") headers.set("X-CSRF-Token", csrfToken());
+    let response;
+    try {
+      response = await fetch(withQuery(path, options.query), init);
+    } catch (error) {
+      if (error instanceof DOMException && error.name === "AbortError") throw error;
+      throw new NetworkError();
+    }
+    const data = response.status === 204 ? null : await response.json().catch(() => null);
+    if (!response.ok) {
+      const code = typeof data === "object" && data !== null && "error" in data && typeof data.error === "string" ? data.error : "unknown";
+      throw new ApiError(response.status, code);
+    }
+    return data;
+  }
+  var get = (path, query, signal) => {
+    const options = {};
+    if (query) options.query = query;
+    if (signal) options.signal = signal;
+    return request("GET", path, options);
+  };
+
+  // src/api/contract.ts
+  function rec(value, path) {
+    if (typeof value !== "object" || value === null || Array.isArray(value)) throw new ContractError(path, "an object");
+    return value;
+  }
+  function str(value, path) {
+    if (typeof value !== "string") throw new ContractError(path, "a string");
+    return value;
+  }
+  function optStr(value, path) {
+    return value === void 0 || value === null ? void 0 : str(value, path);
+  }
+  function num(value, path) {
+    if (typeof value !== "number" || !Number.isFinite(value)) throw new ContractError(path, "a number");
+    return value;
+  }
+  function bool(value, path) {
+    if (typeof value !== "boolean") throw new ContractError(path, "a boolean");
+    return value;
+  }
+  function nullableBool(value, path) {
+    return value === void 0 || value === null ? null : bool(value, path);
+  }
+  function arr(value, path) {
+    if (!Array.isArray(value)) throw new ContractError(path, "an array");
+    return value;
+  }
+  function optArr(value, path) {
+    return value === void 0 || value === null ? [] : arr(value, path);
+  }
+  function strList(value, path) {
+    return arr(value, path).map((item, index) => str(item, `${path}[${index}]`));
+  }
+  function parseRelease(value, path) {
+    const r = rec(value, path);
+    return {
+      id: optStr(r.id, `${path}.id`),
+      sources: optArr(r.sources, `${path}.sources`).map((item, i) => {
+        const s = rec(item, `${path}.sources[${i}]`);
+        return { repositoryUrl: optStr(s.repository_url, `${path}.sources[${i}].repository_url`), commit: str(s.commit, `${path}.sources[${i}].commit`) };
+      }),
+      artifacts: optArr(r.artifacts, `${path}.artifacts`).map((item, i) => {
+        const a = rec(item, `${path}.artifacts[${i}]`);
+        return { name: str(a.name, `${path}.artifacts[${i}].name`), type: str(a.type, `${path}.artifacts[${i}].type`), digest: str(a.digest, `${path}.artifacts[${i}].digest`) };
+      })
+    };
+  }
+  function parseDestination(value, path) {
+    const d = rec(value, path);
+    const locator = {};
+    for (const [key, item] of Object.entries(rec(d.locator, `${path}.locator`))) locator[key] = str(item, `${path}.locator.${key}`);
+    return { type: str(d.type, `${path}.type`), locator };
+  }
+  function parseBinding(value, path) {
+    if (value === void 0 || value === null) return null;
+    const b = rec(value, path);
+    return { id: str(b.id, `${path}.id`), revision: num(b.revision, `${path}.revision`) };
+  }
+  function parseEventData(value, path) {
+    const d = rec(value, path);
+    const verification = d.verification === void 0 || d.verification === null ? void 0 : rec(d.verification, `${path}.verification`);
+    const rollback = d.rollback === void 0 || d.rollback === null ? void 0 : rec(d.rollback, `${path}.rollback`);
+    const failure = d.failure === void 0 || d.failure === null ? void 0 : rec(d.failure, `${path}.failure`);
+    return {
+      stage: optStr(d.stage, `${path}.stage`),
+      result: optStr(d.result, `${path}.result`),
+      destinationEffect: optStr(d.destination_effect, `${path}.destination_effect`),
+      failureCode: failure ? str(failure.code, `${path}.failure.code`) : void 0,
+      resultingRelease: d.resulting_release === void 0 || d.resulting_release === null ? void 0 : parseRelease(d.resulting_release, `${path}.resulting_release`),
+      verification: verification ? { performed: nullableBool(verification.performed, `${path}.verification.performed`), method: optStr(verification.method, `${path}.verification.method`) ?? "", passed: nullableBool(verification.passed, `${path}.verification.passed`) } : void 0,
+      rollback: rollback ? { attempted: nullableBool(rollback.attempted, `${path}.rollback.attempted`), verified: nullableBool(rollback.verified, `${path}.rollback.verified`) } : void 0
+    };
+  }
+  function parseObservationRun(value, path = "observation") {
+    const o = rec(value, path);
+    const identity = rec(o.identity, `${path}.identity`);
+    const source = rec(identity.source, `${path}.identity.source`);
+    const reported = rec(o.reported, `${path}.reported`);
+    const run = rec(reported.run, `${path}.reported.run`);
+    const derived = rec(o.derived, `${path}.derived`);
+    const release = rec(derived.release, `${path}.derived.release`);
+    const binding = rec(derived.binding, `${path}.derived.binding`);
+    return {
+      id: str(o.id, `${path}.id`),
+      provenance: str(o.provenance, `${path}.provenance`),
+      authorizationAssessment: str(o.authorization_assessment, `${path}.authorization_assessment`),
+      identity: { reporterId: str(identity.reporter_id, `${path}.identity.reporter_id`), source: { system: str(source.system, `${path}.identity.source.system`), instance: str(source.instance, `${path}.identity.source.instance`) } },
+      reported: {
+        run: { id: str(run.id, `${path}.reported.run.id`), attempt: run.attempt === void 0 || run.attempt === null ? void 0 : num(run.attempt, `${path}.reported.run.attempt`), job: optStr(run.job, `${path}.reported.run.job`) },
+        kind: str(reported.kind, `${path}.reported.kind`),
+        release: parseRelease(reported.release, `${path}.reported.release`),
+        previousRelease: reported.previous_release === void 0 || reported.previous_release === null ? void 0 : parseRelease(reported.previous_release, `${path}.reported.previous_release`),
+        destination: parseDestination(reported.destination, `${path}.reported.destination`),
+        binding: parseBinding(reported.binding, `${path}.reported.binding`),
+        startedAt: optStr(reported.started_at, `${path}.reported.started_at`) ?? null,
+        finishedAt: optStr(reported.finished_at, `${path}.reported.finished_at`) ?? null,
+        terminal: reported.terminal === void 0 || reported.terminal === null ? void 0 : parseEventData(reported.terminal, `${path}.reported.terminal`)
+      },
+      derived: {
+        serviceId: str(derived.service_id, `${path}.derived.service_id`),
+        environmentId: str(derived.environment_id, `${path}.derived.environment_id`),
+        state: str(derived.state, `${path}.derived.state`),
+        stale: bool(derived.stale, `${path}.derived.stale`),
+        release: {
+          id: optStr(release.id, `${path}.derived.release.id`) ?? null,
+          match: str(release.match, `${path}.derived.release.match`),
+          artifactIds: strList(optArr(release.artifact_ids, `${path}.derived.release.artifact_ids`), `${path}.derived.release.artifact_ids`),
+          sourceMismatch: bool(release.source_mismatch, `${path}.derived.release.source_mismatch`)
+        },
+        binding: { reference: parseBinding(binding.reference, `${path}.derived.binding.reference`), match: str(binding.match, `${path}.derived.binding.match`), disabled: bool(binding.disabled, `${path}.derived.binding.disabled`) },
+        firstReceivedAt: str(derived.first_received_at, `${path}.derived.first_received_at`),
+        lastReceivedAt: str(derived.last_received_at, `${path}.derived.last_received_at`),
+        eventCount: num(derived.event_count, `${path}.derived.event_count`),
+        flags: strList(optArr(derived.flags, `${path}.derived.flags`), `${path}.derived.flags`),
+        terminalEventId: optStr(derived.terminal_event_id, `${path}.derived.terminal_event_id`)
+      },
+      verified: optArr(o.verified, `${path}.verified`)
+    };
+  }
+  function parseObservationEvent(value, path) {
+    const e = rec(value, path);
+    const reported = rec(e.reported, `${path}.reported`);
+    const derived = rec(e.derived, `${path}.derived`);
+    const identity = rec(e.identity, `${path}.identity`);
+    return {
+      eventId: str(e.event_id, `${path}.event_id`),
+      sequence: num(e.sequence, `${path}.sequence`),
+      kind: str(e.kind, `${path}.kind`),
+      reported: { occurredAt: str(reported.occurred_at, `${path}.reported.occurred_at`), data: parseEventData(reported.data ?? {}, `${path}.reported.data`) },
+      derived: { receivedAt: str(derived.received_at, `${path}.derived.received_at`), ingestSequence: num(derived.ingest_seq, `${path}.derived.ingest_seq`), flags: strList(optArr(derived.flags, `${path}.derived.flags`), `${path}.derived.flags`) },
+      identity: { reporterId: str(identity.reporter_id, `${path}.identity.reporter_id`), credentialId: str(identity.credential_id, `${path}.identity.credential_id`) }
+    };
+  }
+  function parsePage(value, path, parseItem) {
+    const p = rec(value, path);
+    const next = p.next_after;
+    if (next !== null && next !== void 0 && typeof next !== "string") throw new ContractError(`${path}.next_after`, "a string or null");
+    return { items: arr(p.items, `${path}.items`).map((item, i) => parseItem(item, `${path}.items[${i}]`)), nextAfter: typeof next === "string" && next !== "" ? next : null };
+  }
+  function parseServices(value) {
+    return arr(value, "services").map((item, i) => {
+      const s = rec(item, `services[${i}]`);
+      return {
+        id: str(s.id, `services[${i}].id`),
+        slug: str(s.slug, `services[${i}].slug`),
+        name: str(s.name, `services[${i}].name`),
+        owningTeamId: str(s.owning_team_id, `services[${i}].owning_team_id`),
+        environmentIds: strList(optArr(s.environment_ids, `services[${i}].environment_ids`), `services[${i}].environment_ids`)
+      };
+    });
+  }
+  function parseEnvironments(value) {
+    return arr(value, "environments").map((item, i) => {
+      const e = rec(item, `environments[${i}]`);
+      return { id: str(e.id, `environments[${i}].id`), slug: str(e.slug, `environments[${i}].slug`), name: str(e.name, `environments[${i}].name`), approvalPolicy: str(e.approval_policy, `environments[${i}].approval_policy`) };
+    });
+  }
+
+  // src/api/data.ts
+  var observationFilterKeys = ["service_id", "environment_id", "state", "kind", "source_system", "stale", "since"];
+  async function listObservations(filters, after, signal) {
+    const query = { ...filters, after: after ?? void 0 };
+    return parsePage(await get("/v1/deployment-observations", query, signal), "observations", parseObservationRun);
+  }
+  async function getObservation(id, signal) {
+    return parseObservationRun(await get(`/v1/deployment-observations/${encodeURIComponent(id)}`, void 0, signal));
+  }
+  async function listObservationEvents(id, after, signal) {
+    const query = { limit: 200, after: after ?? void 0 };
+    return parsePage(await get(`/v1/deployment-observations/${encodeURIComponent(id)}/events`, query, signal), "events", parseObservationEvent);
+  }
+  async function listServices(signal) {
+    return parseServices(await get("/v1/services", void 0, signal));
+  }
+  async function listEnvironments(signal) {
+    return parseEnvironments(await get("/v1/environments", void 0, signal));
+  }
+  async function detectSession(signal) {
+    try {
+      await get("/auth/session", void 0, signal);
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 401) return { kind: "signed_out" };
+      throw error;
+    }
+    let services;
+    try {
+      services = await listServices(signal);
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 401) return { kind: "unlinked" };
+      throw error;
+    }
+    try {
+      await get("/v1/users", void 0, signal);
+      return { kind: "ready", role: "admin", services };
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 403) return { kind: "ready", role: "member", services };
+      throw error;
+    }
+  }
+
+  // src/api/directory.ts
+  var Directory = class {
+    services = /* @__PURE__ */ new Map();
+    environments = /* @__PURE__ */ new Map();
+    environmentNamesAvailable;
+    constructor(services, environments) {
+      for (const service of services) this.services.set(service.id, service);
+      for (const environment of environments ?? []) this.environments.set(environment.id, environment);
+      this.environmentNamesAvailable = environments !== null;
+    }
+    serviceList() {
+      return [...this.services.values()].sort((a, b) => a.name.localeCompare(b.name));
+    }
+    environmentList() {
+      return [...this.environments.values()].sort((a, b) => a.name.localeCompare(b.name));
+    }
+    /** Environment IDs reachable through the visible services, for members who cannot list environments. */
+    visibleEnvironmentIds() {
+      const ids = /* @__PURE__ */ new Set();
+      for (const service of this.services.values()) for (const id of service.environmentIds) ids.add(id);
+      return [...ids].sort();
+    }
+    service(id) {
+      return this.services.get(id);
+    }
+    serviceName(id) {
+      return this.services.get(id)?.name ?? id;
+    }
+    environmentName(id) {
+      return this.environments.get(id)?.name ?? id;
+    }
+    hasEnvironmentName(id) {
+      return this.environments.has(id);
+    }
+  };
+  async function loadDirectory(role, services, signal) {
+    if (role !== "admin") return new Directory(services, null);
+    try {
+      return new Directory(services, await listEnvironments(signal));
+    } catch (error) {
+      if (error instanceof DOMException && error.name === "AbortError") throw error;
+      return new Directory(services, null);
+    }
+  }
+
+  // src/legacy/console.js
+  var byId = (id) => document.getElementById(id);
+  var views = ["login-view", "access-view", "member-view", "admin-view"];
+  var notice = byId("notice");
+  var organizationUsers = [];
+  var organizationTeams = [];
+  var organizationEnvironments = [];
+  var catalogServices = [];
+  var catalogTeams = [];
+  var catalogProjects = [];
+  var catalogEnvironments = [];
+  var catalogSort = { key: "name", direction: "asc" };
+  var selectedTeam = null;
+  var selectedEnvironment = null;
+  var selectedService = null;
+  var selectedRepositoryService = null;
+  var deploymentIdempotencyKey = newDeploymentIdempotencyKey();
+  var activeConsolePage = "overview";
+  var consolePages = {
+    overview: ["Overview", "Your organization, services, and delivery activity at a glance."],
+    deployments: ["Deployments", "What your CI/CD systems have reported deploying. Launchpad records and correlates these reports; it did not run the deployments."],
+    catalog: ["Catalog", "Browse services and group related work into projects."],
+    delivery: ["Delivery", "Manage releases, deployment requests, environments, and capabilities."],
+    organization: ["Organization & access", "Manage teams, people, roles, and invitations."]
+  };
+  function showConsolePage(page) {
+    if (!Object.hasOwn(consolePages, page)) return;
+    activeConsolePage = page;
+    for (const element2 of document.querySelectorAll("[data-console-page]")) {
+      element2.classList.toggle("page-inactive", element2.dataset.consolePage !== page);
+    }
+    for (const button of document.querySelectorAll("#console-navigation [data-page]")) {
+      const selected = button.dataset.page === page;
+      button.classList.toggle("is-active", selected);
+      if (selected) button.setAttribute("aria-current", "page");
+      else button.removeAttribute("aria-current");
+    }
+    byId("workspace-title").textContent = consolePages[page][0];
+    byId("workspace-subtitle").textContent = consolePages[page][1];
+    document.dispatchEvent(new CustomEvent("launchpad:page", { detail: page }));
+  }
+  function showView(id) {
+    for (const viewId of views) byId(viewId).hidden = viewId !== id;
+  }
+  function showNotice(message, kind = "") {
+    notice.textContent = message;
+    notice.className = `notice${kind ? ` notice-${kind}` : ""}`;
+    notice.hidden = !message;
+  }
+  function csrfToken2() {
+    const item = document.cookie.split(";").map((part) => part.trim()).find((part) => part.startsWith("launchpad_csrf="));
+    return item ? decodeURIComponent(item.slice("launchpad_csrf=".length)) : "";
+  }
+  async function api(path, options = {}) {
+    const headers = new Headers(options.headers || {});
+    headers.set("Accept", "application/json");
+    if (options.body !== void 0) {
+      headers.set("Content-Type", "application/json");
+      headers.set("X-CSRF-Token", csrfToken2());
+    }
+    const response = await fetch(path, { ...options, headers, credentials: "same-origin", cache: "no-store" });
+    const data = response.status === 204 ? null : await response.json().catch(() => null);
+    if (!response.ok) {
+      const error = new Error(data && data.error || `Request failed (${response.status})`);
+      error.status = response.status;
+      throw error;
+    }
+    return data;
+  }
+  function formatDate(value) {
+    if (!value) return "\u2014";
+    const date = new Date(value);
+    return Number.isNaN(date.getTime()) ? "\u2014" : new Intl.DateTimeFormat(void 0, { dateStyle: "medium" }).format(date);
+  }
+  function formatTimestamp(value) {
+    if (!value) return "\u2014";
+    const date = new Date(value);
+    return Number.isNaN(date.getTime()) ? "\u2014" : new Intl.DateTimeFormat(void 0, { dateStyle: "medium", timeStyle: "short" }).format(date);
+  }
+  function newDeploymentIdempotencyKey() {
+    const bytes = new Uint8Array(16);
+    crypto.getRandomValues(bytes);
+    return Array.from(bytes, (value) => value.toString(16).padStart(2, "0")).join("");
+  }
+  function createCell(text) {
+    const cell = document.createElement("td");
+    cell.textContent = text || "\u2014";
     return cell;
   }
-  const details = document.createElement("details");
-  details.className = "job-history";
-  const summary = document.createElement("summary");
-  summary.textContent = `${attempts.length} ${attempts.length === 1 ? "attempt" : "attempts"}`;
-  details.append(summary);
-  const list = document.createElement("ol");
-  list.className = "job-history-list";
-  for (const attempt of attempts) {
-    const item = document.createElement("li");
-    item.className = "job-history-entry";
-    const heading = document.createElement("strong");
-    heading.textContent = `Attempt ${attempt.attempt}: ${attempt.status}`;
-    item.append(heading);
-    const timestamp = document.createElement("span");
-    timestamp.textContent = `Started ${formatTimestamp(attempt.started_at)}`;
-    item.append(timestamp);
-    if (attempt.finished_at) {
-      const finished = document.createElement("span");
-      finished.textContent = ` · finished ${formatTimestamp(attempt.finished_at)}`;
-      item.append(finished);
+  function createPill(value) {
+    const cell = document.createElement("td");
+    const pill = document.createElement("span");
+    const state = String(value || "unknown").toLowerCase();
+    pill.className = `pill pill-${state}`;
+    pill.textContent = state;
+    cell.append(pill);
+    return cell;
+  }
+  function renderPeople(users) {
+    const body = byId("people-rows");
+    body.replaceChildren();
+    byId("people-empty").hidden = users.length !== 0;
+    for (const user of users) {
+      const row = document.createElement("tr");
+      row.append(createCell(user.email));
+      row.append(createCell(user.organization_role));
+      row.append(createPill(user.status));
+      body.append(row);
     }
-    if (attempt.outcome_code) {
-      const reason = document.createElement("span");
-      reason.className = "job-history-reason";
-      reason.textContent = formatOutcomeCode(attempt.outcome_code);
-      item.append(reason);
+    byId("people-count").textContent = String(users.length);
+  }
+  function renderInvitations(invitations) {
+    const body = byId("invitation-rows");
+    body.replaceChildren();
+    byId("invitations-empty").hidden = invitations.length !== 0;
+    const pending = invitations.filter((item) => item.status === "pending");
+    byId("invitation-count").textContent = String(pending.length);
+    for (const invitation of invitations) {
+      const row = document.createElement("tr");
+      row.append(createCell(invitation.email));
+      row.append(createCell(invitation.organization_role));
+      row.append(createPill(invitation.status));
+      row.append(createCell(formatDate(invitation.expires_at)));
+      const actions = document.createElement("td");
+      if (invitation.status === "pending") {
+        const revoke = document.createElement("button");
+        revoke.className = "button button-small";
+        revoke.type = "button";
+        revoke.textContent = "Revoke";
+        revoke.addEventListener("click", () => revokeInvitation(invitation.id, invitation.email));
+        actions.append(revoke);
+      }
+      row.append(actions);
+      body.append(row);
     }
-    list.append(item);
   }
-  details.append(list);
-  cell.append(details);
-  return cell;
-}
-
-function formatOutcomeCode(code) {
-  const labels = {
-    cloud_execution_disabled: "Cloud execution is disabled",
-    invalid_release_metadata: "Release metadata failed validation",
-    invalid_job_lease: "The worker lease was invalid",
-    worker_lease_expired: "The worker lease expired",
-    attempt_limit_exceeded: "The attempt limit was reached",
-    retryable_failure: "The worker reported a retryable failure",
-    worker_failure: "The worker reported a failure",
-  };
-  return Object.prototype.hasOwnProperty.call(labels, code) ? labels[code] : String(code).replaceAll("_", " ");
-}
-
-async function openServiceReleases(service, preserveNotice = false) {
-  if (selectedService?.id !== service.id) deploymentIdempotencyKey = newDeploymentIdempotencyKey();
-  selectedService = service;
-  selectedService.releases = [];
-  showConsolePage("delivery");
-  byId("service-repository-detail").hidden = true;
-  byId("selected-service-name").textContent = `${service.name} releases`;
-  byId("service-release-detail").hidden = false;
-  if (!preserveNotice) showNotice("");
-  try {
-    const [releasesResult, requestsResult, repositoriesResult] = await Promise.all([
-      api(`/v1/services/${encodeURIComponent(service.id)}/releases`),
-      api(`/v1/services/${encodeURIComponent(service.id)}/deployment-requests`),
-      api(`/v1/services/${encodeURIComponent(service.id)}/repositories`),
-    ]);
-    const releases = Array.isArray(releasesResult) ? releasesResult : [];
-    const requests = Array.isArray(requestsResult) ? requestsResult : [];
-    const repositories = Array.isArray(repositoriesResult) ? repositoriesResult : [];
-    selectedService.repositories = repositories;
-    selectedService.releases = releases;
-    renderReleaseSourceFields(repositories);
-    renderReleases(Array.isArray(releases) ? releases : []);
-    renderDeploymentRequestOptions(service, releases);
-    renderDeploymentRequests(requests);
-    byId("service-release-detail").scrollIntoView({ behavior: "smooth", block: "start" });
-    return true;
-  } catch (error) {
-    showNotice(`Could not load ${service.name} releases: ${error.message}`, "error");
-    return false;
-  }
-}
-
-function renderServiceRepositories(links) {
-  const body = byId("service-repository-rows");
-  body.replaceChildren();
-  byId("service-repositories-empty").hidden = links.length !== 0;
-  for (const link of links) {
-    const row = document.createElement("tr");
-    const urlCell = document.createElement("td");
-    const anchor = document.createElement("a");
-    anchor.href = link.repository_url;
-    anchor.textContent = link.repository_url;
-    anchor.target = "_blank";
-    anchor.rel = "noopener noreferrer";
-    urlCell.append(anchor);
-    row.append(urlCell, createCell(link.source_path));
-    const verificationCell = document.createElement("td");
-    if (link.verified_at) {
-      verificationCell.textContent = `Verified ${formatDate(link.verified_at)} · ${link.provider || "provider"}${link.default_branch ? ` · ${link.default_branch}` : ""}`;
-    } else {
-      verificationCell.textContent = "Not verified";
+  function renderTeams(teams) {
+    const body = byId("team-rows");
+    body.replaceChildren();
+    byId("teams-empty").hidden = teams.length !== 0;
+    byId("team-count").textContent = String(teams.length);
+    for (const team of teams) {
+      const row = document.createElement("tr");
+      row.append(createCell(team.name));
+      row.append(createCell(team.slug));
+      const actions = document.createElement("td");
+      const manage = document.createElement("button");
+      manage.className = "button button-small button-manage";
+      manage.type = "button";
+      manage.textContent = "Manage members";
+      manage.addEventListener("click", () => openTeam(team));
+      actions.append(manage);
+      row.append(actions);
+      body.append(row);
     }
-    row.append(verificationCell);
-    const actionCell = document.createElement("td");
-    const verify = document.createElement("button");
-    verify.className = "button button-small button-manage";
-    verify.type = "button";
-    verify.textContent = "Verify";
-    verify.addEventListener("click", () => verifyServiceRepository(link, verify));
-    const unlink = document.createElement("button");
-    unlink.className = "button button-small button-manage";
-    unlink.type = "button";
-    unlink.textContent = "Unlink";
-    unlink.addEventListener("click", () => unlinkServiceRepository(link, unlink));
-    actionCell.append(verify, unlink);
-    row.append(actionCell);
-    body.append(row);
   }
-}
-
-async function verifyServiceRepository(link, button) {
-  button.disabled = true;
-  try {
-    await api(`/v1/services/${encodeURIComponent(selectedRepositoryService.id)}/repositories/${encodeURIComponent(link.id)}/verify`, { method: "POST" });
-    if (await openServiceRepositories(selectedRepositoryService, true)) showNotice("Repository and source directory verified.", "success");
-  } catch (error) {
-    const messages = {
-      source_control_not_configured: "GitHub verification is not configured on this server.",
-      unsupported_repository_host: "Verification currently supports GitHub HTTPS repositories.",
-      repository_unavailable: "GitHub could not access this repository. Check the app installation and repository selection.",
-      repository_source_path_unavailable: "The source directory was not found on the repository default branch.",
-      repository_commit_unavailable: "That commit could not be found in the repository.",
-      source_control_provider_unavailable: "GitHub could not be reached. Try again shortly.",
-    };
-    showNotice(`Could not verify repository: ${messages[error.message] || error.message}`, "error");
-    button.disabled = false;
-  }
-}
-
-async function openServiceRepositories(service, preserveNotice = false) {
-  selectedRepositoryService = service;
-  byId("service-release-detail").hidden = true;
-  byId("selected-repository-service-name").textContent = `${service.name} repositories`;
-  byId("service-repository-detail").hidden = false;
-  if (!preserveNotice) showNotice("");
-  try {
-    const links = await api(`/v1/services/${encodeURIComponent(service.id)}/repositories`);
-    renderServiceRepositories(Array.isArray(links) ? links : []);
-    byId("service-repository-detail").scrollIntoView({ behavior: "smooth", block: "start" });
-    return true;
-  } catch (error) {
-    showNotice(`Could not load ${service.name} repositories: ${error.message}`, "error");
-    return false;
-  }
-}
-
-async function createServiceRepository(event) {
-  event.preventDefault();
-  if (!selectedRepositoryService) return;
-  const form = byId("service-repository-form");
-  const submit = form.querySelector("button[type=submit]");
-  submit.disabled = true;
-  try {
-    await api(`/v1/services/${encodeURIComponent(selectedRepositoryService.id)}/repositories`, {
-      method: "POST",
-      body: JSON.stringify({
-        repository_url: byId("repository-url").value.trim(),
-        source_path: byId("repository-source-path").value.trim(),
-      }),
-    });
-    form.reset();
-    if (await openServiceRepositories(selectedRepositoryService, true)) showNotice("Repository linked to service.", "success");
-  } catch (error) {
-    showNotice(`Could not link repository: ${error.message}`, "error");
-  } finally {
-    submit.disabled = false;
-  }
-}
-
-async function unlinkServiceRepository(link, button) {
-  button.disabled = true;
-  try {
-    await api(`/v1/services/${encodeURIComponent(selectedRepositoryService.id)}/repositories/${encodeURIComponent(link.id)}`, { method: "DELETE" });
-    if (await openServiceRepositories(selectedRepositoryService, true)) showNotice("Repository unlinked from service.", "success");
-  } catch (error) {
-    showNotice(`Could not unlink repository: ${error.message}`, "error");
-    button.disabled = false;
-  }
-}
-
-async function createDeploymentRequest(event) {
-  event.preventDefault();
-  if (!selectedService) return;
-  const form = byId("deployment-request-form");
-  const submit = form.querySelector("button[type=submit]");
-  submit.disabled = true;
-  try {
-    const request = await api(`/v1/services/${encodeURIComponent(selectedService.id)}/deployment-requests`, {
-      method: "POST",
-      headers: { "Idempotency-Key": deploymentIdempotencyKey },
-      body: JSON.stringify({
-        release_id: byId("request-release").value,
-        environment_id: byId("request-environment").value,
-      }),
-    });
-    deploymentIdempotencyKey = newDeploymentIdempotencyKey();
-    showNotice(`Deployment request recorded (${request.status}). No deployment was started.`, "success");
-    await openServiceReleases(selectedService, true);
-  } catch (error) {
-    showNotice(`Could not create deployment request: ${error.message}`, "error");
-  } finally {
-    submit.disabled = byId("request-release").disabled || byId("request-environment").disabled;
-  }
-}
-
-async function recordApproval(request, decision, button) {
-  const description = decision === "approved" ? "approve" : "reject";
-  if (!window.confirm(`Are you sure you want to ${description} this deployment request? The decision will be recorded and will not start a deployment.`)) return;
-  button.disabled = true;
-  try {
-    await api(`/v1/deployment-requests/${encodeURIComponent(request.id)}/approval`, {
-      method: "POST",
-      body: JSON.stringify({ decision }),
-    });
-    if (await openServiceReleases(selectedService, true)) {
-      showNotice(decision === "approved"
-        ? "Request approved and queued. No worker has run it; no deployment was started."
-        : "Deployment request rejected. No deployment was started.", "success");
+  function renderProjects(projects) {
+    const body = byId("project-rows");
+    body.replaceChildren();
+    byId("projects-empty").hidden = projects.length !== 0;
+    byId("project-count").textContent = String(projects.length);
+    for (const project of projects) {
+      const row = document.createElement("tr");
+      row.append(createCell(project.name));
+      row.append(createCell(project.slug));
+      body.append(row);
     }
-  } catch (error) {
-    showNotice(`Could not ${description} deployment request: ${error.message}`, "error");
-    button.disabled = false;
   }
-}
-
-async function createRelease(event) {
-  event.preventDefault();
-  if (!selectedService) return;
-  const form = byId("release-form");
-  const submit = form.querySelector("button[type=submit]");
-  submit.disabled = true;
-  try {
-    await api(`/v1/services/${encodeURIComponent(selectedService.id)}/releases`, {
-      method: "POST",
-      body: JSON.stringify({
-        ...(selectedService.repositories.length === 0
-          ? { source_commit: byId("release-source-commit").value.trim() }
-          : { sources: [...byId("release-source-fields").querySelectorAll("input")].map((input) => ({
-            service_repository_id: input.dataset.serviceRepositoryId,
-            commit: input.value.trim(),
-          })) }),
-        image_digest: byId("release-image-digest").value.trim(),
-      }),
-    });
-    form.reset();
-    if (await openServiceReleases(selectedService, true)) showNotice("Release reference recorded. No image was built or deployed.", "success");
-  } catch (error) {
-    const message = error.message === "invalid_release_sources"
-      ? "Enter one commit for every repository linked to this service."
-      : error.message;
-    showNotice(`Could not record release: ${message}`, "error");
-  } finally {
-    submit.disabled = false;
-  }
-}
-
-function formatApprovalPolicy(policy) {
-  switch (policy) {
-    case "required_by_different_user": return "Approval from another person";
-    case "required": return "Approval required";
-    case "not_required": return "No approval required";
-    default: return policy || "Unknown";
-  }
-}
-
-function renderEnvironments(environments) {
-  const body = byId("environment-rows");
-  body.replaceChildren();
-  byId("environments-empty").hidden = environments.length !== 0;
-  byId("environment-count").textContent = String(environments.length);
-  for (const environment of environments) {
-    const row = document.createElement("tr");
-    row.append(createCell(environment.name));
-    row.append(createCell(environment.slug));
-    row.append(createCell(formatApprovalPolicy(environment.approval_policy)));
-    const actions = document.createElement("td");
-    const manage = document.createElement("button");
-    manage.className = "button button-small button-manage";
-    manage.type = "button";
-    manage.textContent = "Manage access";
-    manage.addEventListener("click", () => openEnvironmentGrants(environment));
-    actions.append(manage);
-    row.append(actions);
-    body.append(row);
-  }
-}
-
-function formatCapability(capability) {
-  switch (capability) {
-    case "deployment.request": return "Request deployment";
-    case "deployment.approve": return "Approve deployment";
-    case "logs.read": return "Read logs";
-    case "secrets.use": return "Use secrets";
-    default: return capability || "Unknown";
-  }
-}
-
-function renderGrantPrincipalOptions() {
-  const kind = byId("grant-principal-kind").value;
-  const principalSelect = byId("grant-principal");
-  const submit = byId("environment-grant-form").querySelector("button[type=submit]");
-  const principals = kind === "team"
-    ? organizationTeams.map((team) => [team.id, `${team.name} (${team.slug})`])
-    : organizationUsers
-      .filter((user) => user.status === "active" && user.membership_status === "active")
-      .map((user) => [user.id, user.email || user.id]);
-  principalSelect.replaceChildren();
-  if (principals.length === 0) {
-    const option = document.createElement("option");
-    option.value = "";
-    option.textContent = kind === "team" ? "No teams available" : "No active people available";
-    principalSelect.append(option);
-    principalSelect.disabled = true;
-    submit.disabled = true;
-    return;
-  }
-  principalSelect.disabled = false;
-  submit.disabled = false;
-  for (const [id, label] of principals) {
-    const option = document.createElement("option");
-    option.value = id;
-    option.textContent = label;
-    principalSelect.append(option);
-  }
-}
-
-function renderEnvironmentGrants(environment, grants) {
-  const body = byId("environment-grant-rows");
-  body.replaceChildren();
-  byId("environment-grants-empty").hidden = grants.length !== 0;
-  const usersByID = new Map(organizationUsers.map((user) => [user.id, user]));
-  const teamsByID = new Map(organizationTeams.map((team) => [team.id, team]));
-  for (const grant of grants) {
-    const row = document.createElement("tr");
-    let principalLabel = grant.principal.user_id;
-    if (grant.principal.kind === "team") {
-      const team = teamsByID.get(grant.principal.team_id);
-      principalLabel = team ? team.name : grant.principal.team_id;
-    } else {
-      const user = usersByID.get(grant.principal.user_id);
-      principalLabel = user?.email || grant.principal.user_id;
-    }
-    row.append(createCell(principalLabel));
-    row.append(createCell(formatCapability(grant.capability)));
-    row.append(createCell(formatDate(grant.granted_at)));
-    row.append(createPill(grant.revoked_at ? "revoked" : "active"));
-    const actionCell = document.createElement("td");
-    if (!grant.revoked_at) {
-      const revoke = document.createElement("button");
-      revoke.className = "button button-small";
-      revoke.type = "button";
-      revoke.textContent = "Revoke";
-      revoke.addEventListener("click", () => revokeEnvironmentGrant(environment, grant, principalLabel));
-      actionCell.append(revoke);
-    }
-    row.append(actionCell);
-    body.append(row);
-  }
-}
-
-async function openEnvironmentGrants(environment, preserveNotice = false) {
-  selectedEnvironment = environment;
-  byId("selected-environment-name").textContent = environment.name;
-  byId("environment-grant-detail").hidden = false;
-  renderGrantPrincipalOptions();
-  if (!preserveNotice) showNotice("");
-  try {
-    const grants = await api(`/v1/environments/${encodeURIComponent(environment.id)}/grants`);
-    renderEnvironmentGrants(environment, Array.isArray(grants) ? grants : []);
-    byId("environment-grant-detail").scrollIntoView({ behavior: "smooth", block: "start" });
-    return true;
-  } catch (error) {
-    showNotice(`Could not load access for ${environment.name}: ${error.message}`, "error");
-    return false;
-  }
-}
-
-async function addEnvironmentGrant(event) {
-  event.preventDefault();
-  if (!selectedEnvironment) return;
-  const submit = byId("environment-grant-form").querySelector("button[type=submit]");
-  const principalKind = byId("grant-principal-kind").value;
-  const principalID = byId("grant-principal").value;
-  if (!principalID) return;
-  submit.disabled = true;
-  const principal = principalKind === "team" ? { team_id: principalID } : { user_id: principalID };
-  try {
-    await api(`/v1/environments/${encodeURIComponent(selectedEnvironment.id)}/grants`, {
-      method: "POST",
-      body: JSON.stringify({ ...principal, capability: byId("grant-capability").value }),
-    });
-    if (await openEnvironmentGrants(selectedEnvironment, true)) showNotice("Environment capability granted.", "success");
-  } catch (error) {
-    showNotice(`Could not grant environment capability: ${error.message}`, "error");
-  } finally {
-    submit.disabled = !byId("grant-principal").value;
-  }
-}
-
-async function revokeEnvironmentGrant(environment, grant, principalLabel) {
-  const capability = formatCapability(grant.capability);
-  if (!window.confirm(`Revoke ${capability} for ${principalLabel} in ${environment.name}? Their access will change on their next API request.`)) return;
-  try {
-    await api(`/v1/environments/${encodeURIComponent(environment.id)}/grants/${encodeURIComponent(grant.id)}`, {
-      method: "DELETE",
-      body: "{}",
-    });
-    if (await openEnvironmentGrants(environment, true)) showNotice("Environment grant revoked.", "success");
-  } catch (error) {
-    showNotice(`Could not revoke environment grant: ${error.message}`, "error");
-  }
-}
-
-function makeSelect(options, selected, label) {
-  const select = document.createElement("select");
-  select.setAttribute("aria-label", label);
-  for (const [value, text] of options) {
-    const option = document.createElement("option");
-    option.value = value;
-    option.textContent = text;
-    option.selected = value === selected;
-    select.append(option);
-  }
-  return select;
-}
-
-function renderTeamMembers(team, members) {
-  const body = byId("team-member-rows");
-  body.replaceChildren();
-  byId("team-members-empty").hidden = members.length !== 0;
-  const memberIDs = new Set(members.map((member) => member.user_id));
-  const available = organizationUsers.filter((user) => user.status === "active" && user.membership_status === "active" && !memberIDs.has(user.id));
-  const userSelect = byId("team-member-user");
-  userSelect.replaceChildren();
-  if (available.length === 0) {
-    const option = document.createElement("option");
-    option.value = "";
-    option.textContent = "No eligible organization members";
-    userSelect.append(option);
-    userSelect.disabled = true;
-    byId("team-member-form").querySelector("button[type=submit]").disabled = true;
-  } else {
-    userSelect.disabled = false;
-    byId("team-member-form").querySelector("button[type=submit]").disabled = false;
-    for (const user of available) {
+  function renderServiceFormOptions(teams, projects, environments) {
+    const teamSelect = byId("service-team");
+    teamSelect.replaceChildren();
+    const submit = byId("service-form").querySelector("button[type=submit]");
+    byId("service-team-hint").hidden = teams.length !== 0;
+    if (teams.length === 0) {
       const option = document.createElement("option");
-      option.value = user.id;
-      option.textContent = user.email || user.id;
+      option.value = "";
+      option.textContent = "Create a team first";
+      teamSelect.append(option);
+      teamSelect.disabled = true;
+      submit.disabled = true;
+    } else {
+      teamSelect.disabled = false;
+      submit.disabled = false;
+      for (const team of teams) {
+        const option = document.createElement("option");
+        option.value = team.id;
+        option.textContent = `${team.name} (${team.slug})`;
+        teamSelect.append(option);
+      }
+    }
+    const projectSelect = byId("service-project");
+    projectSelect.replaceChildren();
+    const noProject = document.createElement("option");
+    noProject.value = "";
+    noProject.textContent = "No project";
+    projectSelect.append(noProject);
+    for (const project of projects) {
+      const option = document.createElement("option");
+      option.value = project.id;
+      option.textContent = `${project.name} (${project.slug})`;
+      projectSelect.append(option);
+    }
+    const environmentSelect = byId("service-environments");
+    environmentSelect.replaceChildren();
+    for (const environment of environments) {
+      const label = document.createElement("label");
+      label.className = "environment-option";
+      const checkbox = document.createElement("input");
+      checkbox.type = "checkbox";
+      checkbox.name = "environment_ids";
+      checkbox.value = environment.id;
+      checkbox.setAttribute("aria-label", `${environment.name} (${environment.slug})`);
+      const text = document.createElement("span");
+      text.textContent = `${environment.name} (${environment.slug})`;
+      label.append(checkbox, text);
+      environmentSelect.append(label);
+    }
+  }
+  function renderServices(services, teams, projects, environments) {
+    const body = byId("service-rows");
+    body.replaceChildren();
+    const teamNames = new Map(teams.map((team) => [team.id, team.name]));
+    const projectNames = new Map(projects.map((project) => [project.id, project.name]));
+    const environmentNames = new Map(environments.map((environment) => [environment.id, environment.name]));
+    const query = byId("service-search").value.trim().toLocaleLowerCase();
+    const teamFilter = byId("service-team-filter").value;
+    const projectFilter = byId("service-project-filter").value;
+    const environmentFilter = byId("service-environment-filter").value;
+    const filteredServices = services.filter((service) => {
+      if (teamFilter && service.owning_team_id !== teamFilter) return false;
+      if (projectFilter && service.project_id !== projectFilter) return false;
+      if (environmentFilter && !(service.environment_ids || []).includes(environmentFilter)) return false;
+      const searchableValues = [
+        service.name,
+        service.slug,
+        teamNames.get(service.owning_team_id),
+        projectNames.get(service.project_id),
+        ...(service.environment_ids || []).map((id) => environmentNames.get(id))
+      ];
+      return searchableValues.some((value) => value?.toLocaleLowerCase().includes(query));
+    });
+    const sortValue = (service) => {
+      switch (catalogSort.key) {
+        case "slug":
+          return service.slug;
+        case "team":
+          return teamNames.get(service.owning_team_id) || service.owning_team_id;
+        case "project":
+          return projectNames.get(service.project_id) || "";
+        case "environment":
+          return (service.environment_ids || []).map((id) => environmentNames.get(id) || id).join(", ");
+        default:
+          return service.name;
+      }
+    };
+    filteredServices.sort((left, right) => {
+      const result = sortValue(left).localeCompare(sortValue(right), void 0, { sensitivity: "base", numeric: true });
+      return catalogSort.direction === "asc" ? result : -result;
+    });
+    updateCatalogSortHeaders();
+    byId("services-empty").hidden = filteredServices.length !== 0;
+    const hasFilters2 = Boolean(query || teamFilter || projectFilter || environmentFilter);
+    byId("clear-service-filters").hidden = !hasFilters2;
+    byId("catalog-result-count").textContent = hasFilters2 ? `${filteredServices.length} of ${services.length} services` : `${services.length} ${services.length === 1 ? "service" : "services"}`;
+    for (const service of filteredServices) {
+      const row = document.createElement("tr");
+      row.append(createCell(service.name));
+      row.append(createCell(service.slug));
+      row.append(createCell(teamNames.get(service.owning_team_id) || service.owning_team_id));
+      row.append(createCell(service.project_id ? projectNames.get(service.project_id) || service.project_id : "\u2014"));
+      row.append(createCell((service.environment_ids || []).map((id) => environmentNames.get(id) || id).join(", ") || "\u2014"));
+      const actions = document.createElement("td");
+      const releases = document.createElement("button");
+      releases.className = "button button-small button-manage";
+      releases.type = "button";
+      releases.textContent = "Releases";
+      releases.addEventListener("click", () => openServiceReleases(service));
+      actions.append(releases);
+      const repositories = document.createElement("button");
+      repositories.className = "button button-small button-manage";
+      repositories.type = "button";
+      repositories.textContent = "Repositories";
+      repositories.addEventListener("click", () => openServiceRepositories(service));
+      actions.append(repositories);
+      row.append(actions);
+      body.append(row);
+    }
+  }
+  function updateCatalogSortHeaders() {
+    for (const button of document.querySelectorAll(".catalog-sort")) {
+      const active = button.dataset.sortKey === catalogSort.key;
+      const direction = active ? catalogSort.direction : "none";
+      button.closest("th").setAttribute("aria-sort", direction === "asc" ? "ascending" : direction === "desc" ? "descending" : "none");
+      button.querySelector("span").textContent = active ? catalogSort.direction === "asc" ? "\u2191" : "\u2193" : "";
+    }
+  }
+  function renderCatalogFilters(teams, projects, environments) {
+    const definitions = [
+      ["service-team-filter", teams, "All teams"],
+      ["service-project-filter", projects, "All projects"],
+      ["service-environment-filter", environments, "All environments"]
+    ];
+    for (const [id, items, allLabel] of definitions) {
+      const select2 = byId(id);
+      const currentValue = select2.value;
+      select2.replaceChildren(new Option(allLabel, ""));
+      for (const item of items) select2.add(new Option(item.name, item.id));
+      if (items.some((item) => item.id === currentValue)) select2.value = currentValue;
+    }
+  }
+  function renderReleases(releases) {
+    const body = byId("release-rows");
+    body.replaceChildren();
+    byId("releases-empty").hidden = releases.length !== 0;
+    const usersByID = new Map(organizationUsers.map((user) => [user.id, user]));
+    for (const release of releases) {
+      const row = document.createElement("tr");
+      const sourcesCell = document.createElement("td");
+      if (Array.isArray(release.sources) && release.sources.length > 0) {
+        const list = document.createElement("ul");
+        list.className = "release-source-list";
+        for (const source of release.sources) {
+          const item = document.createElement("li");
+          const repository = document.createElement("span");
+          repository.textContent = `${source.repository_url} \xB7 ${source.source_path}`;
+          const commit = document.createElement("code");
+          commit.textContent = source.commit;
+          item.append(repository, commit);
+          list.append(item);
+        }
+        sourcesCell.append(list);
+      } else {
+        sourcesCell.textContent = `Unattributed \xB7 ${release.source_commit || "commit unavailable"}`;
+      }
+      row.append(sourcesCell);
+      row.append(createCell(releaseArtifactSummary(release)));
+      row.append(createCell(usersByID.get(release.created_by)?.email || release.created_by));
+      row.append(createCell(formatDate(release.created_at)));
+      body.append(row);
+    }
+  }
+  function renderReleaseSourceFields(repositories) {
+    const fields = byId("release-source-fields");
+    const legacy = byId("release-legacy-source-field");
+    const help = byId("release-source-help");
+    fields.replaceChildren();
+    legacy.hidden = repositories.length !== 0;
+    byId("release-source-commit").required = repositories.length === 0;
+    help.hidden = repositories.length === 0;
+    help.textContent = repositories.length === 0 ? "" : "Enter one full commit hash for each linked repository and source directory.";
+    for (const repository of repositories) {
+      const field = document.createElement("div");
+      field.className = "field";
+      const label = document.createElement("label");
+      const input = document.createElement("input");
+      input.type = "text";
+      input.minLength = 40;
+      input.maxLength = 64;
+      input.pattern = "([a-fA-F0-9]{40}|[a-fA-F0-9]{64})";
+      input.autocomplete = "off";
+      input.required = true;
+      input.placeholder = "40 or 64 character commit hash";
+      input.dataset.serviceRepositoryId = repository.id;
+      const inputID = `release-source-${repository.id}`;
+      input.id = inputID;
+      label.htmlFor = inputID;
+      label.textContent = `${repository.repository_url} \xB7 ${repository.source_path}`;
+      field.append(label, input);
+      fields.append(field);
+    }
+  }
+  function releaseArtifactSummary(release) {
+    if (release.image_digest) {
+      return release.image_digest;
+    }
+    const artifacts = release.artifacts || [];
+    return artifacts.length ? artifacts.map((artifact) => `${artifact.name} (${artifact.type})`).join(", ") : "No artifacts";
+  }
+  function renderDeploymentRequestOptions(service, releases) {
+    const releaseSelect = byId("request-release");
+    const environmentSelect = byId("request-environment");
+    releaseSelect.replaceChildren();
+    environmentSelect.replaceChildren();
+    for (const release of releases) {
+      if (!release.image_digest) {
+        continue;
+      }
+      const option = document.createElement("option");
+      option.value = release.id;
+      const revision = release.source_commit || release.sources?.[0]?.commit || release.id;
+      option.textContent = `${revision.slice(0, 12)} \xB7 ${release.image_digest.slice(0, 24)}\u2026`;
+      releaseSelect.append(option);
+    }
+    const environmentsByID = new Map(organizationEnvironments.map((environment) => [environment.id, environment]));
+    for (const environmentID of service.requestable_environment_ids || []) {
+      const environment = environmentsByID.get(environmentID);
+      const option = document.createElement("option");
+      option.value = environmentID;
+      option.textContent = environment ? `${environment.name} (${formatApprovalPolicy(environment.approval_policy)})` : environmentID;
+      environmentSelect.append(option);
+    }
+    const enabled = releases.length > 0 && environmentSelect.options.length > 0;
+    releaseSelect.disabled = releases.length === 0;
+    environmentSelect.disabled = environmentSelect.options.length === 0;
+    byId("deployment-request-form").querySelector("button[type=submit]").disabled = !enabled;
+    byId("deployment-request-hint").hidden = enabled;
+  }
+  function renderDeploymentRequests(requests) {
+    const body = byId("deployment-request-rows");
+    body.replaceChildren();
+    byId("deployment-requests-empty").hidden = requests.length !== 0;
+    const environmentsByID = new Map(organizationEnvironments.map((environment) => [environment.id, environment]));
+    const releasesByID = new Map((selectedService?.releases || []).map((release) => [release.id, release]));
+    const usersByID = new Map(organizationUsers.map((user) => [user.id, user]));
+    for (const request2 of requests) {
+      const row = document.createElement("tr");
+      row.append(createCell(environmentsByID.get(request2.environment_id)?.name || request2.environment_id));
+      const release = releasesByID.get(request2.release_id);
+      row.append(createCell(release ? release.source_commit.slice(0, 12) : request2.release_id));
+      row.append(createCell(usersByID.get(request2.requested_by)?.email || request2.requested_by));
+      row.append(createCell(request2.approval_decision ? `${request2.approval_decision} \xB7 ${usersByID.get(request2.decided_by)?.email || request2.decided_by}` : formatApprovalPolicy(request2.approval_policy)));
+      row.append(createCell(request2.job_id ? request2.job_id.slice(0, 12) : "\u2014"));
+      row.append(createPill(request2.status));
+      row.append(renderDeploymentAttemptHistory(request2));
+      const actions = document.createElement("td");
+      if (request2.can_approve) {
+        for (const decision of ["approved", "rejected"]) {
+          const button = document.createElement("button");
+          button.className = decision === "approved" ? "button button-small button-save" : "button button-small";
+          button.type = "button";
+          button.textContent = decision === "approved" ? "Approve" : "Reject";
+          button.addEventListener("click", () => recordApproval(request2, decision, button));
+          actions.append(button);
+        }
+      }
+      row.append(actions);
+      body.append(row);
+    }
+  }
+  function renderDeploymentAttemptHistory(request2) {
+    const cell = document.createElement("td");
+    const attempts = Array.isArray(request2.attempts) ? request2.attempts : [];
+    if (!attempts.length) {
+      cell.textContent = request2.job_id ? "No attempts yet" : "No job queued";
+      return cell;
+    }
+    const details = document.createElement("details");
+    details.className = "job-history";
+    const summary = document.createElement("summary");
+    summary.textContent = `${attempts.length} ${attempts.length === 1 ? "attempt" : "attempts"}`;
+    details.append(summary);
+    const list = document.createElement("ol");
+    list.className = "job-history-list";
+    for (const attempt of attempts) {
+      const item = document.createElement("li");
+      item.className = "job-history-entry";
+      const heading = document.createElement("strong");
+      heading.textContent = `Attempt ${attempt.attempt}: ${attempt.status}`;
+      item.append(heading);
+      const timestamp = document.createElement("span");
+      timestamp.textContent = `Started ${formatTimestamp(attempt.started_at)}`;
+      item.append(timestamp);
+      if (attempt.finished_at) {
+        const finished = document.createElement("span");
+        finished.textContent = ` \xB7 finished ${formatTimestamp(attempt.finished_at)}`;
+        item.append(finished);
+      }
+      if (attempt.outcome_code) {
+        const reason = document.createElement("span");
+        reason.className = "job-history-reason";
+        reason.textContent = formatOutcomeCode(attempt.outcome_code);
+        item.append(reason);
+      }
+      list.append(item);
+    }
+    details.append(list);
+    cell.append(details);
+    return cell;
+  }
+  function formatOutcomeCode(code) {
+    const labels = {
+      cloud_execution_disabled: "Cloud execution is disabled",
+      invalid_release_metadata: "Release metadata failed validation",
+      invalid_job_lease: "The worker lease was invalid",
+      worker_lease_expired: "The worker lease expired",
+      attempt_limit_exceeded: "The attempt limit was reached",
+      retryable_failure: "The worker reported a retryable failure",
+      worker_failure: "The worker reported a failure"
+    };
+    return Object.prototype.hasOwnProperty.call(labels, code) ? labels[code] : String(code).replaceAll("_", " ");
+  }
+  async function openServiceReleases(service, preserveNotice = false) {
+    if (selectedService?.id !== service.id) deploymentIdempotencyKey = newDeploymentIdempotencyKey();
+    selectedService = service;
+    selectedService.releases = [];
+    showConsolePage("delivery");
+    byId("service-repository-detail").hidden = true;
+    byId("selected-service-name").textContent = `${service.name} releases`;
+    byId("service-release-detail").hidden = false;
+    if (!preserveNotice) showNotice("");
+    try {
+      const [releasesResult, requestsResult, repositoriesResult] = await Promise.all([
+        api(`/v1/services/${encodeURIComponent(service.id)}/releases`),
+        api(`/v1/services/${encodeURIComponent(service.id)}/deployment-requests`),
+        api(`/v1/services/${encodeURIComponent(service.id)}/repositories`)
+      ]);
+      const releases = Array.isArray(releasesResult) ? releasesResult : [];
+      const requests = Array.isArray(requestsResult) ? requestsResult : [];
+      const repositories = Array.isArray(repositoriesResult) ? repositoriesResult : [];
+      selectedService.repositories = repositories;
+      selectedService.releases = releases;
+      renderReleaseSourceFields(repositories);
+      renderReleases(Array.isArray(releases) ? releases : []);
+      renderDeploymentRequestOptions(service, releases);
+      renderDeploymentRequests(requests);
+      byId("service-release-detail").scrollIntoView({ behavior: "smooth", block: "start" });
+      return true;
+    } catch (error) {
+      showNotice(`Could not load ${service.name} releases: ${error.message}`, "error");
+      return false;
+    }
+  }
+  function renderServiceRepositories(links) {
+    const body = byId("service-repository-rows");
+    body.replaceChildren();
+    byId("service-repositories-empty").hidden = links.length !== 0;
+    for (const link of links) {
+      const row = document.createElement("tr");
+      const urlCell = document.createElement("td");
+      const anchor = document.createElement("a");
+      anchor.href = link.repository_url;
+      anchor.textContent = link.repository_url;
+      anchor.target = "_blank";
+      anchor.rel = "noopener noreferrer";
+      urlCell.append(anchor);
+      row.append(urlCell, createCell(link.source_path));
+      const verificationCell = document.createElement("td");
+      if (link.verified_at) {
+        verificationCell.textContent = `Verified ${formatDate(link.verified_at)} \xB7 ${link.provider || "provider"}${link.default_branch ? ` \xB7 ${link.default_branch}` : ""}`;
+      } else {
+        verificationCell.textContent = "Not verified";
+      }
+      row.append(verificationCell);
+      const actionCell = document.createElement("td");
+      const verify = document.createElement("button");
+      verify.className = "button button-small button-manage";
+      verify.type = "button";
+      verify.textContent = "Verify";
+      verify.addEventListener("click", () => verifyServiceRepository(link, verify));
+      const unlink = document.createElement("button");
+      unlink.className = "button button-small button-manage";
+      unlink.type = "button";
+      unlink.textContent = "Unlink";
+      unlink.addEventListener("click", () => unlinkServiceRepository(link, unlink));
+      actionCell.append(verify, unlink);
+      row.append(actionCell);
+      body.append(row);
+    }
+  }
+  async function verifyServiceRepository(link, button) {
+    button.disabled = true;
+    try {
+      await api(`/v1/services/${encodeURIComponent(selectedRepositoryService.id)}/repositories/${encodeURIComponent(link.id)}/verify`, { method: "POST" });
+      if (await openServiceRepositories(selectedRepositoryService, true)) showNotice("Repository and source directory verified.", "success");
+    } catch (error) {
+      const messages = {
+        source_control_not_configured: "GitHub verification is not configured on this server.",
+        unsupported_repository_host: "Verification currently supports GitHub HTTPS repositories.",
+        repository_unavailable: "GitHub could not access this repository. Check the app installation and repository selection.",
+        repository_source_path_unavailable: "The source directory was not found on the repository default branch.",
+        repository_commit_unavailable: "That commit could not be found in the repository.",
+        source_control_provider_unavailable: "GitHub could not be reached. Try again shortly."
+      };
+      showNotice(`Could not verify repository: ${messages[error.message] || error.message}`, "error");
+      button.disabled = false;
+    }
+  }
+  async function openServiceRepositories(service, preserveNotice = false) {
+    selectedRepositoryService = service;
+    byId("service-release-detail").hidden = true;
+    byId("selected-repository-service-name").textContent = `${service.name} repositories`;
+    byId("service-repository-detail").hidden = false;
+    if (!preserveNotice) showNotice("");
+    try {
+      const links = await api(`/v1/services/${encodeURIComponent(service.id)}/repositories`);
+      renderServiceRepositories(Array.isArray(links) ? links : []);
+      byId("service-repository-detail").scrollIntoView({ behavior: "smooth", block: "start" });
+      return true;
+    } catch (error) {
+      showNotice(`Could not load ${service.name} repositories: ${error.message}`, "error");
+      return false;
+    }
+  }
+  async function createServiceRepository(event) {
+    event.preventDefault();
+    if (!selectedRepositoryService) return;
+    const form = byId("service-repository-form");
+    const submit = form.querySelector("button[type=submit]");
+    submit.disabled = true;
+    try {
+      await api(`/v1/services/${encodeURIComponent(selectedRepositoryService.id)}/repositories`, {
+        method: "POST",
+        body: JSON.stringify({
+          repository_url: byId("repository-url").value.trim(),
+          source_path: byId("repository-source-path").value.trim()
+        })
+      });
+      form.reset();
+      if (await openServiceRepositories(selectedRepositoryService, true)) showNotice("Repository linked to service.", "success");
+    } catch (error) {
+      showNotice(`Could not link repository: ${error.message}`, "error");
+    } finally {
+      submit.disabled = false;
+    }
+  }
+  async function unlinkServiceRepository(link, button) {
+    button.disabled = true;
+    try {
+      await api(`/v1/services/${encodeURIComponent(selectedRepositoryService.id)}/repositories/${encodeURIComponent(link.id)}`, { method: "DELETE" });
+      if (await openServiceRepositories(selectedRepositoryService, true)) showNotice("Repository unlinked from service.", "success");
+    } catch (error) {
+      showNotice(`Could not unlink repository: ${error.message}`, "error");
+      button.disabled = false;
+    }
+  }
+  async function createDeploymentRequest(event) {
+    event.preventDefault();
+    if (!selectedService) return;
+    const form = byId("deployment-request-form");
+    const submit = form.querySelector("button[type=submit]");
+    submit.disabled = true;
+    try {
+      const request2 = await api(`/v1/services/${encodeURIComponent(selectedService.id)}/deployment-requests`, {
+        method: "POST",
+        headers: { "Idempotency-Key": deploymentIdempotencyKey },
+        body: JSON.stringify({
+          release_id: byId("request-release").value,
+          environment_id: byId("request-environment").value
+        })
+      });
+      deploymentIdempotencyKey = newDeploymentIdempotencyKey();
+      showNotice(`Deployment request recorded (${request2.status}). No deployment was started.`, "success");
+      await openServiceReleases(selectedService, true);
+    } catch (error) {
+      showNotice(`Could not create deployment request: ${error.message}`, "error");
+    } finally {
+      submit.disabled = byId("request-release").disabled || byId("request-environment").disabled;
+    }
+  }
+  async function recordApproval(request2, decision, button) {
+    const description = decision === "approved" ? "approve" : "reject";
+    if (!window.confirm(`Are you sure you want to ${description} this deployment request? The decision will be recorded and will not start a deployment.`)) return;
+    button.disabled = true;
+    try {
+      await api(`/v1/deployment-requests/${encodeURIComponent(request2.id)}/approval`, {
+        method: "POST",
+        body: JSON.stringify({ decision })
+      });
+      if (await openServiceReleases(selectedService, true)) {
+        showNotice(decision === "approved" ? "Request approved and queued. No worker has run it; no deployment was started." : "Deployment request rejected. No deployment was started.", "success");
+      }
+    } catch (error) {
+      showNotice(`Could not ${description} deployment request: ${error.message}`, "error");
+      button.disabled = false;
+    }
+  }
+  async function createRelease(event) {
+    event.preventDefault();
+    if (!selectedService) return;
+    const form = byId("release-form");
+    const submit = form.querySelector("button[type=submit]");
+    submit.disabled = true;
+    try {
+      await api(`/v1/services/${encodeURIComponent(selectedService.id)}/releases`, {
+        method: "POST",
+        body: JSON.stringify({
+          ...selectedService.repositories.length === 0 ? { source_commit: byId("release-source-commit").value.trim() } : { sources: [...byId("release-source-fields").querySelectorAll("input")].map((input) => ({
+            service_repository_id: input.dataset.serviceRepositoryId,
+            commit: input.value.trim()
+          })) },
+          image_digest: byId("release-image-digest").value.trim()
+        })
+      });
+      form.reset();
+      if (await openServiceReleases(selectedService, true)) showNotice("Release reference recorded. No image was built or deployed.", "success");
+    } catch (error) {
+      const message = error.message === "invalid_release_sources" ? "Enter one commit for every repository linked to this service." : error.message;
+      showNotice(`Could not record release: ${message}`, "error");
+    } finally {
+      submit.disabled = false;
+    }
+  }
+  function formatApprovalPolicy(policy) {
+    switch (policy) {
+      case "required_by_different_user":
+        return "Approval from another person";
+      case "required":
+        return "Approval required";
+      case "not_required":
+        return "No approval required";
+      default:
+        return policy || "Unknown";
+    }
+  }
+  function renderEnvironments(environments) {
+    const body = byId("environment-rows");
+    body.replaceChildren();
+    byId("environments-empty").hidden = environments.length !== 0;
+    byId("environment-count").textContent = String(environments.length);
+    for (const environment of environments) {
+      const row = document.createElement("tr");
+      row.append(createCell(environment.name));
+      row.append(createCell(environment.slug));
+      row.append(createCell(formatApprovalPolicy(environment.approval_policy)));
+      const actions = document.createElement("td");
+      const manage = document.createElement("button");
+      manage.className = "button button-small button-manage";
+      manage.type = "button";
+      manage.textContent = "Manage access";
+      manage.addEventListener("click", () => openEnvironmentGrants(environment));
+      actions.append(manage);
+      row.append(actions);
+      body.append(row);
+    }
+  }
+  function formatCapability(capability) {
+    switch (capability) {
+      case "deployment.request":
+        return "Request deployment";
+      case "deployment.approve":
+        return "Approve deployment";
+      case "logs.read":
+        return "Read logs";
+      case "secrets.use":
+        return "Use secrets";
+      default:
+        return capability || "Unknown";
+    }
+  }
+  function renderGrantPrincipalOptions() {
+    const kind = byId("grant-principal-kind").value;
+    const principalSelect = byId("grant-principal");
+    const submit = byId("environment-grant-form").querySelector("button[type=submit]");
+    const principals = kind === "team" ? organizationTeams.map((team) => [team.id, `${team.name} (${team.slug})`]) : organizationUsers.filter((user) => user.status === "active" && user.membership_status === "active").map((user) => [user.id, user.email || user.id]);
+    principalSelect.replaceChildren();
+    if (principals.length === 0) {
+      const option = document.createElement("option");
+      option.value = "";
+      option.textContent = kind === "team" ? "No teams available" : "No active people available";
+      principalSelect.append(option);
+      principalSelect.disabled = true;
+      submit.disabled = true;
+      return;
+    }
+    principalSelect.disabled = false;
+    submit.disabled = false;
+    for (const [id, label] of principals) {
+      const option = document.createElement("option");
+      option.value = id;
+      option.textContent = label;
+      principalSelect.append(option);
+    }
+  }
+  function renderEnvironmentGrants(environment, grants) {
+    const body = byId("environment-grant-rows");
+    body.replaceChildren();
+    byId("environment-grants-empty").hidden = grants.length !== 0;
+    const usersByID = new Map(organizationUsers.map((user) => [user.id, user]));
+    const teamsByID = new Map(organizationTeams.map((team) => [team.id, team]));
+    for (const grant of grants) {
+      const row = document.createElement("tr");
+      let principalLabel = grant.principal.user_id;
+      if (grant.principal.kind === "team") {
+        const team = teamsByID.get(grant.principal.team_id);
+        principalLabel = team ? team.name : grant.principal.team_id;
+      } else {
+        const user = usersByID.get(grant.principal.user_id);
+        principalLabel = user?.email || grant.principal.user_id;
+      }
+      row.append(createCell(principalLabel));
+      row.append(createCell(formatCapability(grant.capability)));
+      row.append(createCell(formatDate(grant.granted_at)));
+      row.append(createPill(grant.revoked_at ? "revoked" : "active"));
+      const actionCell = document.createElement("td");
+      if (!grant.revoked_at) {
+        const revoke = document.createElement("button");
+        revoke.className = "button button-small";
+        revoke.type = "button";
+        revoke.textContent = "Revoke";
+        revoke.addEventListener("click", () => revokeEnvironmentGrant(environment, grant, principalLabel));
+        actionCell.append(revoke);
+      }
+      row.append(actionCell);
+      body.append(row);
+    }
+  }
+  async function openEnvironmentGrants(environment, preserveNotice = false) {
+    selectedEnvironment = environment;
+    byId("selected-environment-name").textContent = environment.name;
+    byId("environment-grant-detail").hidden = false;
+    renderGrantPrincipalOptions();
+    if (!preserveNotice) showNotice("");
+    try {
+      const grants = await api(`/v1/environments/${encodeURIComponent(environment.id)}/grants`);
+      renderEnvironmentGrants(environment, Array.isArray(grants) ? grants : []);
+      byId("environment-grant-detail").scrollIntoView({ behavior: "smooth", block: "start" });
+      return true;
+    } catch (error) {
+      showNotice(`Could not load access for ${environment.name}: ${error.message}`, "error");
+      return false;
+    }
+  }
+  async function addEnvironmentGrant(event) {
+    event.preventDefault();
+    if (!selectedEnvironment) return;
+    const submit = byId("environment-grant-form").querySelector("button[type=submit]");
+    const principalKind = byId("grant-principal-kind").value;
+    const principalID = byId("grant-principal").value;
+    if (!principalID) return;
+    submit.disabled = true;
+    const principal = principalKind === "team" ? { team_id: principalID } : { user_id: principalID };
+    try {
+      await api(`/v1/environments/${encodeURIComponent(selectedEnvironment.id)}/grants`, {
+        method: "POST",
+        body: JSON.stringify({ ...principal, capability: byId("grant-capability").value })
+      });
+      if (await openEnvironmentGrants(selectedEnvironment, true)) showNotice("Environment capability granted.", "success");
+    } catch (error) {
+      showNotice(`Could not grant environment capability: ${error.message}`, "error");
+    } finally {
+      submit.disabled = !byId("grant-principal").value;
+    }
+  }
+  async function revokeEnvironmentGrant(environment, grant, principalLabel) {
+    const capability = formatCapability(grant.capability);
+    if (!window.confirm(`Revoke ${capability} for ${principalLabel} in ${environment.name}? Their access will change on their next API request.`)) return;
+    try {
+      await api(`/v1/environments/${encodeURIComponent(environment.id)}/grants/${encodeURIComponent(grant.id)}`, {
+        method: "DELETE",
+        body: "{}"
+      });
+      if (await openEnvironmentGrants(environment, true)) showNotice("Environment grant revoked.", "success");
+    } catch (error) {
+      showNotice(`Could not revoke environment grant: ${error.message}`, "error");
+    }
+  }
+  function makeSelect(options, selected, label) {
+    const select2 = document.createElement("select");
+    select2.setAttribute("aria-label", label);
+    for (const [value, text] of options) {
+      const option = document.createElement("option");
+      option.value = value;
+      option.textContent = text;
+      option.selected = value === selected;
+      select2.append(option);
+    }
+    return select2;
+  }
+  function renderTeamMembers(team, members) {
+    const body = byId("team-member-rows");
+    body.replaceChildren();
+    byId("team-members-empty").hidden = members.length !== 0;
+    const memberIDs = new Set(members.map((member) => member.user_id));
+    const available = organizationUsers.filter((user) => user.status === "active" && user.membership_status === "active" && !memberIDs.has(user.id));
+    const userSelect = byId("team-member-user");
+    userSelect.replaceChildren();
+    if (available.length === 0) {
+      const option = document.createElement("option");
+      option.value = "";
+      option.textContent = "No eligible organization members";
       userSelect.append(option);
+      userSelect.disabled = true;
+      byId("team-member-form").querySelector("button[type=submit]").disabled = true;
+    } else {
+      userSelect.disabled = false;
+      byId("team-member-form").querySelector("button[type=submit]").disabled = false;
+      for (const user of available) {
+        const option = document.createElement("option");
+        option.value = user.id;
+        option.textContent = user.email || user.id;
+        userSelect.append(option);
+      }
+    }
+    for (const member of members) {
+      const row = document.createElement("tr");
+      row.append(createCell(member.email || member.user_id));
+      row.append(createPill(member.user_status));
+      const roleCell = document.createElement("td");
+      const role = makeSelect([["owner", "Owner"], ["developer", "Developer"], ["viewer", "Viewer"]], member.role, `Team role for ${member.email || member.user_id}`);
+      roleCell.append(role);
+      row.append(roleCell);
+      const statusCell = document.createElement("td");
+      const status = makeSelect([["active", "Active"], ["suspended", "Suspended"]], member.membership_status, `Membership state for ${member.email || member.user_id}`);
+      statusCell.append(status);
+      row.append(statusCell);
+      const actionCell = document.createElement("td");
+      const save = document.createElement("button");
+      save.className = "button button-small button-save";
+      save.type = "button";
+      save.textContent = "Save";
+      save.addEventListener("click", () => updateTeamMember(team, member, role.value, status.value, save));
+      actionCell.append(save);
+      row.append(actionCell);
+      body.append(row);
     }
   }
-
-  for (const member of members) {
-    const row = document.createElement("tr");
-    row.append(createCell(member.email || member.user_id));
-    row.append(createPill(member.user_status));
-    const roleCell = document.createElement("td");
-    const role = makeSelect([["owner", "Owner"], ["developer", "Developer"], ["viewer", "Viewer"]], member.role, `Team role for ${member.email || member.user_id}`);
-    roleCell.append(role);
-    row.append(roleCell);
-    const statusCell = document.createElement("td");
-    const status = makeSelect([["active", "Active"], ["suspended", "Suspended"]], member.membership_status, `Membership state for ${member.email || member.user_id}`);
-    statusCell.append(status);
-    row.append(statusCell);
-    const actionCell = document.createElement("td");
-    const save = document.createElement("button");
-    save.className = "button button-small button-save";
-    save.type = "button";
-    save.textContent = "Save";
-    save.addEventListener("click", () => updateTeamMember(team, member, role.value, status.value, save));
-    actionCell.append(save);
-    row.append(actionCell);
-    body.append(row);
+  async function openTeam(team, preserveNotice = false) {
+    selectedTeam = team;
+    byId("selected-team-name").textContent = team.name;
+    byId("team-detail").hidden = false;
+    if (!preserveNotice) showNotice("");
+    try {
+      const members = await api(`/v1/teams/${encodeURIComponent(team.id)}/members`);
+      renderTeamMembers(team, Array.isArray(members) ? members : []);
+      byId("team-detail").scrollIntoView({ behavior: "smooth", block: "start" });
+      return true;
+    } catch (error) {
+      showNotice(`Could not load ${team.name} members: ${error.message}`, "error");
+      return false;
+    }
   }
-}
-
-async function openTeam(team, preserveNotice = false) {
-  selectedTeam = team;
-  byId("selected-team-name").textContent = team.name;
-  byId("team-detail").hidden = false;
-  if (!preserveNotice) showNotice("");
-  try {
-    const members = await api(`/v1/teams/${encodeURIComponent(team.id)}/members`);
-    renderTeamMembers(team, Array.isArray(members) ? members : []);
-    byId("team-detail").scrollIntoView({ behavior: "smooth", block: "start" });
-    return true;
-  } catch (error) {
-    showNotice(`Could not load ${team.name} members: ${error.message}`, "error");
-    return false;
+  async function updateTeamMember(team, member, role, status, button) {
+    button.disabled = true;
+    try {
+      await api(`/v1/teams/${encodeURIComponent(team.id)}/members/${encodeURIComponent(member.user_id)}`, {
+        method: "PUT",
+        body: JSON.stringify({ role, status })
+      });
+      if (await openTeam(team, true)) showNotice("Team membership updated.", "success");
+    } catch (error) {
+      showNotice(`Could not update team membership: ${error.message}`, "error");
+      button.disabled = false;
+    }
   }
-}
-
-async function updateTeamMember(team, member, role, status, button) {
-  button.disabled = true;
-  try {
-    await api(`/v1/teams/${encodeURIComponent(team.id)}/members/${encodeURIComponent(member.user_id)}`, {
-      method: "PUT",
-      body: JSON.stringify({ role, status }),
-    });
-    if (await openTeam(team, true)) showNotice("Team membership updated.", "success");
-  } catch (error) {
-    showNotice(`Could not update team membership: ${error.message}`, "error");
-    button.disabled = false;
-  }
-}
-
-async function loadAdminView() {
-  try {
-    const [usersResult, invitationsResult, teamsResult, projectsResult, servicesResult, environmentsResult] = await Promise.all([
-      api("/v1/users"), api("/v1/invitations"), api("/v1/teams"), api("/v1/projects"), api("/v1/services"), api("/v1/environments"),
-    ]);
-    organizationUsers = Array.isArray(usersResult) ? usersResult : [];
-    const teams = Array.isArray(teamsResult) ? teamsResult : [];
-    organizationTeams = teams;
-    const projects = Array.isArray(projectsResult) ? projectsResult : [];
-    const environments = Array.isArray(environmentsResult) ? environmentsResult : [];
-    organizationEnvironments = environments;
-    renderPeople(Array.isArray(usersResult) ? usersResult : []);
-    renderInvitations(Array.isArray(invitationsResult) ? invitationsResult : []);
-    renderTeams(teams);
-    renderProjects(projects);
-    renderServiceFormOptions(teams, projects, environments);
-    renderCatalogFilters(teams, projects, environments);
-    catalogServices = Array.isArray(servicesResult) ? servicesResult : [];
-    catalogTeams = teams;
-    catalogProjects = projects;
-    catalogEnvironments = environments;
-    renderServices(catalogServices, catalogTeams, catalogProjects, catalogEnvironments);
-    renderEnvironments(environments);
-    showView("admin-view");
-    byId("console-navigation").hidden = false;
-    showConsolePage(activeConsolePage);
-    byId("account-actions").hidden = false;
-  } catch (error) {
-    if (error.status === 401) {
-      byId("console-navigation").hidden = true;
-      showView("access-view");
+  async function loadAdminView() {
+    try {
+      const [usersResult, invitationsResult, teamsResult, projectsResult, servicesResult, environmentsResult] = await Promise.all([
+        api("/v1/users"),
+        api("/v1/invitations"),
+        api("/v1/teams"),
+        api("/v1/projects"),
+        api("/v1/services"),
+        api("/v1/environments")
+      ]);
+      organizationUsers = Array.isArray(usersResult) ? usersResult : [];
+      const teams = Array.isArray(teamsResult) ? teamsResult : [];
+      organizationTeams = teams;
+      const projects = Array.isArray(projectsResult) ? projectsResult : [];
+      const environments = Array.isArray(environmentsResult) ? environmentsResult : [];
+      organizationEnvironments = environments;
+      renderPeople(Array.isArray(usersResult) ? usersResult : []);
+      renderInvitations(Array.isArray(invitationsResult) ? invitationsResult : []);
+      renderTeams(teams);
+      renderProjects(projects);
+      renderServiceFormOptions(teams, projects, environments);
+      renderCatalogFilters(teams, projects, environments);
+      catalogServices = Array.isArray(servicesResult) ? servicesResult : [];
+      catalogTeams = teams;
+      catalogProjects = projects;
+      catalogEnvironments = environments;
+      renderServices(catalogServices, catalogTeams, catalogProjects, catalogEnvironments);
+      renderEnvironments(environments);
+      showView("admin-view");
+      byId("console-navigation").hidden = false;
+      showConsolePage(activeConsolePage);
       byId("account-actions").hidden = false;
-      return;
+    } catch (error) {
+      if (error.status === 401) {
+        byId("console-navigation").hidden = true;
+        showView("access-view");
+        byId("account-actions").hidden = false;
+        return;
+      }
+      if (error.status === 403) {
+        byId("console-navigation").hidden = true;
+        showView("member-view");
+        byId("account-actions").hidden = false;
+        return;
+      }
+      showNotice(`Could not load organization access: ${error.message}`, "error");
     }
-    if (error.status === 403) {
-      byId("console-navigation").hidden = true;
-      showView("member-view");
-      byId("account-actions").hidden = false;
-      return;
-    }
-    showNotice(`Could not load organization access: ${error.message}`, "error");
   }
-}
-
-async function initialize() {
-  showView(null);
-  byId("account-actions").hidden = true;
-  showNotice("Checking your sign-in…");
-  try {
-    await api("/auth/session");
+  async function createInvitation(event) {
+    event.preventDefault();
+    const submit = byId("invite-form").querySelector("button[type=submit]");
+    submit.disabled = true;
     showNotice("");
-    byId("account-actions").hidden = false;
-    await loadAdminView();
-  } catch (error) {
-    if (error.status === 401) {
-      byId("account-actions").hidden = true;
-      showNotice("");
-      showView("login-view");
-      return;
+    byId("token-result").hidden = true;
+    try {
+      const invitation = await api("/v1/invitations", {
+        method: "POST",
+        body: JSON.stringify({ email: byId("invite-email").value.trim(), organization_role: byId("invite-role").value })
+      });
+      byId("invite-form").reset();
+      byId("created-token").value = invitation.acceptance_token;
+      byId("copy-status").textContent = "";
+      byId("token-result").hidden = false;
+      showNotice("Invitation created. Copy the token now; it will not be shown again.", "success");
+      await loadAdminView();
+      byId("token-result").hidden = false;
+    } catch (error) {
+      showNotice(`Could not create invitation: ${error.message}`, "error");
+    } finally {
+      submit.disabled = false;
     }
-    showNotice(`Could not verify your sign-in: ${error.message}`, "error");
   }
-}
-
-async function createInvitation(event) {
-  event.preventDefault();
-  const submit = byId("invite-form").querySelector("button[type=submit]");
-  submit.disabled = true;
-  showNotice("");
-  byId("token-result").hidden = true;
-  try {
-    const invitation = await api("/v1/invitations", {
-      method: "POST",
-      body: JSON.stringify({ email: byId("invite-email").value.trim(), organization_role: byId("invite-role").value }),
+  async function revokeInvitation(id, email) {
+    if (!window.confirm(`Revoke the invitation for ${email}? The invitation token will stop working.`)) return;
+    try {
+      await api(`/v1/invitations/${encodeURIComponent(id)}`, { method: "DELETE", body: "{}" });
+      showNotice("Invitation revoked.", "success");
+      await loadAdminView();
+    } catch (error) {
+      showNotice(`Could not revoke invitation: ${error.message}`, "error");
+    }
+  }
+  async function acceptInvitation(event) {
+    event.preventDefault();
+    const submit = byId("accept-form").querySelector("button[type=submit]");
+    submit.disabled = true;
+    showNotice("");
+    try {
+      await api("/v1/invitations/accept", {
+        method: "POST",
+        body: JSON.stringify({ token: byId("acceptance-token").value.trim() })
+      });
+      byId("accept-form").reset();
+      document.dispatchEvent(new CustomEvent("launchpad:session-changed", { detail: { notice: "Invitation accepted. Your Launchpad account is ready." } }));
+    } catch (error) {
+      showNotice(`Could not accept invitation: ${error.message}`, "error");
+    } finally {
+      submit.disabled = false;
+    }
+  }
+  async function createTeam(event) {
+    event.preventDefault();
+    const form = byId("team-form");
+    const submit = form.querySelector("button[type=submit]");
+    submit.disabled = true;
+    try {
+      const team = await api("/v1/teams", {
+        method: "POST",
+        body: JSON.stringify({ name: byId("team-name").value.trim(), slug: byId("team-slug").value.trim() })
+      });
+      form.reset();
+      showNotice(`Team ${team.name} created. Assign at least one active owner.`, "success");
+      await loadAdminView();
+      await openTeam(team, true);
+    } catch (error) {
+      showNotice(`Could not create team: ${error.message}`, "error");
+    } finally {
+      submit.disabled = false;
+    }
+  }
+  async function createProject(event) {
+    event.preventDefault();
+    const form = byId("project-form");
+    const submit = form.querySelector("button[type=submit]");
+    submit.disabled = true;
+    try {
+      const project = await api("/v1/projects", {
+        method: "POST",
+        body: JSON.stringify({ name: byId("project-name").value.trim(), slug: byId("project-slug").value.trim() })
+      });
+      form.reset();
+      showNotice(`Project ${project.name} created.`, "success");
+      await loadAdminView();
+    } catch (error) {
+      showNotice(`Could not create project: ${error.message}`, "error");
+    } finally {
+      submit.disabled = false;
+    }
+  }
+  async function createService(event) {
+    event.preventDefault();
+    const form = byId("service-form");
+    const submit = form.querySelector("button[type=submit]");
+    submit.disabled = true;
+    try {
+      const service = await api("/v1/services", {
+        method: "POST",
+        body: JSON.stringify({
+          name: byId("service-name").value.trim(),
+          slug: byId("service-slug").value.trim(),
+          owning_team_id: byId("service-team").value,
+          project_id: byId("service-project").value,
+          environment_ids: Array.from(byId("service-environments").querySelectorAll("input:checked"), (checkbox) => checkbox.value)
+        })
+      });
+      form.reset();
+      showNotice(`Service ${service.name} registered. No deployment was started.`, "success");
+      await loadAdminView();
+    } catch (error) {
+      showNotice(`Could not register service: ${error.message}`, "error");
+    } finally {
+      submit.disabled = byId("service-team").disabled;
+    }
+  }
+  async function createEnvironment(event) {
+    event.preventDefault();
+    const form = byId("environment-form");
+    const submit = form.querySelector("button[type=submit]");
+    submit.disabled = true;
+    try {
+      const environment = await api("/v1/environments", {
+        method: "POST",
+        body: JSON.stringify({
+          name: byId("environment-name").value.trim(),
+          slug: byId("environment-slug").value.trim(),
+          approval_policy: byId("environment-policy").value
+        })
+      });
+      form.reset();
+      showNotice(`Environment ${environment.name} created. No infrastructure was provisioned.`, "success");
+      await loadAdminView();
+    } catch (error) {
+      showNotice(`Could not create environment: ${error.message}`, "error");
+    } finally {
+      submit.disabled = false;
+    }
+  }
+  async function addTeamMember(event) {
+    event.preventDefault();
+    if (!selectedTeam) return;
+    const form = byId("team-member-form");
+    const submit = form.querySelector("button[type=submit]");
+    const userID = byId("team-member-user").value;
+    if (!userID) return;
+    submit.disabled = true;
+    try {
+      await api(`/v1/teams/${encodeURIComponent(selectedTeam.id)}/members/${encodeURIComponent(userID)}`, {
+        method: "PUT",
+        body: JSON.stringify({ role: byId("team-member-role").value, status: "active" })
+      });
+      if (await openTeam(selectedTeam, true)) showNotice("Member added to the team.", "success");
+    } catch (error) {
+      showNotice(`Could not add team member: ${error.message}`, "error");
+    } finally {
+      submit.disabled = !byId("team-member-user").value;
+    }
+  }
+  async function copyToken() {
+    const token = byId("created-token").value;
+    try {
+      await navigator.clipboard.writeText(token);
+      byId("copy-status").textContent = "Copied. Share it only with the invited person.";
+    } catch {
+      byId("created-token").focus();
+      byId("created-token").select();
+      byId("copy-status").textContent = "Select and copy the token above.";
+    }
+  }
+  async function signOut() {
+    const button = byId("sign-out");
+    button.disabled = true;
+    try {
+      const data = await api("/auth/logout", { method: "POST", headers: { Accept: "application/json" }, body: "{}" });
+      window.location.assign(data.redirect_url || "/console/");
+    } catch (error) {
+      showNotice(`Could not sign out: ${error.message}`, "error");
+      button.disabled = false;
+    }
+  }
+  byId("invite-form").addEventListener("submit", createInvitation);
+  byId("team-form").addEventListener("submit", createTeam);
+  byId("project-form").addEventListener("submit", createProject);
+  byId("service-form").addEventListener("submit", createService);
+  for (const id of ["service-search", "service-team-filter", "service-project-filter", "service-environment-filter"]) {
+    byId(id).addEventListener(id === "service-search" ? "input" : "change", () => {
+      renderServices(catalogServices, catalogTeams, catalogProjects, catalogEnvironments);
     });
-    byId("invite-form").reset();
-    byId("created-token").value = invitation.acceptance_token;
-    byId("copy-status").textContent = "";
-    byId("token-result").hidden = false;
-    showNotice("Invitation created. Copy the token now; it will not be shown again.", "success");
-    await loadAdminView();
-    byId("token-result").hidden = false;
-  } catch (error) {
-    showNotice(`Could not create invitation: ${error.message}`, "error");
-  } finally {
-    submit.disabled = false;
   }
-}
-
-async function revokeInvitation(id, email) {
-  if (!window.confirm(`Revoke the invitation for ${email}? The invitation token will stop working.`)) return;
-  try {
-    await api(`/v1/invitations/${encodeURIComponent(id)}`, { method: "DELETE", body: "{}" });
-    showNotice("Invitation revoked.", "success");
-    await loadAdminView();
-  } catch (error) {
-    showNotice(`Could not revoke invitation: ${error.message}`, "error");
-  }
-}
-
-async function acceptInvitation(event) {
-  event.preventDefault();
-  const submit = byId("accept-form").querySelector("button[type=submit]");
-  submit.disabled = true;
-  showNotice("");
-  try {
-    await api("/v1/invitations/accept", {
-      method: "POST",
-      body: JSON.stringify({ token: byId("acceptance-token").value.trim() }),
-    });
-    byId("accept-form").reset();
-    showNotice("Invitation accepted. Your Launchpad account is ready.", "success");
-    await loadAdminView();
-  } catch (error) {
-    showNotice(`Could not accept invitation: ${error.message}`, "error");
-  } finally {
-    submit.disabled = false;
-  }
-}
-
-async function createTeam(event) {
-  event.preventDefault();
-  const form = byId("team-form");
-  const submit = form.querySelector("button[type=submit]");
-  submit.disabled = true;
-  try {
-    const team = await api("/v1/teams", {
-      method: "POST",
-      body: JSON.stringify({ name: byId("team-name").value.trim(), slug: byId("team-slug").value.trim() }),
-    });
-    form.reset();
-    showNotice(`Team ${team.name} created. Assign at least one active owner.`, "success");
-    await loadAdminView();
-    await openTeam(team, true);
-  } catch (error) {
-    showNotice(`Could not create team: ${error.message}`, "error");
-  } finally {
-    submit.disabled = false;
-  }
-}
-
-async function createProject(event) {
-  event.preventDefault();
-  const form = byId("project-form");
-  const submit = form.querySelector("button[type=submit]");
-  submit.disabled = true;
-  try {
-    const project = await api("/v1/projects", {
-      method: "POST",
-      body: JSON.stringify({ name: byId("project-name").value.trim(), slug: byId("project-slug").value.trim() }),
-    });
-    form.reset();
-    showNotice(`Project ${project.name} created.`, "success");
-    await loadAdminView();
-  } catch (error) {
-    showNotice(`Could not create project: ${error.message}`, "error");
-  } finally {
-    submit.disabled = false;
-  }
-}
-
-async function createService(event) {
-  event.preventDefault();
-  const form = byId("service-form");
-  const submit = form.querySelector("button[type=submit]");
-  submit.disabled = true;
-  try {
-    const service = await api("/v1/services", {
-      method: "POST",
-      body: JSON.stringify({
-        name: byId("service-name").value.trim(),
-        slug: byId("service-slug").value.trim(),
-        owning_team_id: byId("service-team").value,
-        project_id: byId("service-project").value,
-        environment_ids: Array.from(byId("service-environments").querySelectorAll("input:checked"), (checkbox) => checkbox.value),
-      }),
-    });
-    form.reset();
-    showNotice(`Service ${service.name} registered. No deployment was started.`, "success");
-    await loadAdminView();
-  } catch (error) {
-    showNotice(`Could not register service: ${error.message}`, "error");
-  } finally {
-    submit.disabled = byId("service-team").disabled;
-  }
-}
-
-async function createEnvironment(event) {
-  event.preventDefault();
-  const form = byId("environment-form");
-  const submit = form.querySelector("button[type=submit]");
-  submit.disabled = true;
-  try {
-    const environment = await api("/v1/environments", {
-      method: "POST",
-      body: JSON.stringify({
-        name: byId("environment-name").value.trim(),
-        slug: byId("environment-slug").value.trim(),
-        approval_policy: byId("environment-policy").value,
-      }),
-    });
-    form.reset();
-    showNotice(`Environment ${environment.name} created. No infrastructure was provisioned.`, "success");
-    await loadAdminView();
-  } catch (error) {
-    showNotice(`Could not create environment: ${error.message}`, "error");
-  } finally {
-    submit.disabled = false;
-  }
-}
-
-async function addTeamMember(event) {
-  event.preventDefault();
-  if (!selectedTeam) return;
-  const form = byId("team-member-form");
-  const submit = form.querySelector("button[type=submit]");
-  const userID = byId("team-member-user").value;
-  if (!userID) return;
-  submit.disabled = true;
-  try {
-    await api(`/v1/teams/${encodeURIComponent(selectedTeam.id)}/members/${encodeURIComponent(userID)}`, {
-      method: "PUT",
-      body: JSON.stringify({ role: byId("team-member-role").value, status: "active" }),
-    });
-    if (await openTeam(selectedTeam, true)) showNotice("Member added to the team.", "success");
-  } catch (error) {
-    showNotice(`Could not add team member: ${error.message}`, "error");
-  } finally {
-    submit.disabled = !byId("team-member-user").value;
-  }
-}
-
-async function copyToken() {
-  const token = byId("created-token").value;
-  try {
-    await navigator.clipboard.writeText(token);
-    byId("copy-status").textContent = "Copied. Share it only with the invited person.";
-  } catch {
-    byId("created-token").focus();
-    byId("created-token").select();
-    byId("copy-status").textContent = "Select and copy the token above.";
-  }
-}
-
-async function signOut() {
-  const button = byId("sign-out");
-  button.disabled = true;
-  try {
-    const data = await api("/auth/logout", { method: "POST", headers: { Accept: "application/json" }, body: "{}" });
-    window.location.assign(data.redirect_url || "/console/");
-  } catch (error) {
-    showNotice(`Could not sign out: ${error.message}`, "error");
-    button.disabled = false;
-  }
-}
-
-byId("invite-form").addEventListener("submit", createInvitation);
-byId("team-form").addEventListener("submit", createTeam);
-byId("project-form").addEventListener("submit", createProject);
-byId("service-form").addEventListener("submit", createService);
-for (const id of ["service-search", "service-team-filter", "service-project-filter", "service-environment-filter"]) {
-  byId(id).addEventListener(id === "service-search" ? "input" : "change", () => {
+  byId("clear-service-filters").addEventListener("click", () => {
+    byId("service-search").value = "";
+    byId("service-team-filter").value = "";
+    byId("service-project-filter").value = "";
+    byId("service-environment-filter").value = "";
     renderServices(catalogServices, catalogTeams, catalogProjects, catalogEnvironments);
   });
-}
-byId("clear-service-filters").addEventListener("click", () => {
-  byId("service-search").value = "";
-  byId("service-team-filter").value = "";
-  byId("service-project-filter").value = "";
-  byId("service-environment-filter").value = "";
-  renderServices(catalogServices, catalogTeams, catalogProjects, catalogEnvironments);
-});
-byId("service-rows").closest("table").querySelector("thead").addEventListener("click", (event) => {
-  const button = event.target.closest(".catalog-sort");
-  if (!button) return;
-  const key = button.dataset.sortKey;
-  catalogSort = {
-    key,
-    direction: catalogSort.key === key && catalogSort.direction === "asc" ? "desc" : "asc",
+  byId("service-rows").closest("table").querySelector("thead").addEventListener("click", (event) => {
+    const button = event.target.closest(".catalog-sort");
+    if (!button) return;
+    const key = button.dataset.sortKey;
+    catalogSort = {
+      key,
+      direction: catalogSort.key === key && catalogSort.direction === "asc" ? "desc" : "asc"
+    };
+    renderServices(catalogServices, catalogTeams, catalogProjects, catalogEnvironments);
+  });
+  byId("environment-form").addEventListener("submit", createEnvironment);
+  byId("environment-grant-form").addEventListener("submit", addEnvironmentGrant);
+  byId("release-form").addEventListener("submit", createRelease);
+  byId("service-repository-form").addEventListener("submit", createServiceRepository);
+  byId("deployment-request-form").addEventListener("submit", createDeploymentRequest);
+  byId("grant-principal-kind").addEventListener("change", renderGrantPrincipalOptions);
+  byId("team-member-form").addEventListener("submit", addTeamMember);
+  byId("close-team-detail").addEventListener("click", () => {
+    byId("team-detail").hidden = true;
+  });
+  byId("close-environment-grants").addEventListener("click", () => {
+    byId("environment-grant-detail").hidden = true;
+  });
+  byId("close-service-releases").addEventListener("click", () => {
+    byId("service-release-detail").hidden = true;
+    showConsolePage("catalog");
+  });
+  byId("close-service-releases").addEventListener("click", () => {
+    byId("service-release-detail").hidden = true;
+  });
+  byId("close-service-repositories").addEventListener("click", () => {
+    byId("service-repository-detail").hidden = true;
+  });
+  byId("accept-form").addEventListener("submit", acceptInvitation);
+  byId("copy-token").addEventListener("click", copyToken);
+  byId("sign-out").addEventListener("click", signOut);
+  byId("refresh").addEventListener("click", loadAdminView);
+  byId("console-navigation").addEventListener("click", (event) => {
+    const button = event.target.closest("[data-page]");
+    if (button) showConsolePage(button.dataset.page);
+  });
+  document.querySelectorAll("[data-open-page]").forEach((button) => {
+    button.addEventListener("click", () => showConsolePage(button.dataset.openPage));
+  });
+
+  // src/lib/router.ts
+  function parseHash(hash) {
+    const raw = hash.startsWith("#") ? hash.slice(1) : hash;
+    const [path = "", search = ""] = raw.split("?", 2);
+    const segments = path.split("/").filter((segment) => segment !== "").map((segment) => {
+      try {
+        return decodeURIComponent(segment);
+      } catch {
+        return segment;
+      }
+    });
+    return { segments, query: new URLSearchParams(search) };
+  }
+  function buildHash(segments, query) {
+    const path = `#/${segments.map(encodeURIComponent).join("/")}`;
+    const params = new URLSearchParams();
+    for (const [key, value] of Object.entries(query ?? {})) {
+      if (value !== void 0 && value !== "") params.set(key, value);
+    }
+    const text = params.toString();
+    return text ? `${path}?${text}` : path;
+  }
+
+  // src/lib/dom.ts
+  var forbiddenAttribute = /^(on|style$|srcdoc$|formaction$)/i;
+  var safeHref = /^(#\/?[\w\-./?=&%:~,+@]*|\/(?!\/)[\w\-./?=&%:~,+@#]*)$/;
+  function h(tag, props = null, ...children) {
+    const element2 = document.createElement(tag);
+    if (props) {
+      if (props.class) element2.className = props.class;
+      if (props.text !== void 0) element2.textContent = props.text;
+      for (const [name, value] of Object.entries(props.attrs ?? {})) {
+        if (forbiddenAttribute.test(name)) throw new Error(`Attribute ${name} is not allowed`);
+        if (name === "href" && !safeHref.test(value)) throw new Error("Only same-origin links are allowed");
+        element2.setAttribute(name, value);
+      }
+      for (const [name, handler] of Object.entries(props.on ?? {})) {
+        if (handler) element2.addEventListener(name, handler);
+      }
+    }
+    append(element2, children);
+    return element2;
+  }
+  function append(parent, children) {
+    for (const child of children) {
+      if (child === null || child === void 0 || child === false) continue;
+      if (Array.isArray(child)) append(parent, child);
+      else if (child instanceof Node) parent.appendChild(child);
+      else parent.appendChild(document.createTextNode(String(child)));
+    }
+  }
+  function mount(parent, ...children) {
+    parent.replaceChildren();
+    append(parent, children);
+  }
+
+  // src/lib/format.ts
+  function parseTime(value) {
+    if (!value) return null;
+    const date = new Date(value);
+    return Number.isNaN(date.getTime()) ? null : date;
+  }
+  function formatTimestamp2(value) {
+    const date = parseTime(value);
+    return date ? new Intl.DateTimeFormat(void 0, { dateStyle: "medium", timeStyle: "medium" }).format(date) : "\u2014";
+  }
+  function formatUtc(value) {
+    const date = parseTime(value);
+    return date ? date.toISOString() : "\u2014";
+  }
+  function relativeTime(value, now = /* @__PURE__ */ new Date()) {
+    const date = parseTime(value);
+    if (!date) return "\u2014";
+    const seconds = Math.round((now.getTime() - date.getTime()) / 1e3);
+    const abs = Math.abs(seconds);
+    const suffix = seconds >= 0 ? "ago" : "from now";
+    if (abs < 45) return seconds >= 0 ? "just now" : "in a moment";
+    const units = [[60 * 60 * 24 * 30, "mo"], [60 * 60 * 24, "d"], [60 * 60, "h"], [60, "min"]];
+    for (const [size, label] of units) {
+      if (abs >= size) return `${Math.round(abs / size)} ${label} ${suffix}`;
+    }
+    return `${abs} s ${suffix}`;
+  }
+  function formatDuration(start2, end) {
+    const a = parseTime(start2);
+    const b = parseTime(end);
+    if (!a || !b || b < a) return "\u2014";
+    const total = Math.round((b.getTime() - a.getTime()) / 1e3);
+    if (total < 60) return `${total} s`;
+    const minutes = Math.floor(total / 60);
+    const seconds = total % 60;
+    if (minutes < 60) return seconds ? `${minutes} min ${seconds} s` : `${minutes} min`;
+    const hours = Math.floor(minutes / 60);
+    return `${hours} h ${minutes % 60} min`;
+  }
+  function shortDigest(digest) {
+    const colon = digest.indexOf(":");
+    const algorithm = colon > 0 ? digest.slice(0, colon + 1) : "";
+    const hex = colon > 0 ? digest.slice(colon + 1) : digest;
+    return hex.length > 16 ? `${algorithm}${hex.slice(0, 8)}\u2026${hex.slice(-6)}` : digest;
+  }
+  function shortCommit(commit) {
+    return commit.slice(0, 12);
+  }
+  function localInputToUtc(value) {
+    if (!value) return void 0;
+    const date = new Date(value);
+    return Number.isNaN(date.getTime()) ? void 0 : date.toISOString().replace(/\.\d{3}Z$/, "Z");
+  }
+  function capitalize(text) {
+    return text ? text[0].toUpperCase() + text.slice(1) : text;
+  }
+  function humanize(token) {
+    return capitalize(token.replaceAll("_", " "));
+  }
+
+  // src/ui/flags.ts
+  var catalog = {
+    missing_start: { label: "No start event", severity: "info", explanation: "A finishing event arrived without a start event, so the start time is unknown." },
+    sequence_gap: { label: "Missing events", severity: "info", explanation: "Event sequence numbers are not contiguous. Some reports may be missing or still in flight." },
+    duplicate_terminal: { label: "Repeated finish", severity: "info", explanation: "More than one finishing event reported the same outcome." },
+    terminal_detail_differs: { label: "Finish details differ", severity: "warning", explanation: "Finishing events agree on the outcome but differ in their details." },
+    rollback_failed: { label: "Rollback not verified", severity: "alert", explanation: "A rollback was attempted and the reporter did not verify it. The destination's real state is unknown." },
+    result_release_mismatch: { label: "Result does not match target", severity: "warning", explanation: "The release reported as active afterwards differs from the release that was targeted." },
+    release_unmatched: { label: "Release not registered", severity: "warning", explanation: "No release registered in Launchpad matches the reported artifacts." },
+    release_ambiguous: { label: "Release ambiguous", severity: "warning", explanation: "More than one registered release matches the reported artifacts, so none was linked." },
+    release_source_mismatch: { label: "Source differs from release", severity: "warning", explanation: "The reported source commit differs from the matched release's source revisions." },
+    destination_mismatch: { label: "Destination differs from binding", severity: "alert", explanation: "The reported destination differs from the trusted destination binding for this service and environment." },
+    binding_missing: { label: "No destination binding", severity: "warning", explanation: "No trusted destination binding exists for this service and environment, so the destination could not be compared." },
+    binding_disabled: { label: "Binding disabled", severity: "warning", explanation: "The destination binding in force for this service and environment is disabled." },
+    binding_changed_during_run: { label: "Binding changed during run", severity: "info", explanation: "The destination binding was revised between the first and the last report of this run." },
+    late_report: { label: "Late report", severity: "info", explanation: "Received more than 15 minutes after the reporter says it happened." },
+    source_time_in_future: { label: "Reporter clock ahead", severity: "info", explanation: "The reporter's timestamp was later than Launchpad's clock. Source times are not trusted for ordering." }
   };
-  renderServices(catalogServices, catalogTeams, catalogProjects, catalogEnvironments);
-});
-byId("environment-form").addEventListener("submit", createEnvironment);
-byId("environment-grant-form").addEventListener("submit", addEnvironmentGrant);
-byId("release-form").addEventListener("submit", createRelease);
-byId("service-repository-form").addEventListener("submit", createServiceRepository);
-byId("deployment-request-form").addEventListener("submit", createDeploymentRequest);
-byId("grant-principal-kind").addEventListener("change", renderGrantPrincipalOptions);
-byId("team-member-form").addEventListener("submit", addTeamMember);
-byId("close-team-detail").addEventListener("click", () => { byId("team-detail").hidden = true; });
-byId("close-environment-grants").addEventListener("click", () => { byId("environment-grant-detail").hidden = true; });
-byId("close-service-releases").addEventListener("click", () => {
-  byId("service-release-detail").hidden = true;
-  showConsolePage("catalog");
-});
-byId("close-service-releases").addEventListener("click", () => { byId("service-release-detail").hidden = true; });
-byId("close-service-repositories").addEventListener("click", () => { byId("service-repository-detail").hidden = true; });
-byId("accept-form").addEventListener("submit", acceptInvitation);
-byId("copy-token").addEventListener("click", copyToken);
-byId("sign-out").addEventListener("click", signOut);
-byId("refresh").addEventListener("click", loadAdminView);
-byId("console-navigation").addEventListener("click", (event) => {
-  const button = event.target.closest("[data-page]");
-  if (button) showConsolePage(button.dataset.page);
-});
-document.querySelectorAll("[data-open-page]").forEach((button) => {
-  button.addEventListener("click", () => showConsolePage(button.dataset.openPage));
-});
-void initialize();
+  function flagInfo(flag) {
+    return catalog[flag] ?? { label: humanize(flag), severity: "warning", explanation: "This flag comes from a newer Launchpad version than this console knows." };
+  }
+  var rank = { alert: 0, warning: 1, info: 2 };
+  function sortFlags(flags) {
+    return [...flags].sort((a, b) => rank[flagInfo(a).severity] - rank[flagInfo(b).severity] || a.localeCompare(b));
+  }
+
+  // src/ui/components.ts
+  var observationStates = ["in_progress", "succeeded", "failed", "rolled_back", "cancelled", "no_change", "refused", "disputed"];
+  var stateLabels = {
+    in_progress: "In progress",
+    succeeded: "Succeeded",
+    failed: "Failed",
+    rolled_back: "Rolled back",
+    cancelled: "Cancelled",
+    no_change: "No change",
+    refused: "Refused",
+    disputed: "Disputed"
+  };
+  function stateLabel(state) {
+    return stateLabels[state] ?? humanize(state);
+  }
+  function statePill(state, stale = false) {
+    const safe = /^[a-z_]{1,32}$/.test(state) ? state : "unknown";
+    const wrap = h("span", { class: "state-pills" }, h("span", { class: `state-pill state-${safe}`, text: stateLabel(state) }));
+    if (stale && state === "in_progress") {
+      wrap.append(h("span", { class: "state-pill state-stale", text: "Stale", attrs: { title: "No finishing report was received within 24 hours of the first report. This is not a failure; the outcome is simply unknown." } }));
+    }
+    return wrap;
+  }
+  function flagPills(flags, limit = Infinity) {
+    const wrap = h("span", { class: "flag-pills" });
+    const sorted = sortFlags(flags);
+    for (const flag of sorted.slice(0, limit)) {
+      const info = flagInfo(flag);
+      wrap.append(h("span", { class: `flag-pill flag-${info.severity}`, text: info.label, attrs: { title: info.explanation } }));
+    }
+    if (sorted.length > limit) wrap.append(h("span", { class: "flag-pill flag-more", text: `+${sorted.length - limit}` }));
+    return wrap;
+  }
+  function copyButton(value, label = "Copy") {
+    const button = h("button", {
+      class: "button button-quiet button-copy",
+      attrs: { type: "button", "aria-label": `${label} to clipboard` },
+      text: label,
+      on: {
+        click: () => {
+          void navigator.clipboard?.writeText(value).then(
+            () => {
+              button.textContent = "Copied";
+              window.setTimeout(() => button.textContent = label, 1500);
+            },
+            () => {
+              button.textContent = "Copy failed";
+              window.setTimeout(() => button.textContent = label, 1500);
+            }
+          );
+        }
+      }
+    });
+    return button;
+  }
+  function identifier(value, kind = "id") {
+    const short = kind === "digest" ? shortDigest(value) : kind === "commit" ? shortCommit(value) : value;
+    return h("span", { class: "identifier" }, h("code", { text: short, attrs: { title: value } }), copyButton(value));
+  }
+  function time(value, options = {}) {
+    if (!value) return h("span", { class: "muted-text", text: "\u2014" });
+    const element2 = h("time", { attrs: { datetime: value, title: `${formatUtc(value)} (UTC)` }, text: formatTimestamp2(value) });
+    return options.relative ? h("span", { class: "time-with-relative" }, element2, h("span", { class: "muted-text", text: ` \xB7 ${relativeTime(value)}` })) : element2;
+  }
+  function destinationSummary(destination) {
+    const entries = Object.entries(destination.locator).sort(([a], [b]) => a.localeCompare(b));
+    return h("span", { class: "destination" }, h("span", { class: "destination-type", text: destination.type }), h("span", { class: "destination-locator", text: entries.map(([key, value]) => `${key}=${value}`).join(" ") }));
+  }
+  function releaseClaimSummary(release) {
+    const wrap = h("span", { class: "release-claim" });
+    if (release.artifacts.length === 0 && release.id) wrap.append(h("span", { text: `release ${release.id}` }));
+    for (const artifact of release.artifacts) {
+      wrap.append(h("span", { class: "claim-line" }, h("span", { class: "artifact-name", text: artifact.name }), h("span", { class: "muted-text", text: ` ${artifact.type} ` }), h("code", { text: shortDigest(artifact.digest), attrs: { title: artifact.digest } })));
+    }
+    if (release.artifacts.length === 0 && !release.id) wrap.append(h("span", { class: "muted-text", text: "\u2014" }));
+    return wrap;
+  }
+  function yesNoUnknown(value) {
+    return value === true ? "Yes" : value === false ? "No" : "Not stated";
+  }
+
+  // src/ui/evidence.ts
+  var evidenceCopy = {
+    identity: {
+      label: "Authenticated reporter",
+      help: "Who sent these reports. It shows the sender held a valid Launchpad machine credential for this service and environment. It does not show that the content is true."
+    },
+    reported: {
+      label: "Reported by the pipeline",
+      help: "Claims made by the external system that ran the deployment. Launchpad stores them as received and has not checked them against the real destination."
+    },
+    derived: {
+      label: "Derived by Launchpad",
+      help: "Computed by Launchpad from its own records (registered releases, destination bindings, receipt times). It compares the claims with what Launchpad knows. It does not inspect the destination."
+    },
+    verified: {
+      label: "Independently verified",
+      help: "Facts Launchpad itself confirmed against the real destination."
+    }
+  };
+  function evidenceBadge(kind) {
+    return h("span", { class: `evidence-badge evidence-badge-${kind}`, text: evidenceCopy[kind].label });
+  }
+  var counter = 0;
+  function evidenceSection(kind, title, ...body) {
+    const headingId = `evidence-${kind}-${counter += 1}`;
+    return h(
+      "section",
+      { class: `evidence evidence-${kind}`, attrs: { "aria-labelledby": headingId, "data-evidence": kind } },
+      h("header", { class: "evidence-header" }, evidenceBadge(kind), h("h3", { text: title, attrs: { id: headingId } })),
+      h("p", { class: "evidence-help", text: evidenceCopy[kind].help }),
+      ...body
+    );
+  }
+  function facts(rows) {
+    const list = h("dl", { class: "facts" });
+    for (const [label, value] of rows) {
+      list.append(h("dt", { text: label }), h("dd", null, value === null || value === void 0 || value === "" ? "\u2014" : value));
+    }
+    return list;
+  }
+
+  // src/ui/states.ts
+  function loadingBlock(label) {
+    return h("div", { class: "state-block state-loading", attrs: { role: "status", "aria-live": "polite" } }, h("span", { class: "spinner", attrs: { "aria-hidden": "true" } }), h("span", { text: label }));
+  }
+  function emptyBlock(title, detail, action) {
+    return h("div", { class: "state-block state-empty" }, h("p", { class: "state-title", text: title }), h("p", { class: "state-detail" }, detail), action ?? null);
+  }
+  function describedErrorBlock(described, retry) {
+    const unauthorized = described.kind === "forbidden";
+    const signedOut = described.kind === "unauthenticated";
+    const block = h(
+      "div",
+      { class: `state-block state-error${unauthorized ? " state-forbidden" : ""}`, attrs: { role: unauthorized || signedOut ? "status" : "alert" } },
+      h("p", { class: "state-title", text: described.title }),
+      h("p", { class: "state-detail", text: described.detail })
+    );
+    if (signedOut) {
+      block.append(h("a", { class: "button button-primary", attrs: { href: "/auth/login?return_to=%2Fconsole%2F" }, text: "Sign in" }));
+    } else if (retry && !unauthorized) {
+      block.append(h("button", { class: "button button-secondary", attrs: { type: "button" }, text: "Try again", on: { click: retry } }));
+    }
+    return block;
+  }
+  function errorBlock(error, retry) {
+    return describedErrorBlock(describeError(error), retry);
+  }
+
+  // src/pages/deployments/labels.ts
+  var matches = {
+    matched: "Matches a registered release",
+    artifacts_only: "Artifacts match a registered release",
+    reference_only: "Release ID only; not compared",
+    ambiguous: "Several registered releases match",
+    unmatched: "No registered release matches",
+    mismatch: "Differs from the binding",
+    no_binding: "No destination binding"
+  };
+  function matchLabel(match) {
+    return matches[match] ?? humanize(match);
+  }
+  var bindingMatches = {
+    matched: "Matches the trusted destination binding",
+    mismatch: "Differs from the trusted destination binding",
+    no_binding: "No trusted destination binding to compare with"
+  };
+  function bindingMatchLabel(match) {
+    return bindingMatches[match] ?? humanize(match);
+  }
+  var effects = {
+    changed: "The destination was changed",
+    unchanged: "The destination was left unchanged",
+    unknown: "The effect on the destination is unknown",
+    restored: "The previous release was restored"
+  };
+  function effectLabel(effect) {
+    return effects[effect] ?? humanize(effect);
+  }
+  function authorizationLabel(value) {
+    return value === "not_evaluated" ? "Not evaluated. Launchpad did not authorize or approve this deployment." : humanize(value);
+  }
+  function provenanceLabel(value) {
+    return value === "externally_observed" ? "Externally observed: run and reported by an external system" : humanize(value);
+  }
+
+  // src/pages/deployments/detail.ts
+  function renderDeploymentDetail(root, context, id) {
+    const controller = new AbortController();
+    let disposed = false;
+    const back = h("a", { class: "back-link", attrs: { href: buildHash(["deployments"]) }, text: "\u2190 All deployments" });
+    async function load() {
+      mount(root, back, loadingBlock("Loading deployment\u2026"));
+      try {
+        const [run, events] = await Promise.all([getObservation(id, controller.signal), listObservationEvents(id, null, controller.signal)]);
+        if (disposed) return;
+        const eventList = [...events.items];
+        const timeline = h("div", { class: "timeline-host" });
+        mount(root, back, header(run, context.directory), banner(run), h("div", { class: "evidence-stack" }, identitySection(run), reportedSection(run), derivedSection(run, context.directory), verifiedSection(run)), h("section", { class: "panel timeline-panel", attrs: { "aria-labelledby": "timeline-title" } }, h("h3", { text: "Event timeline", attrs: { id: "timeline-title" } }), h("p", { class: "evidence-help", text: "Each event shows two clocks: when the reporter says it happened (reported) and when Launchpad received it (derived). Only the receipt time is Launchpad's own." }), timeline));
+        renderTimeline(timeline, eventList, events.nextAfter, async (cursor) => {
+          const next = await listObservationEvents(id, cursor, controller.signal);
+          eventList.push(...next.items);
+          return next;
+        });
+      } catch (error) {
+        if (disposed || error instanceof DOMException && error.name === "AbortError") return;
+        if (error instanceof ApiError && error.status === 404) {
+          mount(root, back, emptyBlock("Deployment not found", "It does not exist, or you do not have access to the service it belongs to."));
+          return;
+        }
+        mount(root, back, errorBlock(error, () => void load()));
+      }
+    }
+    void load();
+    return () => {
+      disposed = true;
+      controller.abort();
+    };
+  }
+  function header(run, directory) {
+    const service = directory.serviceName(run.derived.serviceId);
+    const environment = directory.environmentName(run.derived.environmentId);
+    return h(
+      "div",
+      { class: "detail-header" },
+      h("div", null, h("p", { class: "eyebrow", text: run.reported.kind === "rollback" ? "Reported rollback" : "Reported deployment" }), h("h2", { text: `${service} \u2192 ${environment}` })),
+      h("div", { class: "detail-state" }, h("span", { class: "detail-state-label", text: "Reported outcome" }), statePill(run.derived.state, run.derived.stale))
+    );
+  }
+  function banner(run) {
+    return h(
+      "div",
+      { class: "observed-banner observed-banner-detail", attrs: { role: "note" } },
+      h("p", null, h("strong", { text: provenanceLabel(run.provenance) + "." })),
+      h("p", { text: `Authorization: ${authorizationLabel(run.authorizationAssessment)}` }),
+      run.derived.stale ? h("p", { text: "No finishing report has arrived within 24 hours of the first report. The outcome is unknown; it is not recorded as a failure." }) : null
+    );
+  }
+  function identitySection(run) {
+    return evidenceSection(
+      "identity",
+      "Who reported this",
+      facts([
+        ["Machine identity", identifier(run.identity.reporterId)],
+        ["Reporting system", `${run.identity.source.system} (${run.identity.source.instance})`]
+      ])
+    );
+  }
+  function reportedSection(run) {
+    const r = run.reported;
+    const terminal = r.terminal;
+    return evidenceSection(
+      "reported",
+      "What the pipeline reported",
+      facts([
+        ["Run", `${r.run.id}${r.run.attempt ? ` (attempt ${r.run.attempt})` : ""}${r.run.job ? ` \xB7 job ${r.run.job}` : ""}`],
+        ["Kind", humanize(r.kind)],
+        ["Release", releaseDetail(r.release)],
+        ["Previous release", r.previousRelease ? releaseDetail(r.previousRelease) : null],
+        ["Destination", h("div", null, destinationSummary(r.destination))],
+        ["Binding it referenced", r.binding ? `${r.binding.id} revision ${r.binding.revision}` : null],
+        ["Started (reporter's clock)", time(r.startedAt)],
+        ["Finished (reporter's clock)", time(r.finishedAt)],
+        ["Reported duration", formatDuration(r.startedAt, r.finishedAt)]
+      ]),
+      terminal ? terminalClaim(terminal) : h("p", { class: "muted-text", text: "No finishing report has been received yet." })
+    );
+  }
+  function terminalClaim(data) {
+    return h(
+      "div",
+      { class: "claim-block" },
+      h("h4", { text: "Reported result" }),
+      facts([
+        ["Result", data.result ? humanize(data.result) : null],
+        ["Effect on the destination", data.destinationEffect ? effectLabel(data.destinationEffect) : null],
+        ["Failure code", data.failureCode ?? null],
+        ["Release reported active afterwards", data.resultingRelease ? releaseDetail(data.resultingRelease) : null],
+        ["Verification the pipeline ran", data.verification ? `Performed: ${yesNoUnknown(data.verification.performed)}${data.verification.method ? ` \xB7 ${data.verification.method}` : ""}${data.verification.performed ? ` \xB7 passed: ${yesNoUnknown(data.verification.passed)}` : ""}` : null],
+        ["Rollback", data.rollback ? `Attempted: ${yesNoUnknown(data.rollback.attempted)}${data.rollback.attempted ? ` \xB7 verified: ${yesNoUnknown(data.rollback.verified)}` : ""}` : null]
+      ])
+    );
+  }
+  function releaseDetail(release) {
+    const wrap = h("div", { class: "release-detail" });
+    if (release.id) wrap.append(h("div", null, h("span", { class: "muted-text", text: "Release ID " }), identifier(release.id)));
+    for (const artifact of release.artifacts) {
+      wrap.append(h("div", { class: "artifact-row" }, h("strong", { text: artifact.name }), h("span", { class: "muted-text", text: ` ${artifact.type} ` }), identifier(artifact.digest, "digest")));
+    }
+    for (const source of release.sources) {
+      wrap.append(h("div", { class: "source-row" }, h("span", { class: "muted-text", text: "Commit " }), identifier(source.commit, "commit"), source.repositoryUrl ? h("span", { class: "muted-text", text: ` ${source.repositoryUrl}` }) : null));
+    }
+    if (!release.id && release.artifacts.length === 0 && release.sources.length === 0) wrap.append(h("span", { class: "muted-text", text: "\u2014" }));
+    return wrap;
+  }
+  function derivedSection(run, directory) {
+    const d = run.derived;
+    const flags = sortFlags(d.flags);
+    return evidenceSection(
+      "derived",
+      "What Launchpad worked out",
+      facts([
+        ["Service", h("span", null, directory.serviceName(d.serviceId), h("span", { class: "muted-text", text: ` \xB7 ${d.serviceId}` }))],
+        ["Environment", h("span", null, directory.environmentName(d.environmentId), h("span", { class: "muted-text", text: ` \xB7 ${d.environmentId}` }))],
+        ["Outcome", h("span", null, statePill(d.state, d.stale), h("span", { class: "muted-text", text: ` computed from ${d.eventCount} reported event${d.eventCount === 1 ? "" : "s"}; arrival order does not change it` }))],
+        ["Registered release", releaseMatch(run)],
+        ["Destination binding", bindingMatch(run)],
+        ["First report received", time(d.firstReceivedAt)],
+        ["Latest report received", time(d.lastReceivedAt)]
+      ]),
+      h("div", { class: "claim-block" }, h("h4", { text: "Flags" }), flags.length === 0 ? h("p", { class: "muted-text", text: "No flags. Launchpad found nothing to qualify in this report." }) : h("ul", { class: "flag-list" }, ...flags.map((flag) => h("li", null, flagPills([flag]), h("span", { class: "flag-explanation", text: flagInfo(flag).explanation })))))
+    );
+  }
+  function releaseMatch(run) {
+    const release = run.derived.release;
+    return h(
+      "div",
+      null,
+      h("div", { text: matchLabel(release.match) }),
+      release.id ? h("div", { class: "muted-text" }, "Release ", identifier(release.id)) : null,
+      release.artifactIds.length ? h("div", { class: "muted-text", text: `${release.artifactIds.length} registered artifact${release.artifactIds.length === 1 ? "" : "s"} linked` }) : null,
+      release.sourceMismatch ? h("div", { class: "match-warning", text: "The reported source commit differs from the registered release." }) : null
+    );
+  }
+  function bindingMatch(run) {
+    const binding = run.derived.binding;
+    return h(
+      "div",
+      null,
+      h("div", { text: bindingMatchLabel(binding.match) }),
+      binding.reference ? h("div", { class: "muted-text" }, `Binding ${binding.reference.id} revision ${binding.reference.revision}${binding.disabled ? " (disabled)" : ""}`) : null
+    );
+  }
+  function verifiedSection(run) {
+    return evidenceSection(
+      "verified",
+      "What Launchpad verified",
+      run.verified.length === 0 ? h("p", { class: "verified-empty", text: "Nothing. Launchpad has not independently checked this deployment against the destination. Everything above is either reported by the pipeline or derived from those reports." }) : h("p", { text: `${run.verified.length} independent verification record${run.verified.length === 1 ? "" : "s"} exist; this console version cannot display them.` })
+    );
+  }
+  function eventTitle(event) {
+    const data = event.reported.data;
+    if (event.kind === "started") return "Started";
+    if (event.kind === "progress") return data.stage ? `Progress: ${data.stage}` : "Progress";
+    if (event.kind === "finished") return `Finished: ${data.result ? humanize(data.result) : "no result stated"}`;
+    return humanize(event.kind);
+  }
+  function lag(event) {
+    const reported = parseTime(event.reported.occurredAt);
+    const received = parseTime(event.derived.receivedAt);
+    if (!reported || !received) return "";
+    const seconds = Math.round((received.getTime() - reported.getTime()) / 1e3);
+    if (seconds < -5) return "Reporter clock was ahead of Launchpad's";
+    return seconds <= 5 ? "Received about when reported" : `Received ${formatDuration(event.reported.occurredAt, event.derived.receivedAt)} after it was reported`;
+  }
+  function renderTimeline(host, events, nextAfter, more) {
+    const list = h("ol", { class: "timeline" });
+    const footer = h("div", { class: "list-footer" });
+    mount(host, list, footer);
+    const render = (items) => {
+      for (const event of items) list.append(timelineItem(event));
+    };
+    const renderFooter = (cursor) => {
+      footer.replaceChildren();
+      if (!cursor) return;
+      const button = h("button", { class: "button button-secondary", attrs: { type: "button" }, text: "Load more events" });
+      button.addEventListener("click", async () => {
+        button.disabled = true;
+        try {
+          const next = await more(cursor);
+          render(next.items);
+          renderFooter(next.nextAfter);
+        } catch {
+          button.disabled = false;
+          footer.append(h("span", { class: "inline-error", text: "Could not load more events", attrs: { role: "alert" } }));
+        }
+      });
+      footer.append(button);
+    };
+    if (events.length === 0) {
+      list.append(h("li", { class: "muted-text", text: "No events." }));
+      return;
+    }
+    render(events);
+    renderFooter(nextAfter);
+  }
+  function timelineItem(event) {
+    const data = event.reported.data;
+    const details = [];
+    if (data.destinationEffect) details.push(h("div", { text: effectLabel(data.destinationEffect) }));
+    if (data.failureCode) details.push(h("div", { text: `Failure code: ${data.failureCode}` }));
+    if (data.verification) details.push(h("div", { text: `Verification ${data.verification.performed ? "performed" : "not performed"}${data.verification.method ? ` (${data.verification.method})` : ""}${data.verification.performed ? `, passed: ${yesNoUnknown(data.verification.passed)}` : ""}` }));
+    if (data.rollback) details.push(h("div", { text: `Rollback attempted: ${yesNoUnknown(data.rollback.attempted)}${data.rollback.attempted ? `, verified: ${yesNoUnknown(data.rollback.verified)}` : ""}` }));
+    return h(
+      "li",
+      { class: `timeline-item timeline-${/^[a-z_]{1,16}$/.test(event.kind) ? event.kind : "other"}` },
+      h("div", { class: "timeline-marker", attrs: { "aria-hidden": "true" } }),
+      h(
+        "div",
+        { class: "timeline-body" },
+        h("div", { class: "timeline-title" }, h("strong", { text: eventTitle(event) }), h("span", { class: "muted-text", text: ` \xB7 event ${event.sequence}` })),
+        h("div", { class: "timeline-times" }, h("span", { class: "time-label evidence-label-reported", text: "Reported" }), time(event.reported.occurredAt), h("span", { class: "time-label evidence-label-derived", text: "Received" }), time(event.derived.receivedAt)),
+        lag(event) ? h("div", { class: "muted-text", text: lag(event) }) : null,
+        ...details,
+        event.derived.flags.length ? h("div", { class: "timeline-flags" }, flagPills(event.derived.flags)) : null,
+        h("div", { class: "timeline-ids muted-text" }, "Event ID ", h("code", { text: event.eventId }))
+      )
+    );
+  }
+
+  // src/pages/deployments/filters.ts
+  function filtersFromQuery(query) {
+    const filters = {};
+    for (const key of observationFilterKeys) {
+      const value = query.get(key)?.trim();
+      if (value) filters[key] = value;
+    }
+    if (filters.stale && filters.stale !== "true" && filters.stale !== "false") delete filters.stale;
+    return filters;
+  }
+  function queryFromFilters(filters) {
+    const out = {};
+    for (const key of observationFilterKeys) out[key] = filters[key];
+    return out;
+  }
+  function hasFilters(filters) {
+    return observationFilterKeys.some((key) => Boolean(filters[key]));
+  }
+  function utcToLocalInput(iso) {
+    if (!iso) return "";
+    const date = new Date(iso);
+    if (Number.isNaN(date.getTime())) return "";
+    const pad = (n) => String(n).padStart(2, "0");
+    return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+  }
+
+  // src/pages/deployments/list.ts
+  var reporterGuide = "docs/first-installation.md";
+  function renderDeploymentList(root, context, query) {
+    const filters = filtersFromQuery(query);
+    let controller = new AbortController();
+    let disposed = false;
+    const resultsHost = h("div", { class: "results-host" });
+    mount(
+      root,
+      h(
+        "div",
+        { class: "observed-banner", attrs: { role: "note" } },
+        h("strong", { text: "Observed, not executed." }),
+        h("span", { text: " These deployments were run by your CI/CD systems and reported to Launchpad. Launchpad did not execute or approve them, and the outcomes below are claims it has not independently verified." })
+      ),
+      filterForm(context, filters),
+      resultsHost
+    );
+    const rows = [];
+    let tbody = null;
+    let footer = null;
+    function appendRows(items) {
+      for (const run of items) {
+        rows.push(run);
+        tbody?.append(rowFor(run, context));
+      }
+    }
+    function renderFooter(page) {
+      footer?.replaceChildren();
+      if (!footer) return;
+      footer.append(h("span", { class: "muted-text", text: `${rows.length} deployment${rows.length === 1 ? "" : "s"} shown${page.nextAfter ? ", newest first" : ""}` }));
+      if (page.nextAfter) {
+        const cursor = page.nextAfter;
+        const button = h("button", { class: "button button-secondary", attrs: { type: "button" }, text: "Load more" });
+        button.addEventListener("click", () => void loadMore(cursor, button));
+        footer.append(button);
+      }
+    }
+    async function loadMore(cursor, button) {
+      button.disabled = true;
+      button.textContent = "Loading\u2026";
+      try {
+        const page = await listObservations(filters, cursor, controller.signal);
+        if (disposed) return;
+        appendRows(page.items);
+        renderFooter(page);
+      } catch (error) {
+        if (disposed || isAbort(error)) return;
+        button.disabled = false;
+        button.textContent = "Load more";
+        footer?.append(h("span", { class: "inline-error", text: describeError(error).title, attrs: { role: "alert" } }));
+      }
+    }
+    async function loadFirst() {
+      controller.abort();
+      controller = new AbortController();
+      rows.length = 0;
+      mount(resultsHost, loadingBlock("Loading deployments\u2026"));
+      try {
+        const page = await listObservations(filters, null, controller.signal);
+        if (disposed) return;
+        if (page.items.length === 0) {
+          mount(resultsHost, hasFilters(filters) ? emptyBlock("No deployments match these filters", "Widen or clear the filters to see more.") : emptyBlockNoReports());
+          return;
+        }
+        tbody = h("tbody");
+        footer = h("div", { class: "list-footer" });
+        mount(resultsHost, h("div", { class: "table-wrap" }, resultsTable(tbody)), footer);
+        appendRows(page.items);
+        renderFooter(page);
+      } catch (error) {
+        if (disposed || isAbort(error)) return;
+        mount(resultsHost, errorBlock(error, () => void loadFirst()));
+      }
+    }
+    void loadFirst();
+    return () => {
+      disposed = true;
+      controller.abort();
+    };
+  }
+  function isAbort(error) {
+    return error instanceof DOMException && error.name === "AbortError";
+  }
+  function emptyBlockNoReports() {
+    return emptyBlock(
+      "No deployments have been reported yet",
+      h("span", null, "Launchpad records what your CI/CD systems report. Create a machine identity, grant it the ", h("code", { text: "deployment.observation.report" }), " capability for a service and environment, and add the reporting step to your pipeline. See ", h("code", { text: reporterGuide }), ".")
+    );
+  }
+  function resultsTable(tbody) {
+    const columns = ["Reported outcome", "Service", "Environment", "Release (as reported)", "Destination (as reported)", "Reported by", "Flags", "First received"];
+    return h(
+      "table",
+      { class: "data-table observations-table" },
+      h("caption", { class: "visually-hidden", text: "Deployments reported by external systems, newest first" }),
+      h("thead", null, h("tr", null, ...columns.map((column) => h("th", { text: column, attrs: { scope: "col" } })))),
+      tbody
+    );
+  }
+  function rowFor(run, context) {
+    const { directory } = context;
+    const environmentId = run.derived.environmentId;
+    const environmentCell = h("td", null, h("span", { text: directory.environmentName(environmentId), attrs: { title: directory.hasEnvironmentName(environmentId) ? environmentId : "Environment names are visible to administrators; showing the ID" } }));
+    const attempt = run.reported.run.attempt && run.reported.run.attempt > 1 ? ` \xB7 attempt ${run.reported.run.attempt}` : "";
+    return h(
+      "tr",
+      { class: "observation-row" },
+      h("td", null, h("a", { class: "row-link", attrs: { href: buildHash(["deployments", run.id]), "aria-label": `Open deployment ${run.id}` } }, statePill(run.derived.state, run.derived.stale)), run.reported.kind === "rollback" ? h("span", { class: "kind-tag", text: "rollback" }) : null),
+      h("td", null, directory.serviceName(run.derived.serviceId)),
+      environmentCell,
+      h("td", null, releaseClaimSummary(run.reported.release), h("span", { class: `match match-${safeToken(run.derived.release.match)}`, text: matchLabel(run.derived.release.match) })),
+      h("td", null, destinationSummary(run.reported.destination)),
+      h("td", null, h("span", { text: `${run.identity.source.system}` }), h("span", { class: "muted-text", text: ` \xB7 run ${run.reported.run.id}${attempt}` })),
+      h("td", null, run.derived.flags.length ? flagPills(run.derived.flags, 2) : h("span", { class: "muted-text", text: "None" })),
+      h("td", null, time(run.derived.firstReceivedAt, { relative: true }))
+    );
+  }
+  function safeToken(value) {
+    return /^[a-z_]{1,32}$/.test(value) ? value : "unknown";
+  }
+  function filterForm(context, filters) {
+    const { directory } = context;
+    const serviceOptions = [["", "All services"], ...directory.serviceList().map((s) => [s.id, s.name])];
+    const environmentOptions = [["", "All environments"]];
+    if (directory.environmentNamesAvailable) for (const e of directory.environmentList()) environmentOptions.push([e.id, e.name]);
+    else for (const id of directory.visibleEnvironmentIds()) environmentOptions.push([id, id]);
+    const fields = {
+      service_id: select("Service", "service_id", serviceOptions, filters.service_id),
+      environment_id: select("Environment", "environment_id", environmentOptions, filters.environment_id, directory.environmentNamesAvailable ? void 0 : "Environment names are visible to administrators; IDs are shown."),
+      state: select("Reported outcome", "state", [["", "Any outcome"], ...observationStates.map((s) => [s, stateLabel(s)])], filters.state),
+      kind: select("Kind", "kind", [["", "Deploy or rollback"], ["deploy", "Deploy"], ["rollback", "Rollback"]], filters.kind),
+      stale: select("Staleness", "stale", [["", "Any"], ["true", "Stale only"], ["false", "Not stale"]], filters.stale),
+      source_system: textField("Reporting system", "source_system", filters.source_system, "e.g. github-actions"),
+      since: dateField("Received since", "since", filters.since)
+    };
+    const form = h(
+      "form",
+      { class: "filter-form", attrs: { "aria-label": "Filter deployments" } },
+      h("div", { class: "filter-grid" }, ...Object.values(fields).map((f) => f.wrapper)),
+      h("div", { class: "form-actions" }, h("button", { class: "button button-primary", attrs: { type: "submit" }, text: "Apply filters" }), h("button", { class: "button button-quiet", attrs: { type: "button" }, text: "Clear", on: { click: () => context.navigate(buildHash(["deployments"])) } }))
+    );
+    form.addEventListener("submit", (event) => {
+      event.preventDefault();
+      const next = {};
+      for (const [key, field] of Object.entries(fields)) {
+        const raw = field.control.value.trim();
+        const value = key === "since" ? localInputToUtc(raw) : raw;
+        if (value) next[key] = value;
+      }
+      context.navigate(buildHash(["deployments"], queryFromFilters(next)));
+    });
+    return form;
+  }
+  var fieldCounter = 0;
+  function fieldId(name) {
+    return `filter-${name}-${fieldCounter += 1}`;
+  }
+  function select(label, name, options, current, hint) {
+    const id = fieldId(name);
+    const control = h("select", { attrs: { id, name } }, ...options.map(([value, text]) => h("option", { text, attrs: { value } })));
+    if (current && !options.some(([value]) => value === current)) control.append(h("option", { text: current, attrs: { value: current } }));
+    control.value = current ?? "";
+    return { wrapper: h("div", { class: "field" }, h("label", { text: label, attrs: { for: id } }), control, hint ? h("small", { class: "field-hint", text: hint }) : null), control };
+  }
+  function textField(label, name, current, placeholder) {
+    const id = fieldId(name);
+    const control = h("input", { attrs: { id, name, type: "text", maxlength: "40", autocomplete: "off", placeholder } });
+    control.value = current ?? "";
+    return { wrapper: h("div", { class: "field" }, h("label", { text: label, attrs: { for: id } }), control), control };
+  }
+  function dateField(label, name, current) {
+    const id = fieldId(name);
+    const control = h("input", { attrs: { id, name, type: "datetime-local" } });
+    control.value = utcToLocalInput(current);
+    return { wrapper: h("div", { class: "field" }, h("label", { text: label, attrs: { for: id } }), control), control };
+  }
+
+  // src/pages/deployments/index.ts
+  function renderDeployments(root, context, route) {
+    const id = route.segments[1];
+    if (id) return renderDeploymentDetail(root, { directory: context.directory }, id);
+    return renderDeploymentList(root, context, route.query);
+  }
+
+  // src/app.ts
+  var legacyPages = /* @__PURE__ */ new Set(["overview", "catalog", "delivery", "organization"]);
+  function element(id) {
+    const found = document.getElementById(id);
+    if (!found) throw new Error(`Missing #${id} in index.html`);
+    return found;
+  }
+  function show(id) {
+    showView(id);
+  }
+  async function start() {
+    let stopCurrent = noop;
+    const onSessionChanged = (event) => {
+      const notice2 = event.detail?.notice;
+      stopCurrent();
+      stopCurrent = noop;
+      void boot(notice2).then((stop) => {
+        stopCurrent = stop;
+      });
+    };
+    document.addEventListener("launchpad:session-changed", onSessionChanged);
+    stopCurrent = await boot();
+    return () => {
+      document.removeEventListener("launchpad:session-changed", onSessionChanged);
+      stopCurrent();
+    };
+  }
+  async function boot(successNotice) {
+    showView(null);
+    element("account-actions").hidden = true;
+    showNotice("Checking your sign-in\u2026");
+    let session;
+    try {
+      session = await detectSession();
+    } catch (error) {
+      const described = describeError(error);
+      showNotice(`${described.title}. ${described.detail}`, "error");
+      return noop;
+    }
+    showNotice(successNotice ?? "", successNotice ? "success" : "");
+    if (session.kind === "signed_out") {
+      show("login-view");
+      return noop;
+    }
+    element("account-actions").hidden = false;
+    if (session.kind === "unlinked") {
+      show("access-view");
+      return noop;
+    }
+    return enter(session);
+  }
+  var noop = () => void 0;
+  async function enter(session) {
+    const { role } = session;
+    const badge = element("role-badge");
+    badge.hidden = false;
+    badge.textContent = role === "admin" ? "Administrator" : "Member";
+    badge.title = "Inferred from which API calls Launchpad allows you to make. The server enforces access on every request.";
+    for (const button of document.querySelectorAll("[data-legacy-page]")) button.hidden = role !== "admin";
+    const directoryPromise = loadDirectory(role, session.services);
+    if (role === "admin") {
+      await loadAdminView();
+    } else {
+      show("admin-view");
+      element("console-navigation").hidden = false;
+    }
+    const directory = await directoryPromise;
+    const host = element("deployments-root");
+    let dispose = () => void 0;
+    let suppressNavigationEvent = false;
+    const navigate = (hash) => {
+      if (window.location.hash === hash) route();
+      else window.location.hash = hash;
+    };
+    function route() {
+      dispose();
+      dispose = () => void 0;
+      const requested = parseHash(window.location.hash);
+      let page = requested.segments[0] ?? (role === "admin" ? "overview" : "deployments");
+      if (page !== "deployments" && !(role === "admin" && legacyPages.has(page))) page = role === "admin" ? "overview" : "deployments";
+      suppressNavigationEvent = true;
+      try {
+        showConsolePage(page);
+      } finally {
+        suppressNavigationEvent = false;
+      }
+      if (page === "deployments") {
+        const deploymentsRoute = requested.segments[0] === "deployments" ? requested : parseHash(buildHash(["deployments"]));
+        dispose = renderDeployments(host, { directory, role, navigate }, deploymentsRoute);
+      }
+    }
+    const onPage = (event) => {
+      if (suppressNavigationEvent) return;
+      const page = event.detail;
+      const target = buildHash([page]);
+      if (window.location.hash !== target) window.location.hash = target;
+      else route();
+    };
+    document.addEventListener("launchpad:page", onPage);
+    window.addEventListener("hashchange", route);
+    route();
+    return () => {
+      dispose();
+      document.removeEventListener("launchpad:page", onPage);
+      window.removeEventListener("hashchange", route);
+    };
+  }
+
+  // src/main.ts
+  void start();
+})();

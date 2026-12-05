@@ -1,0 +1,244 @@
+// Integration tests of the console shell: the real index.html, the real legacy
+// administrator module and the new Deployments area, against a stubbed API that
+// answers with server-shaped JSON.
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import html from "../index.html?raw";
+import { detectSession } from "../src/api/data";
+import { environments, page, runJson, services } from "./fixtures";
+import { apiError, resetDom, settle, stubFetch, type Handler, type Recorded } from "./helpers";
+
+let stop: () => void = () => undefined;
+
+function loadPage(): void {
+  const doc = new DOMParser().parseFromString(html, "text/html");
+  document.body.replaceChildren(...Array.from(doc.body.childNodes).map((node) => document.importNode(node, true)));
+}
+
+async function boot(routes: Record<string, Handler>): Promise<Recorded[]> {
+  vi.resetModules();
+  loadPage();
+  const calls = stubFetch(routes);
+  const app = await import("../src/app");
+  stop = await app.start();
+  await settle(10);
+  return calls;
+}
+
+const visible = (id: string) => !(document.getElementById(id) as HTMLElement).hidden;
+const activePage = () => document.querySelector('[data-console-page]:not(.page-inactive)')?.getAttribute("data-console-page");
+const navLabels = () => [...document.querySelectorAll<HTMLElement>("#console-navigation .nav-item")].filter((b) => !b.hidden).map((b) => b.textContent);
+const paths = (calls: Recorded[]) => calls.map((c) => `${c.method} ${c.url.pathname}`);
+
+const signedIn = { "GET /auth/session": () => ({ authenticated: true, provider_subject: "subject" }) };
+const member: Record<string, Handler> = {
+  ...signedIn,
+  "GET /v1/services": () => services,
+  "GET /v1/users": () => apiError(403, "access_denied"),
+  "GET /v1/deployment-observations": () => page([runJson()]),
+  "GET /v1/deployment-observations/obs_example": () => runJson(),
+  "GET /v1/deployment-observations/obs_example/events": () => page([]),
+};
+const admin: Record<string, Handler> = {
+  ...member,
+  "GET /v1/users": () => [],
+  "GET /v1/invitations": () => [],
+  "GET /v1/teams": () => [],
+  "GET /v1/projects": () => [],
+  "GET /v1/environments": () => environments,
+};
+
+beforeEach(resetDom);
+afterEach(() => {
+  stop();
+  stop = () => undefined;
+  resetDom();
+});
+
+describe("detectSession", () => {
+  it("distinguishes signed out, unlinked, member and administrator using only existing endpoints", async () => {
+    stubFetch({ "GET /auth/session": () => apiError(401, "authentication_required") });
+    await expect(detectSession()).resolves.toEqual({ kind: "signed_out" });
+
+    stubFetch({ ...signedIn, "GET /v1/services": () => apiError(401, "authentication_required") });
+    await expect(detectSession()).resolves.toEqual({ kind: "unlinked" });
+
+    stubFetch(member);
+    await expect(detectSession()).resolves.toMatchObject({ kind: "ready", role: "member" });
+
+    stubFetch(admin);
+    await expect(detectSession()).resolves.toMatchObject({ kind: "ready", role: "admin" });
+  });
+
+  it("does not treat a server failure while probing the role as administrator access", async () => {
+    stubFetch({ ...member, "GET /v1/users": () => apiError(500, "internal_error") });
+    await expect(detectSession()).rejects.toMatchObject({ status: 500 });
+  });
+});
+
+describe("console shell", () => {
+  it("shows the sign-in view and calls nothing else when signed out", async () => {
+    const calls = await boot({ "GET /auth/session": () => apiError(401, "authentication_required") });
+    expect(visible("login-view")).toBe(true);
+    expect(visible("admin-view")).toBe(false);
+    expect(visible("console-navigation")).toBe(false);
+    expect(paths(calls)).toEqual(["GET /auth/session"]);
+    expect(document.querySelector('#login-view a')!.getAttribute("href")).toBe("/auth/login?return_to=%2Fconsole%2F");
+  });
+
+  it("asks an authenticated but unlinked identity for an invitation", async () => {
+    await boot({ ...signedIn, "GET /v1/services": () => apiError(401, "authentication_required") });
+    expect(visible("access-view")).toBe(true);
+    expect(visible("admin-view")).toBe(false);
+    expect(visible("account-actions")).toBe(true);
+  });
+
+  it("moves a newly linked member straight to Deployments after accepting an invitation, not to the old dead end", async () => {
+    // Found in a real browser: the legacy accept handler used to call the
+    // administrator loader, which 403s for members and showed "for administrators".
+    let linked = false;
+    const calls = await boot({
+      ...member,
+      "GET /v1/services": () => (linked ? services : apiError(401, "authentication_required")),
+      "POST /v1/invitations/accept": () => {
+        linked = true;
+        return {};
+      },
+    });
+    expect(visible("access-view")).toBe(true);
+    (document.getElementById("acceptance-token") as HTMLTextAreaElement).value = "test-token";
+    document.getElementById("accept-form")!.dispatchEvent(new Event("submit", { cancelable: true }));
+    await settle(20);
+    expect(visible("access-view")).toBe(false);
+    expect(visible("member-view")).toBe(false);
+    expect(visible("admin-view")).toBe(true);
+    expect(navLabels()).toEqual(["Deployments"]);
+    expect(activePage()).toBe("deployments");
+    expect(document.getElementById("role-badge")!.textContent).toBe("Member");
+    expect(document.querySelectorAll("#deployments-root tbody tr")).toHaveLength(1);
+    const notice = document.getElementById("notice")!;
+    expect(notice.textContent).toContain("Invitation accepted");
+    expect(notice.className).toContain("notice-success");
+    expect(paths(calls)).not.toContain("GET /v1/invitations");
+  });
+
+  it("reports a server failure during sign-in check instead of a blank page", async () => {
+    await boot({ "GET /auth/session": () => apiError(500, "internal_error") });
+    const notice = document.getElementById("notice")!;
+    expect(notice.hidden).toBe(false);
+    expect(notice.className).toContain("notice-error");
+    expect(notice.textContent).toContain("could not complete the request");
+    // Only the fixed, validated error code is shown; never a response body.
+    expect(notice.textContent).toContain("500, internal_error");
+  });
+
+  describe("member", () => {
+    it("gets a working Deployments view, not the old dead end", async () => {
+      const calls = await boot(member);
+      expect(visible("admin-view")).toBe(true);
+      expect(visible("member-view")).toBe(false);
+      expect(navLabels()).toEqual(["Deployments"]);
+      expect(activePage()).toBe("deployments");
+      expect(document.getElementById("workspace-title")!.textContent).toBe("Deployments");
+      expect(document.getElementById("role-badge")!.textContent).toBe("Member");
+      expect(document.querySelectorAll("#deployments-root tbody tr")).toHaveLength(1);
+      expect(window.location.hash).toBe("");
+      expect(paths(calls)).toContain("GET /v1/deployment-observations");
+    });
+
+    it("never calls administrator-only endpoints beyond the single role probe", async () => {
+      const calls = await boot(member);
+      const adminOnly = ["/v1/invitations", "/v1/teams", "/v1/projects", "/v1/environments"];
+      for (const path of adminOnly) expect(paths(calls)).not.toContain(`GET ${path}`);
+      expect(paths(calls).filter((p) => p === "GET /v1/users")).toHaveLength(1);
+    });
+
+    it("cannot reach administrator pages by editing the address", async () => {
+      window.location.hash = "#/organization";
+      await boot(member);
+      expect(activePage()).toBe("deployments");
+      expect(document.querySelectorAll("#deployments-root tbody tr")).toHaveLength(1);
+    });
+
+    it("opens a deployment from a shared link", async () => {
+      window.location.hash = "#/deployments/obs_example";
+      const calls = await boot(member);
+      expect(paths(calls)).toContain("GET /v1/deployment-observations/obs_example");
+      expect(document.querySelectorAll("#deployments-root [data-evidence]")).toHaveLength(4);
+    });
+
+    it("moves between list and detail with the address bar", async () => {
+      await boot(member);
+      const link = document.querySelector<HTMLAnchorElement>("#deployments-root tbody a")!;
+      expect(link.getAttribute("href")).toBe("#/deployments/obs_example");
+      window.location.hash = "#/deployments/obs_example";
+      await settle(10);
+      expect(document.querySelector("#deployments-root .detail-header")).not.toBeNull();
+      window.location.hash = "#/deployments";
+      await settle(10);
+      expect(document.querySelector("#deployments-root .filter-form")).not.toBeNull();
+    });
+
+    it("keeps the filter state in the address and re-queries", async () => {
+      const calls = await boot(member);
+      window.location.hash = "#/deployments?state=failed";
+      await settle(10);
+      expect(calls.filter((c) => c.url.pathname === "/v1/deployment-observations").at(-1)!.url.searchParams.get("state")).toBe("failed");
+    });
+  });
+
+  describe("administrator", () => {
+    it("keeps the existing administration pages and adds Deployments", async () => {
+      const calls = await boot(admin);
+      expect(navLabels()).toEqual(["Overview", "Deployments", "Catalog", "Delivery", "Organization & access"]);
+      expect(activePage()).toBe("overview");
+      expect(document.getElementById("role-badge")!.textContent).toBe("Administrator");
+      for (const path of ["/v1/users", "/v1/invitations", "/v1/teams", "/v1/projects", "/v1/services", "/v1/environments"]) expect(paths(calls)).toContain(`GET ${path}`);
+    });
+
+    it("switches pages from the navigation and reflects it in the address", async () => {
+      await boot(admin);
+      const click = (label: string) => [...document.querySelectorAll<HTMLElement>("#console-navigation .nav-item")].find((b) => b.textContent === label)!.click();
+      click("Deployments");
+      await settle(10);
+      expect(window.location.hash).toBe("#/deployments");
+      expect(activePage()).toBe("deployments");
+      expect(document.querySelectorAll("#deployments-root tbody tr")).toHaveLength(1);
+      click("Catalog");
+      await settle(10);
+      expect(window.location.hash).toBe("#/catalog");
+      expect(activePage()).toBe("catalog");
+      expect(document.getElementById("workspace-title")!.textContent).toBe("Catalog");
+    });
+
+    it("returns to the list when Deployments is chosen while viewing a deployment", async () => {
+      window.location.hash = "#/deployments/obs_example";
+      await boot(admin);
+      expect(document.querySelector("#deployments-root .detail-header")).not.toBeNull();
+      [...document.querySelectorAll<HTMLElement>("#console-navigation .nav-item")].find((b) => b.textContent === "Deployments")!.click();
+      await settle(10);
+      expect(window.location.hash).toBe("#/deployments");
+      expect(document.querySelector("#deployments-root .filter-form")).not.toBeNull();
+    });
+
+    it("shows environment names to administrators", async () => {
+      window.location.hash = "#/deployments";
+      await boot(admin);
+      expect(document.querySelector("#deployments-root tbody")!.textContent).toContain("Development");
+    });
+
+    it("still shows deployments if environment names cannot be loaded", async () => {
+      window.location.hash = "#/deployments";
+      await boot({ ...admin, "GET /v1/environments": () => apiError(500, "internal_error") });
+      expect(document.querySelector("#deployments-root tbody")!.textContent).toContain("env_dev");
+    });
+  });
+
+  it("detaches its listeners when stopped", async () => {
+    const calls = await boot(member);
+    stop();
+    const before = calls.length;
+    window.location.hash = "#/deployments?state=failed";
+    await settle(10);
+    expect(calls.length).toBe(before);
+  });
+});
