@@ -6,7 +6,9 @@ umask 077
 cd "$(dirname "$0")/../../.."
 repo="$PWD"
 mode="${1:-kind}"
-case "$mode" in kind|k3s) ;; *) echo "usage: $0 [kind|k3s]" >&2; exit 64 ;; esac
+rc_rehearsal=false
+if [[ "$mode" == k3s-rc ]]; then mode=k3s; rc_rehearsal=true; fi
+case "$mode" in kind|k3s) ;; *) echo "usage: $0 [kind|k3s|k3s-rc]" >&2; exit 64 ;; esac
 [[ $# -le 1 ]]
 
 work="$(mktemp -d)"
@@ -17,6 +19,7 @@ k3s_image="docker.io/rancher/k3s:v1.35.3-k3s1"
 namespace=launchpad-evaluation
 platform_image="docker.io/library/lp-kube-platform:$cluster"
 stub_image="docker.io/library/lp-kube-stub:$cluster"
+upgrade_image="docker.io/library/lp-kube-upgrade:$cluster"
 node_image="kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5"
 postgres_image="docker.io/library/postgres:17-alpine"
 export KUBECONFIG="$work/kubeconfig"
@@ -54,7 +57,7 @@ finish() {
       k3d cluster delete "$cluster" || rc=1
     fi
   fi
-  for image in "$platform_image" "$stub_image"; do
+  for image in "$platform_image" "$stub_image" "$upgrade_image"; do
     if "$engine" image inspect "$image" >/dev/null 2>&1; then
       "$engine" rmi "$image" >/dev/null 2>&1 || rc=1
     fi
@@ -181,6 +184,77 @@ images:
     newTag: $cluster
 YAML
 
+if [[ "$rc_rehearsal" == true ]]; then
+  # Test-only private CA and verified PostgreSQL TLS; both serve and bootstrap
+  # receive the same read-only CA mount. Keys never enter tracked files.
+  openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj /CN=rc-db-ca \
+    -keyout "$work/ca.key" -out "$work/ca.crt" >/dev/null 2>&1
+  openssl req -newkey rsa:2048 -nodes -subj /CN=launchpad-evaluation-postgres \
+    -keyout "$work/db.key" -out "$work/db.csr" >/dev/null 2>&1
+  printf 'subjectAltName=DNS:launchpad-evaluation-postgres\nextendedKeyUsage=serverAuth\n' >"$work/db.ext"
+  openssl x509 -req -in "$work/db.csr" -CA "$work/ca.crt" -CAkey "$work/ca.key" \
+    -CAcreateserial -days 2 -extfile "$work/db.ext" -out "$work/db.crt" >/dev/null 2>&1
+  "${kn[@]}" create secret generic rc-postgres-tls --from-file=tls.crt="$work/db.crt" --from-file=tls.key="$work/db.key"
+  "${kn[@]}" create configmap rc-db-ca --from-file=ca.crt="$work/ca.crt"
+  cat >>"$work/manifests/smoke/kustomization.yaml" <<'YAML'
+  - target:
+      kind: Deployment
+      name: launchpad-evaluation-postgres
+    patch: |-
+      - op: add
+        path: /spec/template/spec/volumes/-
+        value:
+          name: db-tls
+          secret:
+            secretName: rc-postgres-tls
+            defaultMode: 0440
+      - op: add
+        path: /spec/template/spec/containers/0/volumeMounts/-
+        value:
+          name: db-tls
+          mountPath: /tls
+          readOnly: true
+      - op: add
+        path: /spec/template/spec/containers/0/args
+        value: ["postgres", "-c", "ssl=on", "-c", "ssl_cert_file=/tls/tls.crt", "-c", "ssl_key_file=/tls/tls.key"]
+  - target:
+      kind: Deployment
+      name: launchpad
+    patch: |-
+      - op: add
+        path: /spec/template/spec/volumes/-
+        value:
+          name: db-ca
+          configMap:
+            name: rc-db-ca
+      - op: add
+        path: /spec/template/spec/containers/0/volumeMounts/-
+        value:
+          name: db-ca
+          mountPath: /db-ca
+          readOnly: true
+YAML
+  cat >>"$work/manifests/bootstrap-smoke/kustomization.yaml" <<'YAML'
+patches:
+  - target:
+      kind: Job
+      name: launchpad-bootstrap
+    patch: |-
+      - op: add
+        path: /spec/template/spec/volumes
+        value:
+          - name: db-ca
+            configMap:
+              name: rc-db-ca
+      - op: add
+        path: /spec/template/spec/containers/0/volumeMounts
+        value:
+          - name: db-ca
+            mountPath: /db-ca
+            readOnly: true
+YAML
+fi
+
 # Random loopback port for the test-only browser configuration and forwarding.
 port="$(python3 - <<'PY'
 import socket
@@ -191,6 +265,8 @@ PY
 )"
 base="http://127.0.0.1:$port"
 pw="$(openssl rand -hex 32)"
+db_tls="sslmode=disable"
+if [[ "$rc_rehearsal" == true ]]; then db_tls="sslmode=verify-full&sslrootcert=/db-ca/ca.crt"; fi
 cat >"$work/config.env" <<ENV
 LAUNCHPAD_ORGANIZATION_ID=smoke
 LAUNCHPAD_ORGANIZATION_SLUG=smoke
@@ -205,7 +281,7 @@ WORKOS_LOGOUT_REDIRECT_URI=$base/
 LAUNCHPAD_BROWSER_ORIGIN=$base
 ENV
 cat >"$work/secret.env" <<ENV
-LAUNCHPAD_DATABASE_URL=postgres://launchpad:$pw@launchpad-evaluation-postgres:5432/launchpad?sslmode=disable
+LAUNCHPAD_DATABASE_URL=postgres://launchpad:$pw@launchpad-evaluation-postgres:5432/launchpad?$db_tls
 WORKOS_COOKIE_PASSWORD=$(openssl rand -hex 32)
 ENV
 printf 'POSTGRES_PASSWORD=%s\n' "$pw" >"$work/postgres.env"
@@ -318,6 +394,28 @@ fi
 admin="$("${kn[@]}" exec deployment/launchpad -c idp-stub -- /launchpad-helper get 'http://127.0.0.1:9000/mint?sub=smoke-admin')"
 (cd platform && CGO_ENABLED=0 go build -trimpath -o "$work/launchpad-report" ./cmd/launchpad-report)
 LAUNCHPAD_SMOKE_ADMIN_TOKEN="$admin" python3 packaging/platform/scripts/reporting-evaluation.py --url "$base" --reporter "$work/launchpad-report"
+if [[ "$rc_rehearsal" == true ]]; then
+  echo "== exercise an externally executed HTTP workload and machine audit history"
+  LAUNCHPAD_SMOKE_ADMIN_TOKEN="$admin" python3 packaging/kubernetes/scripts/rc-delivery.py \
+    --url "$base" --reporter "$work/launchpad-report" --context "$context" --work "$work" --revision "$(git rev-parse HEAD)"
+  dbexec=("${kn[@]}" exec deployment/launchpad-evaluation-postgres --)
+  [[ "$("${dbexec[@]}" psql -U launchpad -d launchpad -At -c "SELECT count(*) FROM pg_stat_ssl WHERE ssl")" -gt 0 ]]
+  echo "== rehearse PostgreSQL backup, verified fresh database restore and audit preservation"
+  "${dbexec[@]}" pg_dump -U launchpad -d launchpad -Fc >"$work/rc.dump"
+  sha256sum "$work/rc.dump" >"$work/rc.dump.sha256"
+  sha256sum -c "$work/rc.dump.sha256" >/dev/null
+  "${kn[@]}" exec -i deployment/launchpad-evaluation-postgres -- pg_restore --list <"$work/rc.dump" >"$work/rc.dump.list"
+  grep -q 'TABLE DATA.*audit_events' "$work/rc.dump.list"
+  "${dbexec[@]}" createdb -U launchpad rc_restored
+  "${kn[@]}" exec -i deployment/launchpad-evaluation-postgres -- pg_restore -U launchpad -d rc_restored --exit-on-error <"$work/rc.dump"
+  query='SELECT (SELECT count(*) FROM organizations), (SELECT count(*) FROM releases), (SELECT count(*) FROM deployment_observations), (SELECT count(*) FROM deployment_observation_events), (SELECT count(*) FROM audit_events), (SELECT count(*) FROM schema_migrations)'
+  original="$("${dbexec[@]}" psql -U launchpad -d launchpad -At -c "$query")"
+  restored="$("${dbexec[@]}" psql -U launchpad -d rc_restored -At -c "$query")"
+  [[ "$original" == "$restored" ]]
+  ledger_count="$("${dbexec[@]}" psql -U launchpad -d launchpad -At -c "SELECT count(*) FROM schema_migrations")"
+  [[ "$ledger_count" == "$(find platform/storage/postgres/migrations -name '*.sql' | wc -l | tr -d '[:space:]')" ]]
+  echo "PASS: PostgreSQL verified TLS, backup checksum, fresh restore, ledger and history counts"
+fi
 if [[ "$mode" == k3s ]]; then
   echo "== verify database outage, persisted data and API shutdown/restart"
   db_pod="$("${kn[@]}" get pod -l app.kubernetes.io/name=launchpad-evaluation-postgres -o jsonpath='{.items[0].metadata.name}')"
@@ -363,5 +461,42 @@ if [[ "$mode" == k3s ]]; then
   wait "$shutdown_pid"
   [[ -s "$work/shutdown-marker" ]]
   echo "PASS: K3s NetworkPolicy, persistent PostgreSQL recovery and bounded platform shutdown"
+  if [[ "$rc_rehearsal" == true ]]; then
+    # Restart the same reviewed image against the persisted schema (not a
+    # cross-version upgrade); recheck history and the unchanged ledger.
+    kill "$pf_pid" 2>/dev/null || true
+    wait "$pf_pid" 2>/dev/null || true
+    pf_pid=""
+    "${kn[@]}" scale deployment/launchpad --replicas=1
+    "${kn[@]}" rollout status deployment/launchpad --timeout=180s
+    "${kn[@]}" port-forward --address 127.0.0.1 service/launchpad "$port:8080" >"$work/forward.log" 2>&1 &
+    pf_pid=$!
+    for ((attempt=0; attempt<30; attempt++)); do
+      if [[ "$(curl -fsS --max-time 2 "$base/ready" 2>/dev/null || true)" == '{"ready":true}' ]]; then break; fi
+      sleep 1
+    done
+    [[ "$(curl -fsS --max-time 3 "$base/ready")" == '{"ready":true}' ]]
+    [[ "$ledger_count" == "$("${dbexec[@]}" psql -U launchpad -d launchpad -At -c "SELECT count(*) FROM schema_migrations")" ]]
+    [[ "$original" == "$("${dbexec[@]}" psql -U launchpad -d launchpad -At -c "$query")" ]]
+    echo "PASS: same-image platform restart preserves migrations and delivery history"
+    echo "== rehearse reviewed image replacement with explicit v0.1.0 version metadata"
+    revision="$(git rev-parse HEAD)"
+    "$engine" build -f "$repo/packaging/platform/Dockerfile" --target platform \
+      --build-arg LAUNCHPAD_VERSION=v0.1.0 --build-arg LAUNCHPAD_REVISION="$revision" \
+      -t "$upgrade_image" "$repo" >/dev/null
+    "$engine" save -o "$work/upgrade.tar" "$upgrade_image"
+    k3d image import --mode direct --cluster "$cluster" "$work/upgrade.tar"
+    # No overlapping platform instances; change both native sidecar and API.
+    pod="$("${kn[@]}" get pod -l app.kubernetes.io/name=launchpad,app.kubernetes.io/component=platform -o jsonpath='{.items[0].metadata.name}')"
+    "${kn[@]}" scale deployment/launchpad --replicas=0
+    "${kn[@]}" wait --for=delete "pod/$pod" --timeout=45s
+    "${kn[@]}" set image deployment/launchpad "edge=$upgrade_image" "platform=$upgrade_image"
+    "${kn[@]}" scale deployment/launchpad --replicas=1
+    "${kn[@]}" rollout status deployment/launchpad --timeout=180s
+    version_json="$("${kn[@]}" exec deployment/launchpad -c platform -- /launchpad-platform version)"
+    python3 -c 'import json,sys; v=json.load(sys.stdin); assert v["version"]=="v0.1.0" and v["revision"]==sys.argv[1]' "$revision" <<<"$version_json"
+    [[ "$original" == "$("${dbexec[@]}" psql -U launchpad -d launchpad -At -c "$query")" ]]
+    echo "PASS: reviewed image replacement and version metadata preserve all history"
+  fi
 fi
 echo "PASS: Kubernetes restricted Pod admission, probes, bootstrap, typed release, synthetic reports, metrics isolation and worker disabled"

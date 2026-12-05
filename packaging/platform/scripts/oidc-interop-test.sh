@@ -159,7 +159,20 @@ for _ in $(seq 1 90); do
   sleep 2
 done
 [[ "$ready" == true ]] || { "${compose[@]}" logs keycloak >>"$log" 2>&1; die "Keycloak did not become ready"; }
-"${compose[@]}" up -d --wait platform >>"$log" 2>&1
+# Keycloak shares edge's namespace. Its discovery may take longer than
+# the relay's health start period, so Compose --wait can reject an already
+# unhealthy edge before the platform has a chance to recover it.
+"${compose[@]}" up -d platform >>"$log" 2>&1
+ready=false
+for _ in $(seq 1 90); do
+  if [[ "$(curl -fsS --max-time 3 "$base/ready" 2>/dev/null || true)" == '{"ready":true}' ]] &&
+      [[ "$(curl -fsS --max-time 3 "$base/health" 2>/dev/null || true)" == '{"ok":true}' ]]; then
+    ready=true
+    break
+  fi
+  sleep 2
+done
+[[ "$ready" == true ]] || die "platform did not become ready"
 
 echo "== provider facts"
 check "Keycloak discovery issuer equals the configured issuer" bash -c '[[ "$(grep -o "\"issuer\":\"[^\"]*\"" "$1" | head -1)" == "\"issuer\":\"$2\"" ]]' _ "$work/discovery.json" "$issuer"

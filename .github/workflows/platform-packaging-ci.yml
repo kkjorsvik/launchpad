@@ -9,6 +9,7 @@ on:
   pull_request:
     branches: [main]
     paths:
+      - ".dockerignore"
       - "packaging/platform/**"
       - "packaging/kubernetes/**"
       - "examples/reporting/**"
@@ -19,6 +20,7 @@ on:
   push:
     branches: [main]
     paths:
+      - ".dockerignore"
       - "packaging/platform/**"
       - "packaging/kubernetes/**"
       - "examples/reporting/**"
@@ -77,6 +79,9 @@ jobs:
           bash -n scripts/backup.sh scripts/restore.sh scripts/smoke-test.sh
           shellcheck -S warning scripts/backup.sh scripts/restore.sh scripts/smoke-test.sh
 
+      - name: Check client and Dockerfile-specific build allowlists agree
+        run: cmp .dockerignore packaging/platform/Dockerfile.dockerignore
+
       - name: Validate Compose configuration
         working-directory: packaging/platform
         run: |
@@ -96,6 +101,10 @@ jobs:
         working-directory: packaging/platform
         timeout-minutes: 15
         run: ./scripts/smoke-test.sh
+
+      - name: Rehearse generic OIDC login against disposable Keycloak
+        timeout-minutes: 10
+        run: ./packaging/platform/scripts/oidc-interop-test.sh
 
       - name: Remove any leftover smoke resources
         if: always()
@@ -160,4 +169,9 @@ jobs:
       - name: Disposable Kubernetes evaluation
         env:
           KIND_EXPERIMENTAL_PROVIDER: docker
-        run: ./packaging/kubernetes/scripts/smoke-test.sh ${{ matrix.mode }}
+        run: |
+          if [[ "${{ matrix.mode }}" == k3s ]]; then
+            ./packaging/kubernetes/scripts/smoke-test.sh k3s-rc
+          else
+            ./packaging/kubernetes/scripts/smoke-test.sh kind
+          fi

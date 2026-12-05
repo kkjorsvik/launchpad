@@ -1,8 +1,13 @@
 # Launchpad
 
-An open-source developer delivery platform focused on
-automating software builds, infrastructure provisioning,
-deployments, verification, and recovery.
+An open-source developer delivery platform. The v0.1 control plane
+records immutable release metadata and observes externally executed
+deployments. Existing CI/CD systems retain responsibility for builds,
+artifact publishing, deployment, verification and recovery.
+
+**Launchpad-controlled cloud execution is disabled.** The repository also
+contains separately scoped, legacy delivery tooling and Terraform examples;
+these are not execution capabilities of the Go control plane.
 
 ## Local service catalog
 
@@ -17,30 +22,39 @@ output. Live status is explicitly not checked; ownership is not authorization.
 
 ## Platform core (Go)
 
-The Go platform backend now includes OIDC bearer-token verification, a
-PostgreSQL-backed repository, user/team/membership administration, environment
-grant administration, deployment requests and approvals, and the deny-by-default
-domain authorization evaluator. A local validation-only worker can claim a job
-and record that cloud execution is disabled. The local executable binds only to
-loopback; the platform worker does not create AWS resources. From the repository
-root:
+The Go control plane provides an embedded web console, PostgreSQL-backed
+organization/service catalog, WorkOS and generic OIDC authentication,
+provider connections, trusted destination bindings, immutable typed releases,
+scoped machine identities and revocable credentials, and append-only external
+deployment observation history. OCI images and static-site bundles are
+supported. Reported outcomes are not independently verified or authorized
+deployments. The validation-only worker does not execute deployments.
+
+- [First installation and onboarding](docs/first-installation.md)
+- [Operator K3s installation](docs/operator-k3s-installation.md)
+- [Docker Compose installation](packaging/platform/README.md)
+- [Kubernetes packaging](packaging/kubernetes/README.md)
+- [Reporting CLI distribution and checksums](packaging/release/README.md)
+- [CI/CD reporting examples](examples/reporting/README.md)
+- [Operational readiness and recovery](docs/operational-readiness.md)
+
+From the repository root, build the local binaries:
 
 ```sh
 cd platform
 go build ./...
 ```
 
-See the [platform backend guide](platform/README.md) for local setup and the
-[platform data model](docs/platform-data-model.md) for entity relationships.
-
-The existing read API contract is described in the [Go API guide](docs/go-api.md).
+See the [platform backend guide](platform/README.md), [Go API guide](docs/go-api.md)
+and [platform data model](docs/platform-data-model.md). Kubernetes and Compose
+packaging run a single control-plane instance; neither enables cloud execution.
 
 ## Goals
 
 - Reduce repetitive developer and operational tasks
 - Standardize CI/CD across multiple services
-- Automate infrastructure provisioning with Terraform
-- Provide safe, repeatable application deployments
+- Document reproducible infrastructure (external to the control plane)
+- Record and correlate independently executed application deployments
 - Detect deployment failures and support recovery
 - Measure improvements in software delivery
 
@@ -52,11 +66,16 @@ The existing read API contract is described in the [Go API guide](docs/go-api.md
 - Docker
 - Terraform
 - AWS
-- Kubernetes (future phase)
+- Kubernetes (single-instance installation packaging)
 
 ## Project Status
 
-Milestone 1 foundation complete. Milestone 2: tested Terraform infrastructure modules.
+v0.1 release-candidate validation is in progress. The platform is intended for
+single-instance observed-mode installations, not production HA or managed
+execution. The [release candidate assessment](docs/v0.1-release-candidate.md)
+records validation evidence and outstanding work.
+
+The separately maintained Terraform examples remain validation-only in CI.
 
 Start with the [private ECR module](infra/modules/ecr/README.md).
 Validation and mocked tests run without AWS credentials or cloud deployment.

@@ -1,0 +1,15 @@
+# Allow-list build context: only the Go module and the packaging helpers.
+*
+!platform
+!packaging/platform/helper
+!packaging/platform/smoke/idp-stub
+# Never send local secrets or test code into the build.
+**/.env
+**/.env.*
+**/*.pem
+**/*.key
+**/*_test.go
+platform/scripts
+
+platform/build
+platform/dist
