@@ -1,0 +1,24 @@
+{
+  "name": "launchpad-console",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Source of the Launchpad web console. The build emits the three files embedded by the Go control plane.",
+  "type": "module",
+  "engines": {
+    "node": "^22.12.0 || ^24.0.0"
+  },
+  "scripts": {
+    "build": "node build.mjs",
+    "build:check": "node build.mjs --check",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "check": "npm run typecheck && npm run test && npm run build:check"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2",
+    "jsdom": "31.0.1",
+    "typescript": "6.0.3",
+    "vitest": "5.1.2"
+  }
+}

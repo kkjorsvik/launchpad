@@ -1,0 +1,517 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#f4f6f8">
+    <title>Launchpad · Platform console</title>
+    <link rel="stylesheet" href="/console/styles.css">
+    <script src="/console/app.js" defer></script>
+  </head>
+  <body>
+    <header class="topbar">
+      <a class="brand" href="/console/" aria-label="Launchpad console home">
+        <span class="brand-mark" aria-hidden="true">L</span>
+        <span>Launchpad</span>
+        <span class="brand-divider" aria-hidden="true"></span>
+        <span class="brand-context">Platform</span>
+      </a>
+      <div id="account-actions" class="account-actions" hidden>
+        <span class="signed-in"><span class="status-dot"></span> Signed in</span>
+        <span id="role-badge" class="pill pill-muted" hidden></span>
+        <button id="sign-out" class="button button-quiet" type="button">Sign out</button>
+      </div>
+    </header>
+
+    <main class="page-shell">
+      <div class="page-heading">
+        <div>
+          <p class="eyebrow">Control plane</p>
+          <h1 id="workspace-title">Overview</h1>
+          <p id="workspace-subtitle" class="subtitle">Your organization, services, and delivery activity at a glance.</p>
+        </div>
+      </div>
+
+      <div id="notice" class="notice" role="status" aria-live="polite" hidden></div>
+      <nav id="console-navigation" class="console-navigation" aria-label="Workspace sections" hidden>
+        <button class="nav-item is-active" type="button" aria-current="page" data-page="overview" data-legacy-page>Overview</button>
+        <button class="nav-item" type="button" data-page="deployments">Deployments</button>
+        <button class="nav-item" type="button" data-page="catalog" data-legacy-page>Catalog</button>
+        <button class="nav-item" type="button" data-page="delivery" data-legacy-page>Delivery</button>
+        <button class="nav-item" type="button" data-page="organization" data-legacy-page>Organization & access</button>
+      </nav>
+
+      <section id="login-view" class="panel welcome-panel" hidden>
+        <div class="welcome-icon" aria-hidden="true">↗</div>
+        <div>
+          <p class="eyebrow">Welcome to Launchpad</p>
+          <h2>Sign in to your workspace</h2>
+          <p class="muted">Sign in with your organization’s identity provider to continue.</p>
+          <a class="button button-primary" href="/auth/login?return_to=%2Fconsole%2F">Sign in</a>
+        </div>
+      </section>
+
+      <section id="access-view" class="panel access-panel" hidden>
+        <div class="panel-heading">
+          <div>
+            <p class="eyebrow">Workspace access</p>
+            <h2 id="access-title">Accept an invitation</h2>
+          </div>
+          <span class="pill pill-muted">Signed in</span>
+        </div>
+        <p id="access-description" class="muted">Your identity is verified, but it is not linked to a Launchpad organization yet. Paste the invitation token you received to join.</p>
+        <form id="accept-form" class="stack-form">
+          <label for="acceptance-token">Invitation token</label>
+          <textarea id="acceptance-token" name="token" rows="3" autocomplete="off" required></textarea>
+          <div class="form-actions">
+            <button class="button button-primary" type="submit">Accept invitation</button>
+          </div>
+        </form>
+      </section>
+
+      <section id="member-view" class="panel access-panel" hidden>
+        <div class="panel-heading">
+          <div>
+            <p class="eyebrow">Workspace access</p>
+            <h2>You’re part of Launchpad</h2>
+          </div>
+          <span class="pill pill-active">Member</span>
+        </div>
+        <p class="muted">Your account is active. This first version of the console is for organization administrators; ask an administrator if you need a role change.</p>
+      </section>
+
+      <section id="admin-view" hidden>
+        <section id="deployments-page" class="panel section-panel" data-console-page="deployments">
+          <div id="deployments-root"></div>
+        </section>
+
+        <div class="summary-grid" data-console-page="overview">
+          <article class="summary-card">
+            <p class="summary-label">People</p>
+            <p id="people-count" class="summary-value">—</p>
+            <p class="summary-detail">Organization members</p>
+          </article>
+          <article class="summary-card">
+            <p class="summary-label">Invitations</p>
+            <p id="invitation-count" class="summary-value">—</p>
+            <p class="summary-detail">Pending invitations</p>
+          </article>
+          <article class="summary-card">
+            <p class="summary-label">Teams</p>
+            <p id="team-count" class="summary-value">—</p>
+            <p class="summary-detail">Organization teams</p>
+          </article>
+          <article class="summary-card">
+            <p class="summary-label">Projects</p>
+            <p id="project-count" class="summary-value">—</p>
+            <p class="summary-detail">Catalog projects</p>
+          </article>
+          <article class="summary-card">
+            <p class="summary-label">Environments</p>
+            <p id="environment-count" class="summary-value">—</p>
+            <p class="summary-detail">Deployment targets</p>
+          </article>
+        </div>
+        <div class="overview-links" data-console-page="overview">
+          <button class="panel overview-link" type="button" data-open-page="catalog"><span class="overview-link-icon">▦</span><span><strong>Catalog</strong><small>Register services and group them into projects.</small></span><span aria-hidden="true">→</span></button>
+          <button class="panel overview-link" type="button" data-open-page="delivery"><span class="overview-link-icon">⇧</span><span><strong>Delivery</strong><small>Manage releases, deployments, environments, and permissions.</small></span><span aria-hidden="true">→</span></button>
+          <button class="panel overview-link" type="button" data-open-page="organization"><span class="overview-link-icon">◉</span><span><strong>Organization & access</strong><small>Manage teams, members, roles, and invitations.</small></span><span aria-hidden="true">→</span></button>
+        </div>
+
+        <section class="panel section-panel" data-console-page="organization">
+          <div class="panel-heading">
+            <div>
+              <p class="eyebrow">Access</p>
+              <h2>Invite someone</h2>
+            </div>
+          </div>
+          <p class="muted">Create a seven-day invitation. Launchpad does not send email yet, so copy the one-time token and deliver it privately.</p>
+          <form id="invite-form" class="invite-form">
+            <div class="field field-email">
+              <label for="invite-email">Email address</label>
+              <input id="invite-email" name="email" type="email" autocomplete="email" maxlength="320" placeholder="name@example.com" required>
+            </div>
+            <div class="field field-role">
+              <label for="invite-role">Organization role</label>
+              <select id="invite-role" name="organization_role">
+                <option value="member">Member</option>
+                <option value="admin">Administrator</option>
+              </select>
+            </div>
+            <button class="button button-primary invite-submit" type="submit">Create invitation</button>
+          </form>
+          <div id="token-result" class="token-result" hidden>
+            <div class="token-heading">
+              <div>
+                <h3>Invitation token</h3>
+                <p>This token is shown once. Anyone with it can accept this invitation.</p>
+              </div>
+              <button id="copy-token" class="button button-secondary" type="button">Copy token</button>
+            </div>
+            <textarea id="created-token" rows="3" readonly aria-label="One-time invitation token"></textarea>
+            <p id="copy-status" class="copy-status" aria-live="polite"></p>
+          </div>
+        </section>
+
+        <section class="panel section-panel" data-console-page="organization">
+          <div class="panel-heading">
+            <div>
+              <p class="eyebrow">Organization & access</p>
+              <h2>Teams</h2>
+            </div>
+          </div>
+          <p class="muted">Create teams and manage who can own, develop, or view team resources. Every team should have at least one active owner.</p>
+          <form id="team-form" class="team-form">
+            <div class="field">
+              <label for="team-name">Team name</label>
+              <input id="team-name" name="name" maxlength="120" placeholder="Platform Engineering" required>
+            </div>
+            <div class="field">
+              <label for="team-slug">Team slug</label>
+              <input id="team-slug" name="slug" maxlength="63" pattern="[a-z0-9]([a-z0-9-]*[a-z0-9])?" placeholder="platform-engineering" required>
+            </div>
+            <button class="button button-primary" type="submit">Create team</button>
+          </form>
+          <div class="table-wrap team-table">
+            <table>
+              <thead><tr><th>Name</th><th>Slug</th><th></th></tr></thead>
+              <tbody id="team-rows"></tbody>
+            </table>
+          </div>
+          <p id="teams-empty" class="empty-state" hidden>No teams yet. Create a team to organize service ownership and access.</p>
+        </section>
+
+        <section id="team-detail" class="panel section-panel" data-console-page="organization" hidden>
+          <div class="panel-heading">
+            <div>
+              <p class="eyebrow">Team membership</p>
+              <h2 id="selected-team-name">Team</h2>
+            </div>
+            <button id="close-team-detail" class="button button-quiet" type="button">Close</button>
+          </div>
+          <p class="muted">Organization administrators can manage team membership here. Every team must retain at least one active owner.</p>
+          <form id="team-member-form" class="team-member-form">
+            <div class="field field-member">
+              <label for="team-member-user">Organization member</label>
+              <select id="team-member-user" required></select>
+            </div>
+            <div class="field field-role">
+              <label for="team-member-role">Team role</label>
+              <select id="team-member-role">
+                <option value="developer">Developer</option>
+                <option value="viewer">Viewer</option>
+                <option value="owner">Owner</option>
+              </select>
+            </div>
+            <button class="button button-primary" type="submit">Add to team</button>
+          </form>
+          <div class="table-wrap team-table">
+            <table>
+              <thead><tr><th>Person</th><th>Account</th><th>Team role</th><th>Membership</th><th></th></tr></thead>
+              <tbody id="team-member-rows"></tbody>
+            </table>
+          </div>
+          <p id="team-members-empty" class="empty-state" hidden>No members yet. Add an active organization member and assign an owner.</p>
+        </section>
+
+        <section class="panel section-panel" data-console-page="catalog">
+          <div class="panel-heading">
+            <div>
+              <p class="eyebrow">Catalog</p>
+              <h2>Projects</h2>
+            </div>
+          </div>
+          <p class="muted">Projects group related services for discovery. Team membership continues to control who can view and manage each service.</p>
+          <form id="project-form" class="team-form">
+            <div class="field">
+              <label for="project-name">Project name</label>
+              <input id="project-name" name="name" maxlength="120" placeholder="Developer Platform" required>
+            </div>
+            <div class="field">
+              <label for="project-slug">Project slug</label>
+              <input id="project-slug" name="slug" maxlength="63" pattern="[a-z0-9]([a-z0-9-]*[a-z0-9])?" placeholder="developer-platform" required>
+            </div>
+            <button class="button button-primary" type="submit">Create project</button>
+          </form>
+          <div class="table-wrap team-table">
+            <table>
+              <thead><tr><th>Name</th><th>Slug</th></tr></thead>
+              <tbody id="project-rows"></tbody>
+            </table>
+          </div>
+          <p id="projects-empty" class="empty-state" hidden>No projects yet. Create one to group related services.</p>
+        </section>
+
+        <section class="panel section-panel" data-console-page="catalog">
+          <div class="panel-heading">
+            <div>
+              <p class="eyebrow">Catalog</p>
+              <h2>Services</h2>
+            </div>
+          </div>
+          <p class="muted">Register a service and assign it to an owning team. A project and one or more allowed environments are optional. These bindings are metadata only; they do not grant deployment access or deploy anything.</p>
+          <form id="service-form" class="invite-form">
+            <div class="field">
+              <label for="service-name">Service name</label>
+              <input id="service-name" name="name" maxlength="120" placeholder="Platform API" required>
+            </div>
+            <div class="field">
+              <label for="service-slug">Service slug</label>
+              <input id="service-slug" name="slug" maxlength="63" pattern="[a-z0-9]([a-z0-9-]*[a-z0-9])?" placeholder="platform-api" required>
+            </div>
+            <div class="field">
+              <label for="service-team">Owning team</label>
+              <select id="service-team" name="owning_team_id" required></select>
+            </div>
+            <div class="field">
+              <label for="service-project">Project (optional)</label>
+              <select id="service-project" name="project_id"></select>
+            </div>
+            <div class="field">
+              <div class="field-label-with-help">
+                <span id="service-environments-label" class="field-label">Allowed environments (optional)</span>
+                <span class="environment-help">
+                  <button class="environment-help-trigger" type="button" aria-label="About allowed environments" aria-describedby="service-environments-hint">i</button>
+                  <span id="service-environments-hint" class="environment-help-popover" role="tooltip">Choose which environments this service may target. This binding does not grant people permission to deploy.</span>
+                </span>
+              </div>
+              <div id="service-environments" class="environment-options" role="group" aria-labelledby="service-environments-label"></div>
+            </div>
+            <button class="button button-primary invite-submit" type="submit">Register service</button>
+          </form>
+          <p id="service-team-hint" class="empty-state" hidden>Create a team before registering a service.</p>
+          <div class="catalog-toolbar">
+            <label class="catalog-search" for="service-search">
+              <span>Find a service</span>
+              <input id="service-search" type="search" placeholder="Search by name, owner, project, or environment" autocomplete="off">
+            </label>
+            <label class="catalog-filter" for="service-team-filter">
+              <span>Owning team</span>
+              <select id="service-team-filter"><option value="">All teams</option></select>
+            </label>
+            <label class="catalog-filter" for="service-project-filter">
+              <span>Project</span>
+              <select id="service-project-filter"><option value="">All projects</option></select>
+            </label>
+            <label class="catalog-filter" for="service-environment-filter">
+              <span>Environment</span>
+              <select id="service-environment-filter"><option value="">All environments</option></select>
+            </label>
+            <button id="clear-service-filters" class="button button-secondary button-small-filter" type="button" hidden>Clear filters</button>
+            <span id="catalog-result-count" class="catalog-result-count" aria-live="polite"></span>
+          </div>
+          <div class="table-wrap team-table">
+            <table>
+              <thead><tr>
+                <th scope="col" aria-sort="ascending"><button class="catalog-sort" type="button" data-sort-key="name">Name <span aria-hidden="true">↑</span></button></th>
+                <th scope="col" aria-sort="none"><button class="catalog-sort" type="button" data-sort-key="slug">Slug <span aria-hidden="true"></span></button></th>
+                <th scope="col" aria-sort="none"><button class="catalog-sort" type="button" data-sort-key="team">Owning team <span aria-hidden="true"></span></button></th>
+                <th scope="col" aria-sort="none"><button class="catalog-sort" type="button" data-sort-key="project">Project <span aria-hidden="true"></span></button></th>
+                <th scope="col" aria-sort="none"><button class="catalog-sort" type="button" data-sort-key="environment">Environments <span aria-hidden="true"></span></button></th>
+                <th scope="col"></th>
+              </tr></thead>
+              <tbody id="service-rows"></tbody>
+            </table>
+          </div>
+          <p id="services-empty" class="empty-state" hidden>No services match this search.</p>
+        </section>
+
+        <section id="service-release-detail" class="panel section-panel" data-console-page="delivery" hidden>
+          <div class="panel-heading">
+            <div>
+              <p class="eyebrow">Immutable artifacts</p>
+              <h2 id="selected-service-name">Service releases</h2>
+            </div>
+            <button id="close-service-releases" class="button button-quiet" type="button">Back to catalog</button>
+          </div>
+          <p class="muted">Record the full commit for every linked repository and the immutable image digest reported by your build. Existing releases are kept as unattributed records. Launchpad stores these references; it does not build, publish, verify that they exist, or deploy the image.</p>
+          <form id="release-form" class="release-form">
+            <div id="release-legacy-source-field" class="field">
+              <label for="release-source-commit">Full source commit</label>
+              <input id="release-source-commit" name="source_commit" type="text" minlength="40" maxlength="64" pattern="([a-fA-F0-9]{40}|[a-fA-F0-9]{64})" autocomplete="off" placeholder="40 or 64 character commit hash" required>
+            </div>
+            <div id="release-source-fields" class="release-source-fields"></div>
+            <p id="release-source-help" class="release-source-help" hidden></p>
+            <div class="field">
+              <label for="release-image-digest">Image digest</label>
+              <input id="release-image-digest" name="image_digest" type="text" pattern="sha256:[a-f0-9]{64}" autocomplete="off" placeholder="sha256:…" required>
+            </div>
+            <button class="button button-primary" type="submit">Record release</button>
+          </form>
+          <div class="table-wrap team-table">
+            <table>
+              <thead><tr><th>Source revisions</th><th>Image digest</th><th>Recorded by</th><th>Recorded</th></tr></thead>
+              <tbody id="release-rows"></tbody>
+            </table>
+          </div>
+          <p id="releases-empty" class="empty-state" hidden>No release records for this service.</p>
+          <div class="subsection-divider">
+            <p class="eyebrow">Deployment intent</p>
+            <h3>Request a deployment</h3>
+          </div>
+          <p class="muted">A request follows the environment approval policy. Once eligible, Launchpad records a job for the local validation-only worker. Its attempt history is shown below; cloud deployment remains disabled.</p>
+          <form id="deployment-request-form" class="deployment-request-form">
+            <div class="field">
+              <label for="request-release">Release</label>
+              <select id="request-release" name="release_id" required></select>
+            </div>
+            <div class="field">
+              <label for="request-environment">Authorized environment</label>
+              <select id="request-environment" name="environment_id" required></select>
+            </div>
+            <button class="button button-primary" type="submit">Create request</button>
+          </form>
+          <p id="deployment-request-hint" class="empty-state" hidden>Record a release and grant this account deployment request access to a bound environment before creating a request.</p>
+          <div class="table-wrap team-table">
+            <table>
+              <thead><tr><th>Environment</th><th>Release</th><th>Requested</th><th>Approval</th><th>Job</th><th>Status</th><th>Attempt history</th><th></th></tr></thead>
+              <tbody id="deployment-request-rows"></tbody>
+            </table>
+          </div>
+          <p id="deployment-requests-empty" class="empty-state" hidden>No deployment requests for this service.</p>
+        </section>
+
+        <section id="service-repository-detail" class="panel section-panel" data-console-page="catalog" hidden>
+          <div class="panel-heading">
+            <div>
+              <p class="eyebrow">Source repositories</p>
+              <h2 id="selected-repository-service-name">Service repositories</h2>
+            </div>
+            <button id="close-service-repositories" class="button button-quiet" type="button">Close</button>
+          </div>
+          <p class="muted">Link one or more HTTPS repositories to this service. Verify a link to confirm Launchpad can access the repository and source directory. Release commits are checked against GitHub when recorded. Launchpad does not read or store source code, build images, or deploy workloads.</p>
+          <form id="service-repository-form" class="invite-form">
+            <div class="field">
+              <label for="repository-url">HTTPS repository URL</label>
+              <input id="repository-url" name="repository_url" type="url" placeholder="https://github.com/example/platform-api" required>
+            </div>
+            <div class="field">
+              <label for="repository-source-path">Source directory (optional)</label>
+              <input id="repository-source-path" name="source_path" maxlength="512" placeholder=". for repository root">
+            </div>
+            <button class="button button-primary invite-submit" type="submit">Link repository</button>
+          </form>
+          <div class="table-wrap team-table">
+            <table>
+              <thead><tr><th>Repository</th><th>Source directory</th><th>Verification</th><th></th></tr></thead>
+              <tbody id="service-repository-rows"></tbody>
+            </table>
+          </div>
+          <p id="service-repositories-empty" class="empty-state" hidden>No repositories linked to this service yet.</p>
+        </section>
+
+        <section class="panel section-panel" data-console-page="delivery">
+          <div class="panel-heading">
+            <div>
+              <p class="eyebrow">Delivery configuration</p>
+              <h2>Environments</h2>
+            </div>
+          </div>
+          <p class="muted">Environments are named targets such as dev, staging, and production. This records Launchpad metadata and an approval policy only; cloud connections and deployments are separate follow-on work.</p>
+          <form id="environment-form" class="invite-form">
+            <div class="field">
+              <label for="environment-name">Environment name</label>
+              <input id="environment-name" name="name" maxlength="120" placeholder="Production" required>
+            </div>
+            <div class="field">
+              <label for="environment-slug">Environment slug</label>
+              <input id="environment-slug" name="slug" maxlength="63" pattern="[a-z0-9]([a-z0-9-]*[a-z0-9])?" placeholder="production" required>
+            </div>
+            <div class="field">
+              <label for="environment-policy">Deployment approval policy</label>
+              <select id="environment-policy" name="approval_policy" required>
+                <option value="required_by_different_user">Require approval from another person</option>
+                <option value="required">Require approval</option>
+                <option value="not_required">No approval required</option>
+              </select>
+            </div>
+            <button class="button button-primary invite-submit" type="submit">Create environment</button>
+          </form>
+          <div class="table-wrap team-table">
+            <table>
+              <thead><tr><th>Name</th><th>Slug</th><th>Approval policy</th><th></th></tr></thead>
+              <tbody id="environment-rows"></tbody>
+            </table>
+          </div>
+          <p id="environments-empty" class="empty-state" hidden>No environments configured yet.</p>
+        </section>
+
+        <section id="environment-grant-detail" class="panel section-panel" data-console-page="delivery" hidden>
+          <div class="panel-heading">
+            <div>
+              <p class="eyebrow">Environment access</p>
+              <h2 id="selected-environment-name">Environment</h2>
+            </div>
+            <button id="close-environment-grants" class="button button-quiet" type="button">Close</button>
+          </div>
+          <p class="muted">Grant only the capabilities each person or team needs. Revoking a grant takes effect on their next API request. Service environment bindings are managed separately.</p>
+          <form id="environment-grant-form" class="environment-grant-form">
+            <div class="field field-role">
+              <label for="grant-principal-kind">Grant to</label>
+              <select id="grant-principal-kind" name="principal_kind">
+                <option value="team">Team</option>
+                <option value="user">Person</option>
+              </select>
+            </div>
+            <div class="field field-member">
+              <label for="grant-principal">Team or person</label>
+              <select id="grant-principal" name="principal_id" required></select>
+            </div>
+            <div class="field field-role">
+              <label for="grant-capability">Capability</label>
+              <select id="grant-capability" name="capability">
+                <option value="deployment.request">Request deployment</option>
+                <option value="deployment.approve">Approve deployment</option>
+                <option value="logs.read">Read logs</option>
+                <option value="secrets.use">Use secrets</option>
+              </select>
+            </div>
+            <button class="button button-primary" type="submit">Grant capability</button>
+          </form>
+          <div class="table-wrap team-table">
+            <table>
+              <thead><tr><th>Principal</th><th>Capability</th><th>Granted</th><th>Status</th><th></th></tr></thead>
+              <tbody id="environment-grant-rows"></tbody>
+            </table>
+          </div>
+          <p id="environment-grants-empty" class="empty-state" hidden>No access grants recorded for this environment.</p>
+        </section>
+
+        <section class="panel section-panel" data-console-page="organization">
+          <div class="panel-heading">
+            <div>
+              <p class="eyebrow">Organization</p>
+              <h2>People</h2>
+            </div>
+            <button id="refresh" class="button button-quiet" type="button">Refresh</button>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Email</th><th>Role</th><th>Status</th></tr></thead>
+              <tbody id="people-rows"></tbody>
+            </table>
+          </div>
+          <p id="people-empty" class="empty-state" hidden>No people found.</p>
+        </section>
+
+        <section class="panel section-panel" data-console-page="organization">
+          <div class="panel-heading">
+            <div>
+              <p class="eyebrow">Onboarding</p>
+              <h2>Invitations</h2>
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Email</th><th>Role</th><th>Status</th><th>Expires</th><th></th></tr></thead>
+              <tbody id="invitation-rows"></tbody>
+            </table>
+          </div>
+          <p id="invitations-empty" class="empty-state" hidden>No invitations yet.</p>
+        </section>
+      </section>
+    </main>
+
+    <footer class="page-footer">Launchpad platform · Local control plane</footer>
+  </body>
+</html>

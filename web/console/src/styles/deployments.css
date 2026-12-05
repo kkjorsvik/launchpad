@@ -1,0 +1,89 @@
+/* Deployments: observed history, evidence classes, timeline. */
+
+.observed-banner { margin: 0 0 16px; padding: 12px 15px; color: #1d2939; background: #f5f3ff; border: 1px solid #d9d6fe; border-left: 4px solid #6941c6; border-radius: 9px; font-size: 13px; line-height: 1.55; }
+.observed-banner p { margin: 0; }
+.observed-banner p + p { margin-top: 4px; }
+
+/* Outcomes (reported) and qualifiers */
+.state-pills { display: inline-flex; flex-wrap: wrap; gap: 5px; }
+.state-pill { display: inline-flex; align-items: center; min-height: 24px; padding: 0 9px; border-radius: 99px; font-size: 11px; font-weight: 700; white-space: nowrap; color: #475467; background: #f2f4f7; }
+.state-succeeded { color: #067647; background: #ecfdf3; }
+.state-failed, .state-disputed { color: #b42318; background: #fef3f2; }
+.state-rolled_back, .state-refused { color: #b54708; background: #fffaeb; }
+.state-in_progress { color: #1849a9; background: #eff8ff; }
+.state-cancelled, .state-no_change, .state-unknown { color: #475467; background: #f2f4f7; }
+.state-stale { color: #b54708; background: #fffaeb; border: 1px dashed #f79009; }
+.kind-tag { margin-left: 6px; padding: 1px 6px; color: #6941c6; background: #f4f3ff; border-radius: 6px; font-size: 10px; font-weight: 700; text-transform: uppercase; }
+
+/* Table */
+.observations-table th, .observations-table td { vertical-align: top; }
+.observations-table td { font-size: 13px; }
+.row-link { text-decoration: none; }
+.release-claim, .destination { display: flex; flex-direction: column; gap: 2px; }
+.destination-type { font-weight: 650; }
+.destination-locator { color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+.artifact-name { font-weight: 650; }
+.match { display: block; margin-top: 4px; font-size: 11px; color: var(--muted); }
+.match-matched { color: #067647; }
+.match-unmatched, .match-ambiguous, .match-mismatch { color: #b54708; }
+
+/* Flags */
+.flag-pills { display: inline-flex; flex-wrap: wrap; gap: 4px; }
+.flag-pill { display: inline-flex; align-items: center; min-height: 20px; padding: 0 7px; border-radius: 6px; font-size: 11px; font-weight: 650; white-space: nowrap; }
+.flag-info { color: #475467; background: #f2f4f7; }
+.flag-warning { color: #b54708; background: #fffaeb; }
+.flag-alert { color: #b42318; background: #fef3f2; }
+.flag-more { color: #475467; background: #f2f4f7; }
+.flag-list { margin: 8px 0 0; padding: 0; list-style: none; display: grid; gap: 8px; }
+.flag-list li { display: grid; grid-template-columns: minmax(150px, 220px) 1fr; gap: 12px; align-items: start; font-size: 13px; }
+.flag-explanation { color: #475467; line-height: 1.5; }
+@media (max-width: 640px) { .flag-list li { grid-template-columns: 1fr; gap: 4px; } }
+
+/* Detail page */
+.detail-header { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; margin-bottom: 14px; }
+.detail-state { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; }
+.detail-state-label { color: var(--muted); font-size: 11px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; }
+.observed-banner-detail { margin-bottom: 18px; }
+.evidence-stack { display: grid; gap: 14px; }
+.claim-block { margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--line); }
+.claim-block h4 { margin: 0 0 4px; font-size: 13px; }
+.release-detail { display: grid; gap: 6px; }
+.artifact-row, .source-row { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; }
+.match-warning { color: #b54708; font-size: 13px; }
+.verified-empty { margin: 12px 0 0; padding: 12px 14px; color: #475467; background: #f8fafc; border: 1px dashed #d0d5dd; border-radius: 9px; font-size: 14px; line-height: 1.55; }
+
+/* Evidence classes: one panel per class, each visibly distinct. */
+.evidence { padding: 18px 20px; background: #fff; border: 1px solid var(--line); border-left-width: 5px; border-radius: 12px; }
+.evidence-header { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.evidence-header h3 { font-size: 16px; }
+.evidence-help { max-width: 78ch; margin: 8px 0 0; color: #475467; font-size: 13px; line-height: 1.55; }
+.evidence-identity { border-left-color: #0e9384; }
+.evidence-reported { border-left-color: #b54708; }
+.evidence-derived { border-left-color: #2457d6; }
+.evidence-verified { border-left-color: #667085; }
+.evidence-badge { display: inline-flex; align-items: center; min-height: 22px; padding: 0 9px; border-radius: 99px; font-size: 11px; font-weight: 700; letter-spacing: .02em; }
+.evidence-badge-identity { color: #0e7569; background: #f0fdf9; border: 1px solid #99f6e0; }
+.evidence-badge-reported { color: #93370d; background: #fffaeb; border: 1px solid #fedf89; }
+.evidence-badge-derived { color: #1849a9; background: #eff8ff; border: 1px solid #b2ddff; }
+.evidence-badge-verified { color: #344054; background: #f2f4f7; border: 1px solid #d0d5dd; }
+
+/* Timeline */
+.timeline-panel { margin-top: 18px; }
+.timeline { margin: 14px 0 0; padding: 0; list-style: none; }
+.timeline-item { position: relative; display: grid; grid-template-columns: 22px 1fr; gap: 12px; padding-bottom: 18px; }
+.timeline-item::before { content: ""; position: absolute; left: 10px; top: 18px; bottom: 0; width: 2px; background: var(--line); }
+.timeline-item:last-child::before { display: none; }
+.timeline-marker { width: 14px; height: 14px; margin: 3px 0 0 3px; border: 3px solid #fff; border-radius: 50%; background: #98a2b3; box-shadow: 0 0 0 1px #d0d5dd; }
+.timeline-started .timeline-marker { background: #2457d6; }
+.timeline-finished .timeline-marker { background: #067647; }
+.timeline-body { display: grid; gap: 4px; font-size: 13px; }
+.timeline-times { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 8px; }
+.time-label { padding: 1px 7px; border-radius: 6px; font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: .05em; }
+.evidence-label-reported { color: #93370d; background: #fffaeb; }
+.evidence-label-derived { color: #1849a9; background: #eff8ff; }
+.timeline-ids code { font-size: 11px; }
+
+@media (max-width: 720px) {
+  .detail-header { flex-direction: column; align-items: flex-start; }
+  .detail-state { align-items: flex-start; }
+}
