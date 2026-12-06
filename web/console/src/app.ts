@@ -42,6 +42,9 @@ function show(id: string): void {
  */
 export async function start(): Promise<() => void> {
   let stopCurrent: () => void = noop;
+  // A skip link must not be a hash link: the address is the router's.
+  const onSkip = (): void => element("console-main").focus();
+  element("skip-link").addEventListener("click", onSkip);
   const onSessionChanged = (event: Event): void => {
     const notice = (event as CustomEvent<{ notice?: string }>).detail?.notice;
     stopCurrent();
@@ -55,6 +58,7 @@ export async function start(): Promise<() => void> {
   element("problem-retry").addEventListener("click", onRetry);
   stopCurrent = await boot();
   return () => {
+    element("skip-link").removeEventListener("click", onSkip);
     document.removeEventListener("launchpad:session-changed", onSessionChanged);
     element("problem-retry").removeEventListener("click", onRetry);
     stopCurrent();
@@ -133,6 +137,7 @@ async function enter(session: Ready): Promise<() => void> {
   const directory = await directoryPromise;
 
   const refreshDirectory = (): Promise<void> => reloadDirectory(directory);
+  let lastLocation: string | null = null;
   const deploymentsHost = element("deployments-root");
   const servicesHost = element("services-root");
   const destinationsHost = element("destinations-root");
@@ -143,11 +148,11 @@ async function enter(session: Ready): Promise<() => void> {
   let suppressNavigationEvent = false;
 
   const navigate = (hash: string): void => {
-    if (window.location.hash === hash) route();
+    if (window.location.hash === hash) route(true);
     else window.location.hash = hash;
   };
 
-  function route(): void {
+  function route(announce = false): void {
     dispose();
     dispose = () => undefined;
     const requested = parseHash(window.location.hash);
@@ -160,6 +165,12 @@ async function enter(session: Ready): Promise<() => void> {
     } finally {
       suppressNavigationEvent = false;
     }
+    // Tell assistive technology the screen changed: a title that names it, and focus on its heading when the
+    // person moved to another page or another record (not when only a filter in the address changed).
+    const location = [page, requested.segments[1] ?? ""].join("/");
+    document.title = `${element("workspace-title").textContent ?? "Console"} · Launchpad`;
+    if (announce && lastLocation !== null && lastLocation !== location) element("workspace-title").focus();
+    lastLocation = location;
     if (page === "deployments") {
       const deploymentsRoute: Route = requested.segments[0] === "deployments" ? requested : parseHash(buildHash(["deployments"]));
       dispose = renderDeployments(deploymentsHost, { directory, role, navigate }, deploymentsRoute);
@@ -182,14 +193,15 @@ async function enter(session: Ready): Promise<() => void> {
     const page = (event as CustomEvent<string>).detail;
     const target = buildHash([page]);
     if (window.location.hash !== target) window.location.hash = target;
-    else route();
+    else route(true);
   };
   document.addEventListener("launchpad:page", onPage);
-  window.addEventListener("hashchange", route);
+  const onHashChange = (): void => route(true);
+  window.addEventListener("hashchange", onHashChange);
   route();
   return () => {
     dispose();
     document.removeEventListener("launchpad:page", onPage);
-    window.removeEventListener("hashchange", route);
+    window.removeEventListener("hashchange", onHashChange);
   };
 }

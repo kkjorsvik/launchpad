@@ -138,3 +138,48 @@ describe("no generated text can contain a credential", () => {
     expect(reporterConfig(input(kubernetes)).verify).toBe("launchpad-report identity");
   });
 });
+
+describe("guidance goes only as far as the reviewed examples do", () => {
+  it("lists what must exist before the step can run, the same for every workload", () => {
+    for (const binding of [kubernetes, ecs, s3]) {
+      const { prerequisites } = reporterConfig(input(binding));
+      expect(prerequisites.join("\n")).toContain("launchpad-report binary");
+      expect(prerequisites.join("\n")).toContain("packaging/release/README.md");
+      expect(prerequisites.join("\n")).toContain("prepare.py and observe.py copied from examples/reporting");
+      expect(prerequisites.join("\n")).toContain("relative to your checkout");
+      expect(prerequisites.join("\n")).toContain("unchanged");
+    }
+  });
+
+  it("has no qualification for the workloads that have a reviewed example", () => {
+    expect(reporterConfig(input(kubernetes)).qualifications).toEqual([]);
+    expect(reporterConfig(input(s3)).qualifications).toEqual([]);
+  });
+
+  it("qualifies ECS plainly: there is no reviewed example, the deploy command is a placeholder, and the digest is the person's responsibility", () => {
+    const text = reporterConfig(input(ecs)).qualifications.join("\n");
+    expect(text).toContain("There is no reviewed ECS example in examples/reporting");
+    expect(text).toContain("Kubernetes and S3");
+    expect(text).toContain("have not been exercised against an ECS pipeline");
+    expect(text).toContain("./ci/deploy-ecs is a placeholder");
+    expect(text).toContain("Launchpad does not provide it");
+    expect(text).toContain("Do not use launchpad-release");
+    expect(text).toContain("it executes deployments");
+    expect(text).toContain("manifest or index digest of the image your ECS task definition actually runs, never a tag");
+    expect(text).toContain("Launchpad does not read the task definition or the running service");
+    expect(text).toContain("has not checked that the service exists");
+  });
+
+  it("does not describe ECS as an existing template anywhere", () => {
+    for (const system of ["github-actions", "woodpecker", "jenkins", "gitlab-ci"]) {
+      const config = reporterConfig(input(ecs, system));
+      expect([config.snippet.text, ...config.variables.map((variable) => variable.note)].join("\n")).not.toMatch(/reviewed template for ecs/i);
+    }
+  });
+
+  it("qualifies a destination type it has no example for, instead of presenting a Kubernetes example as its own", () => {
+    const config = reporterConfig(input({ id: "b", revision: 1, destinationType: "future-type", locator: { x: "y" } }));
+    expect(config.workload).toBe("other");
+    expect(config.qualifications.join("\n")).toContain("no reviewed example");
+  });
+});

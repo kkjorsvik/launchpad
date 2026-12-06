@@ -273,10 +273,16 @@
     if (next !== null && next !== void 0 && typeof next !== "string") throw new ContractError(`${path}.next_after`, "a string or null");
     return { items: arr(p.items, `${path}.items`).map((item, i) => parseItem(item, `${path}.items[${i}]`)), nextAfter: typeof next === "string" && next !== "" ? next : null };
   }
+  function positiveInt(value, path) {
+    const n = num(value, path);
+    if (!Number.isInteger(n) || n < 1) throw new ContractError(path, "a positive integer");
+    return n;
+  }
   function parseService(value, path = "service") {
     const s = rec(value, path);
     return {
       id: str(s.id, `${path}.id`),
+      revision: positiveInt(s.revision, `${path}.revision`),
       slug: str(s.slug, `${path}.slug`),
       name: str(s.name, `${path}.name`),
       owningTeamId: str(s.owning_team_id, `${path}.owning_team_id`),
@@ -3060,6 +3066,12 @@
     provider(settings) {
       return { name: settings.name, provider_type: settings.providerType, enabled: settings.enabled, configuration: settings.configuration, credential_references: settings.credentialReferences };
     },
+    serviceRename(expectedRevision, name) {
+      return { expected_revision: expectedRevision, name };
+    },
+    serviceEnvironment(expectedRevision, environmentId) {
+      return { expected_revision: expectedRevision, environment_id: environmentId };
+    },
     machineName(name) {
       return { name };
     },
@@ -3079,6 +3091,12 @@
   var enc = encodeURIComponent;
   async function createService2(input, signal) {
     return parseService(await request("POST", "/v1/services", withSignal({ body: bodies.service(input) }, signal)));
+  }
+  async function renameService(id, expectedRevision, name, signal) {
+    return parseService(await request("PUT", `/v1/services/${enc(id)}`, withSignal({ body: bodies.serviceRename(expectedRevision, name) }, signal)));
+  }
+  async function associateServiceEnvironment(id, expectedRevision, environmentId, signal) {
+    return parseService(await request("POST", `/v1/services/${enc(id)}/environments`, withSignal({ body: bodies.serviceEnvironment(expectedRevision, environmentId) }, signal)));
   }
   async function createDestinationBinding(serviceId, environmentId, settings, signal) {
     return parseDestinationBinding(await request("POST", "/v1/destination-bindings", withSignal({ body: bodies.bindingCreate(serviceId, environmentId, settings) }, signal)));
@@ -4602,7 +4620,9 @@
     const reportGrant = service && environmentId && activeIdentity ? activeGrant(activeIdentity, reportCapability, service.id, environmentId) : null;
     const releaseGrant = service && activeIdentity ? activeGrant(activeIdentity, releaseCapability, service.id, null) : null;
     const credentials = reportGrant && activeIdentity ? activeIdentity.credentials.filter((credential) => credential.grantIds.includes(reportGrant.id) && isActiveCredential(credential, now)) : [];
-    const firstObservation = service && environmentId ? facts2.observations.find((run) => run.derived.serviceId === service.id && run.derived.environmentId === environmentId) ?? null : null;
+    const forPair = service && environmentId ? facts2.observations.filter((run) => run.derived.serviceId === service.id && run.derived.environmentId === environmentId) : [];
+    const receivedObservation = activeIdentity ? forPair.find((run) => run.identity.reporterId === activeIdentity.identity.id) ?? null : null;
+    const otherIdentityObservation = forPair.find((run) => run !== receivedObservation && run.identity.reporterId !== activeIdentity?.identity.id) ?? null;
     const done = {
       service: service !== null,
       environment: environmentId !== null,
@@ -4611,19 +4631,19 @@
       grants: reportGrant !== null,
       credential: credentials.length > 0,
       // The pipeline's own configuration is invisible to Launchpad. The only proof it exists is that a report arrived.
-      reporting: firstObservation !== null,
-      observation: firstObservation !== null
+      reporting: receivedObservation !== null,
+      observation: receivedObservation !== null
     };
     const noEnvironments = service !== null && environmentIds.length === 0;
     const detail = {
       service: "An existing service in the catalog.",
-      environment: noEnvironments ? "This service has no environments, and the API cannot add one to an existing service." : "One of the service's associated environments.",
+      environment: noEnvironments ? "This service has no environments yet. Associate an existing one." : "One of the service's associated environments.",
       destination: destinationState === "disabled" ? "A destination is registered but disabled. Enable it by revising it." : "Where deployments to this environment are expected to go. Registered configuration, not checked.",
       identity: "What the pipeline authenticates as, and which CI/CD system it reports from.",
       grants: "One grant for exactly this service and environment. Never a wildcard.",
       credential: "The secret is shown once and stored in your CI/CD system's secret store.",
       reporting: "Done in your CI/CD system, where Launchpad cannot see it. Confirmed by the first report.",
-      observation: "Launchpad has received a report for this service and environment. It does not mean the deployment succeeded."
+      observation: "Launchpad has received a report for this service and environment from this identity. It does not mean the deployment succeeded."
     };
     const labels = {
       service: "Choose the service",
@@ -4642,29 +4662,149 @@
       if (done[id]) state = "done";
       else if (!currentSet) {
         currentSet = true;
-        state = id === "environment" && noEnvironments ? "blocked" : "current";
+        state = "current";
       } else state = "todo";
       return { id, label: labels[id], detail: detail[id], state };
     });
     const current = steps.find((step) => step.state === "current" || step.state === "blocked");
-    return { steps, currentStepId: current?.id ?? null, destinationState, destination, activeIdentity, reporters, reportGrant, releaseGrant, credentials, noEnvironments, firstObservation };
+    return { steps, currentStepId: current?.id ?? null, destinationState, destination, activeIdentity, reporters, reportGrant, releaseGrant, credentials, noEnvironments, receivedObservation, otherIdentityObservation };
   }
 
-  // src/pages/onboarding/environment-limitation.ts
-  function environmentLimitation(service) {
-    return h(
-      "div",
-      { class: "limitation", attrs: { role: "note" } },
-      h("p", null, h("strong", { text: `\u201C${service.name}\u201D has no environments, so there is nothing to onboard yet.` })),
-      h("p", { text: "A service's environments can only be chosen when it is registered. Launchpad has no way to add one to a service that already exists, and this console does not work around that." }),
-      h("p", { class: "limitation-options-lead", text: "What you can do today:" }),
-      h(
-        "ul",
-        { class: "plain-list" },
-        h("li", null, h("a", { attrs: { href: "#/services/new" }, text: "Register a new service" }), " with its environments selected, and onboard that one. (Registration does not deploy anything. The old service stays as it is.)"),
-        h("li", { text: "Or wait for Launchpad to support associating an environment with an existing service. This step will then offer it." })
-      )
+  // src/pages/services/lifecycle.ts
+  var forbiddenRename = "Only administrators, and owners or developers of the owning team, can rename a service. Your account is not one of those, so nothing was changed.";
+  function conflictMessage(stale, fresh) {
+    return `This service changed while you were editing it (revision ${stale.revision}, now ${fresh.revision}). Nothing was saved. What is shown is the current state; check it, then make your change again if it is still needed.`;
+  }
+  function renameServiceForm(service, signal, callbacks, draft = "") {
+    const name = textField2({
+      name: "service_name",
+      label: "Name",
+      required: true,
+      maxlength: 120,
+      value: draft || service.name,
+      hint: "The display name only. The slug, ID, owning team and project do not change, so CI systems that refer to the slug are not affected.",
+      check: (value) => checkRequired(value, "Name")
+    });
+    const handle = formBlock({
+      children: [name.root],
+      fields: [name],
+      submitLabel: "Save name",
+      busyLabel: "Saving\u2026",
+      context: { codes: { invalid_service_lifecycle: "That name was not accepted. It cannot be empty." } },
+      validate: () => name.control.value.trim() === service.name ? "That is already its name." : null,
+      onSubmit: async () => {
+        try {
+          const updated = await renameService(service.id, service.revision, name.control.value.trim(), signal);
+          await callbacks.onApplied(updated, updated.revision === service.revision ? "Nothing changed: it already had that name." : `Renamed to \u201C${updated.name}\u201D. Its ID and slug are unchanged.`);
+        } catch (error) {
+          if (error instanceof ApiError && error.status === 403) throw forbiddenRename;
+          if (error instanceof ApiError && error.status === 409) {
+            const fresh = await getService(service.id, signal);
+            await callbacks.onConflict(fresh, conflictMessage(service, fresh), name.control.value, "rename");
+            return;
+          }
+          throw error;
+        }
+      }
+    });
+    return handle.form;
+  }
+  function unassociatedEnvironments(service, directory) {
+    return directory.environmentList().filter((environment) => !service.environmentIds.includes(environment.id)).map((environment) => [environment.id, environment.name]);
+  }
+  function associateEnvironmentForm(service, directory, signal, callbacks, options = {}) {
+    const choices = unassociatedEnvironments(service, directory);
+    if (choices.length === 0) {
+      return h(
+        "p",
+        { class: "muted-text" },
+        directory.environmentList().length === 0 ? h("span", null, "No environments exist in this organization yet. Create one in ", h("a", { attrs: { href: "#/delivery" }, text: "Delivery" }), ", then return here.") : "Every environment that exists is already associated with this service."
+      );
+    }
+    const environment = selectField({
+      name: "associate_environment",
+      label: "Environment",
+      required: true,
+      options: [["", "Choose an environment"], ...choices],
+      value: options.preselect && choices.some(([id]) => id === options.preselect) ? options.preselect : "",
+      hint: "Only existing environments are listed. This links the service to the environment; it does not create one.",
+      check: (value) => value === "" ? "Choose an environment." : null
+    });
+    const handle = formBlock({
+      children: [
+        h("p", { class: "section-intro", text: "Associating an environment creates no destination, release, grant or deployment. It makes the pair available to them." }),
+        environment.root
+      ],
+      fields: [environment],
+      submitLabel: "Associate environment",
+      busyLabel: "Associating\u2026",
+      context: { notFound: "That environment no longer exists, or the service was not found. Reload and choose again.", codes: { invalid_service_lifecycle: "That environment was not accepted." } },
+      onSubmit: async () => {
+        const chosen = environment.control.value;
+        const label = directory.environmentName(chosen);
+        const confirmed = await confirmAction({
+          title: `Associate ${label} with ${service.name}?`,
+          summary: `${service.name} will be linked to the ${label} environment.`,
+          consequences: [
+            "It cannot be undone: Launchpad has no way to remove an environment from a service afterwards.",
+            `An environment-wide grant that already exists for ${label} can start applying to this service, for the people and teams it names. Review those grants first if that matters.`,
+            "No destination, release, credential or deployment is created. Those are separate steps."
+          ],
+          confirmLabel: "Associate environment"
+        });
+        if (!confirmed) return;
+        try {
+          const updated = await associateServiceEnvironment(service.id, service.revision, chosen, signal);
+          await callbacks.onApplied(updated, updated.revision === service.revision ? `${label} was already associated. Nothing changed.` : `${label} is now associated with ${updated.name}.`);
+        } catch (error) {
+          if (error instanceof ApiError && error.status === 403) throw "Only organization administrators can associate an environment, and the service must also be one you can manage. Nothing was changed.";
+          if (error instanceof ApiError && error.status === 409) {
+            const fresh = await getService(service.id, signal);
+            await callbacks.onConflict(fresh, conflictMessage(service, fresh), chosen, "associate");
+            return;
+          }
+          throw error;
+        }
+      }
+    });
+    return handle.form;
+  }
+
+  // src/pages/onboarding/environment-association.ts
+  function environmentAssociation(sc, service) {
+    const { directory } = sc.context;
+    const associable = unassociatedEnvironments(service, directory);
+    const form = associateEnvironmentForm(
+      service,
+      directory,
+      sc.signal,
+      {
+        onApplied: async (updated, message) => {
+          await sc.context.refreshDirectory().catch(() => void 0);
+          const added = updated.environmentIds.find((id) => !service.environmentIds.includes(id)) ?? null;
+          sc.notify("success", message);
+          if (added) sc.choose({ environmentId: added });
+          await sc.refresh();
+        },
+        onConflict: async (_fresh, message) => {
+          sc.notify("error", message);
+          await sc.context.refreshDirectory().catch(() => void 0);
+          await sc.refresh();
+        }
+      },
+      {}
     );
+    if (service.environmentIds.length === 0) {
+      return h(
+        "div",
+        { class: "step-body" },
+        h("p", null, h("strong", { text: `\u201C${service.name}\u201D has no environments yet.` }), " Onboarding is done one environment at a time, so associate one first."),
+        form,
+        associable.length > 0 ? h("p", { class: "field-hint", text: "Associating is permanent: Launchpad cannot remove an environment from a service." }) : null
+      );
+    }
+    if (associable.length === 0) return h("p", { class: "field-hint", text: "Every environment that exists is already associated with this service." });
+    return h("details", { class: "step-disclosure" }, h("summary", { text: "Associate another environment" }), form);
   }
 
   // src/pages/onboarding/reporter-config.ts
@@ -4830,8 +4970,29 @@
         { name: "LAUNCHPAD_MACHINE_CREDENTIAL", value: null, note: "The credential you issue in the previous step. Store it only in your CI system's secret store. It is deliberately not part of any generated text." }
       ],
       snippet: { title, language: system === "github-actions" || system === "woodpecker" ? "yaml" : system === "jenkins" ? "groovy" : "bash", text },
-      verify: "launchpad-report identity"
+      verify: "launchpad-report identity",
+      prerequisites,
+      qualifications: qualificationsFor(workload)
     };
+  }
+  var prerequisites = [
+    "A reviewed launchpad-report binary on the CI runner (verified archives are described in packaging/release/README.md) and Python 3.",
+    "prepare.py and observe.py copied from examples/reporting in the Launchpad repository into your pipeline's own repository, after you have reviewed them. The paths in the step are relative to your checkout, and Launchpad does not serve them.",
+    "Your existing build and deployment steps, unchanged. Reporting runs around the deployment command; it does not replace it."
+  ];
+  function qualificationsFor(workload) {
+    if (workload === "ecs") {
+      return [
+        "There is no reviewed ECS example in examples/reporting, which covers Kubernetes and S3. The target file and step below reuse the Kubernetes template's shape for an OCI image. They have not been exercised against an ECS pipeline.",
+        "./ci/deploy-ecs is a placeholder for your own ECS deployment step. Launchpad does not provide it. Do not use launchpad-release for this: it executes deployments, and observed mode never does.",
+        "Report the registry manifest or index digest of the image your ECS task definition actually runs, never a tag. Launchpad does not read the task definition or the running service, so it cannot tell whether the digest you report is the one running.",
+        "The destination locator in the target file is the registered ECS locator (account, region, cluster and service names). Launchpad has not checked that the service exists."
+      ];
+    }
+    if (workload === "other") {
+      return ["This destination type has no reviewed example. The step below is the generic wrapper around your own deployment command; check the reporting documentation for the type's locator before relying on it."];
+    }
+    return [];
   }
   function digestNote(workload) {
     return variantFor(workload).digestNote;
@@ -4870,7 +5031,7 @@
   function environmentStep(sc) {
     const { service } = sc.loaded;
     const { directory } = sc.context;
-    if (sc.progress.noEnvironments) return environmentLimitation(service);
+    if (sc.progress.noEnvironments) return environmentAssociation(sc, service);
     const field = selectField({
       name: "onboarding_environment",
       label: "Environment",
@@ -4881,7 +5042,7 @@
       check: (value) => value === "" ? "Choose an environment." : null
     });
     field.control.addEventListener("change", () => sc.choose({ environmentId: field.control.value || null }));
-    return field.root;
+    return h("div", { class: "step-body" }, field.root, environmentAssociation(sc, service));
   }
   function destinationStep(sc) {
     const { progress } = sc;
@@ -5096,6 +5257,8 @@
       { class: "reporting-config" },
       h("p", { class: "section-intro", text: "Add reporting around the deployment step your pipeline already has. These files contain no secret. The credential is added to your CI system's secret store, never to a file." }),
       h("div", { class: "registered-banner", attrs: { role: "note" } }, h("p", null, h("strong", { text: "A failed report never has to block a deployment." }), " The wrapper reports around your deployment command and then returns that command's own exit status. If reporting cannot be prepared it unsets the credential and runs the deployment as before. If Launchpad is unreachable or the credential is refused, the deployment still runs, and a missing report means the history is incomplete, not that the deployment failed. Do not make a deployment wait on Launchpad.")),
+      h("div", { class: "config-block" }, h("h4", { text: "Before you start" }), h("ul", { class: "plain-list" }, ...config.prerequisites.map((item) => h("li", { text: item })))),
+      config.qualifications.length > 0 ? h("div", { class: "limitation", attrs: { role: "note" } }, h("p", null, h("strong", { text: config.workload === "ecs" ? "Read this first: ECS goes beyond the reviewed examples." : "Read this first." })), h("ul", { class: "plain-list" }, ...config.qualifications.map((item) => h("li", { text: item })))) : null,
       h(
         "ol",
         { class: "plain-list config-steps" },
@@ -5121,27 +5284,51 @@
     );
   }
   function observationStep(sc, poll) {
-    const run = sc.progress.firstObservation;
-    if (run) {
+    const { progress } = sc;
+    const run = progress.receivedObservation;
+    const identity = progress.activeIdentity;
+    if (run && identity) {
+      const evidence = h("p", { class: "field-hint", text: "Checking which credential sent it\u2026" });
+      void credentialEvidence(run, identity.credentials.map((credential) => credential.id), sc.signal).then((text) => {
+        if (!sc.signal.aborted) evidence.textContent = text;
+      });
       return h(
         "div",
         null,
-        h("p", null, h("strong", { text: "Launchpad has received a report." }), " It was recorded ", time(run.derived.firstReceivedAt, { relative: true }), "."),
+        h("p", null, h("strong", { text: "Launchpad has received a report from this identity." }), ` It is for ${sc.loaded.service.name} in ${sc.context.directory.environmentName(sc.environmentId)}, sent by ${identity.identity.name}, and was recorded `, time(run.derived.firstReceivedAt, { relative: true }), "."),
         h("p", null, link(buildHash(["deployments", run.id]), "Open the reported deployment")),
+        evidence,
         h("p", { class: "field-hint", text: "That is receipt, not success: the report says what your pipeline claimed. Launchpad has not verified the deployment, and it did not run it." })
       );
     }
+    const other = progress.otherIdentityObservation;
     const check = h("button", { class: "button button-secondary", attrs: { type: "button" }, text: "Check now", on: { click: () => void poll.check() } });
     return h(
       "div",
       null,
-      h("p", { text: "Waiting for the first deployment report for this service and environment. Run the pipeline (a real deployment, or a rehearsal against a safe target) and this page will notice. It checks every ten seconds while it is open, and you can leave and come back: nothing here depends on this page staying open." }),
+      h("p", { text: `Waiting for the first deployment report from ${identity ? `\u201C${identity.identity.name}\u201D` : "the chosen identity"} for this service and environment. Run the pipeline (a real deployment, or a rehearsal against a safe target) and this page will notice. It checks every ten seconds while it is open, and you can leave and come back: nothing here depends on this page staying open.` }),
+      other ? h("div", { class: "limitation", attrs: { role: "note" } }, h("p", null, h("strong", { text: "A report for this service and environment already exists, but not from this identity." }), ` It came from ${other.identity.reporterId}. That does not show that this identity's credential works, so this step stays open until a report arrives from ${identity ? `\u201C${identity.identity.name}\u201D` : "it"}.`)) : null,
       h("div", { class: "form-actions" }, check, poll.status),
       sc.loaded.observationsUnknown ? h("p", { class: "muted-text", text: 'The reports for this service could not be read just now, so "nothing yet" is not certain.' }) : null
     );
   }
-  async function firstReportExists(serviceId, environmentId, signal) {
-    return (await listObservations({ service_id: serviceId, environment_id: environmentId }, null, signal, 1)).items.length > 0;
+  async function credentialEvidence(run, credentialIds, signal) {
+    try {
+      const events = await listObservationEvents(run.id, null, signal);
+      const used = [...new Set(events.items.map((event) => event.identity.credentialId))];
+      if (used.length === 0) return "Which credential sent it could not be established.";
+      const own = used.filter((id) => credentialIds.includes(id));
+      if (own.length === used.length) return `Every event in the report was sent with credential ${own.join(", ")} of this identity.`;
+      if (own.length > 0) return `Some events were sent with credential ${own.join(", ")} of this identity and some with another (${used.filter((id) => !own.includes(id)).join(", ")}).`;
+      return `The report's events used credential ${used.join(", ")}, which is not among this identity's credentials listed here. Which credential you issued above sent it is not established.`;
+    } catch (error) {
+      if (error instanceof DOMException && error.name === "AbortError") return "";
+      return "Which credential sent it could not be read just now.";
+    }
+  }
+  async function firstReportFrom(serviceId, environmentId, identityId, signal) {
+    const page = await listObservations({ service_id: serviceId, environment_id: environmentId }, null, signal, 25);
+    return { fromIdentity: page.items.some((run) => run.identity.reporterId === identityId), fromOthers: page.items.some((run) => run.identity.reporterId !== identityId) };
   }
 
   // src/pages/onboarding/workflow.ts
@@ -5259,15 +5446,16 @@
       const sc = stepContext(progress);
       const status = h("span", { class: "muted-text", attrs: { role: "status", "aria-live": "polite" } });
       const check = async () => {
-        if (!environmentId) return;
+        const identityId = progress.activeIdentity?.identity.id;
+        if (!environmentId || !identityId) return;
         status.textContent = "Checking\u2026";
         try {
-          const found = await firstReportExists(serviceId, environmentId, controller.signal);
+          const found = await firstReportFrom(serviceId, environmentId, identityId, controller.signal);
           if (disposed) return;
-          if (found) {
-            notify("success", "The first report arrived.");
+          if (found.fromIdentity) {
+            notify("success", "A report from this identity arrived.");
             await refresh();
-          } else status.textContent = `Nothing yet. Checked at ${(/* @__PURE__ */ new Date()).toLocaleTimeString()}.`;
+          } else status.textContent = `${found.fromOthers ? "Only reports from other identities so far. " : "Nothing yet. "}Checked at ${(/* @__PURE__ */ new Date()).toLocaleTimeString()}.`;
         } catch (error) {
           if (disposed || isAbort(error)) return;
           status.textContent = `Could not check (${describeError(error).title}). Trying again shortly.`;
@@ -5713,8 +5901,18 @@
         mount(root, back, errorBlock(error, () => void load()));
       }
     }
-    function render2(service) {
+    function render2(service, view = {}) {
       const { directory, role } = context;
+      const callbacks = {
+        onApplied: async (updated, message) => {
+          await context.refreshDirectory().catch(() => void 0);
+          setFlash(message);
+          render2(updated);
+        },
+        onConflict: (fresh, message, draft, form) => {
+          render2(fresh, { notice: message, draft, open: form });
+        }
+      };
       const releasesHost = h("div", { class: "section-host" });
       const deploymentsHost = h("div", { class: "section-host" });
       const destinationsHost = h("div", { class: "section-host" });
@@ -5724,6 +5922,7 @@
         flashBanner(),
         h("div", { class: "detail-header" }, h("div", null, h("p", { class: "eyebrow", text: "Service" }), h("h2", { text: service.name })), role === "admin" ? h("div", { class: "detail-admin" }, h("a", { class: "button button-secondary", attrs: { href: buildHash(["onboarding", service.id]) }, text: "Onboard into observed mode" })) : null),
         section("Details", "details", null, serviceFacts(service, context)),
+        section("Manage this service", "manage", null, manageBlock(service, context, controller.signal, callbacks, view)),
         section(
           "Registered releases",
           "releases",
@@ -5782,6 +5981,30 @@
       " and ",
       h("a", { attrs: { href: "#/delivery" }, text: "Delivery" }),
       "."
+    );
+  }
+  function manageBlock(service, context, signal, callbacks, view) {
+    const admin = context.role === "admin";
+    const rename = h(
+      "details",
+      { class: "step-disclosure manage-rename", attrs: view.open === "rename" ? { open: "" } : {} },
+      h("summary", { text: "Rename" }),
+      admin ? null : h("p", { class: "field-hint", text: "Allowed for administrators and for owners and developers of the owning team. If you are not one of them, Launchpad will refuse it and nothing changes." }),
+      renameServiceForm(service, signal, callbacks, view.open === "rename" ? view.draft : "")
+    );
+    return h(
+      "div",
+      { class: "manage-service" },
+      view.notice ? h("div", { class: "status-line status-error", attrs: { role: "alert" }, text: view.notice }) : null,
+      h("p", { class: "field-hint", text: `Revision ${service.revision}. It covers the name and the environments, and every change is checked against it, so two people cannot overwrite each other.` }),
+      rename,
+      admin ? h(
+        "details",
+        { class: "step-disclosure manage-associate", attrs: view.open === "associate" ? { open: "" } : {} },
+        h("summary", { text: "Associate an environment" }),
+        h("p", { class: "field-hint", text: "Associations cannot be removed. Launchpad has no way to take an environment off a service, so there is no control for it." }),
+        associateEnvironmentForm(service, context.directory, signal, callbacks, view.open === "associate" && view.draft ? { preselect: view.draft } : {})
+      ) : null
     );
   }
 
@@ -5977,6 +6200,8 @@
   }
   async function start() {
     let stopCurrent = noop;
+    const onSkip = () => element("console-main").focus();
+    element("skip-link").addEventListener("click", onSkip);
     const onSessionChanged = (event) => {
       const notice2 = event.detail?.notice;
       stopCurrent();
@@ -5990,6 +6215,7 @@
     element("problem-retry").addEventListener("click", onRetry);
     stopCurrent = await boot();
     return () => {
+      element("skip-link").removeEventListener("click", onSkip);
       document.removeEventListener("launchpad:session-changed", onSessionChanged);
       element("problem-retry").removeEventListener("click", onRetry);
       stopCurrent();
@@ -6055,6 +6281,7 @@
     }
     const directory = await directoryPromise;
     const refreshDirectory = () => reloadDirectory(directory);
+    let lastLocation = null;
     const deploymentsHost = element("deployments-root");
     const servicesHost = element("services-root");
     const destinationsHost = element("destinations-root");
@@ -6064,10 +6291,10 @@
     let dispose = () => void 0;
     let suppressNavigationEvent = false;
     const navigate = (hash) => {
-      if (window.location.hash === hash) route();
+      if (window.location.hash === hash) route(true);
       else window.location.hash = hash;
     };
-    function route() {
+    function route(announce = false) {
       dispose();
       dispose = () => void 0;
       const requested = parseHash(window.location.hash);
@@ -6079,6 +6306,10 @@
       } finally {
         suppressNavigationEvent = false;
       }
+      const location = [page, requested.segments[1] ?? ""].join("/");
+      document.title = `${element("workspace-title").textContent ?? "Console"} \xB7 Launchpad`;
+      if (announce && lastLocation !== null && lastLocation !== location) element("workspace-title").focus();
+      lastLocation = location;
       if (page === "deployments") {
         const deploymentsRoute = requested.segments[0] === "deployments" ? requested : parseHash(buildHash(["deployments"]));
         dispose = renderDeployments(deploymentsHost, { directory, role, navigate }, deploymentsRoute);
@@ -6099,15 +6330,16 @@
       const page = event.detail;
       const target = buildHash([page]);
       if (window.location.hash !== target) window.location.hash = target;
-      else route();
+      else route(true);
     };
     document.addEventListener("launchpad:page", onPage);
-    window.addEventListener("hashchange", route);
+    const onHashChange = () => route(true);
+    window.addEventListener("hashchange", onHashChange);
     route();
     return () => {
       dispose();
       document.removeEventListener("launchpad:page", onPage);
-      window.removeEventListener("hashchange", route);
+      window.removeEventListener("hashchange", onHashChange);
     };
   }
 

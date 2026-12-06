@@ -341,11 +341,56 @@ describe.skipIf(!base || !token)("live control plane contract", () => {
 
       const after = onboardingProgress(await loadFacts());
       expect(after.currentStepId, type).toBeNull();
-      const run = after.firstObservation!;
+      const run = after.receivedObservation!;
+      // The run records which machine identity reported it, which is how completion is tied to the chosen identity.
+      expect(run.identity.reporterId).toBe(identity.id);
       expect(run.derived.binding.reference).toEqual({ id: binding.id, revision: 1 });
       expect(run.derived.binding.match).toBe("matched");
       // The exact-revision read the observation page uses returns that revision.
       expect(parseServiceDestination(await get(`/v1/services/${service.id}/destination-bindings/${binding.id}/revisions/1`)).revision).toBe(1);
     }
+  });
+
+  it("follows the service lifecycle contract: revisions, idempotence, stale conflicts and onboarding's association step", async () => {
+    const unique = Date.now().toString(36);
+    const [team] = parseTeams(await get("/v1/teams"));
+    const envs = (await get("/v1/environments")) as { id: string }[];
+    const slug = `life-${unique}`;
+    const created = await send("POST", "/v1/services", bodies.service({ slug, name: `Life ${unique}`, owningTeamId: team!.id, environmentIds: [] }));
+    expect(created.status).toBe(201);
+    const service = parseService(created.json);
+    expect(service.revision).toBe(1);
+    expect(parseService(await get(`/v1/services/${service.id}`)).revision).toBe(1);
+
+    // Rename: the revision goes up exactly once; the same name at the current revision changes nothing; a stale revision is refused.
+    const renamed = await send("PUT", `/v1/services/${service.id}`, bodies.serviceRename(1, `Renamed ${unique}`));
+    expect(renamed.status).toBe(200);
+    expect(parseService(renamed.json)).toMatchObject({ name: `Renamed ${unique}`, revision: 2, slug });
+    expect(parseService((await send("PUT", `/v1/services/${service.id}`, bodies.serviceRename(2, `Renamed ${unique}`))).json).revision).toBe(2);
+    expect((await send("PUT", `/v1/services/${service.id}`, bodies.serviceRename(1, "Stale"))).status).toBe(409);
+    expect(parseService(await get(`/v1/services/${service.id}`)).name).toBe(`Renamed ${unique}`);
+    const invalid = await send("PUT", `/v1/services/${service.id}`, { name: "No revision" });
+    expect([invalid.status, invalid.json]).toEqual([400, { error: "invalid_service_lifecycle" }]);
+
+    // Onboarding sees a service with no environment as needing association, from the real record.
+    const facts = async (environmentId: string | null) => ({ service: parseService(await get(`/v1/services/${service.id}`)), environmentId, bindings: [], identities: [], observations: [] });
+    const before = onboardingProgress(await facts(null));
+    expect(before.noEnvironments).toBe(true);
+    expect(before.currentStepId).toBe("environment");
+
+    // Associate: revision 3, and the environment appears in the record the checklist reads.
+    const env = envs[0]!;
+    const associated = await send("POST", `/v1/services/${service.id}/environments`, bodies.serviceEnvironment(2, env.id));
+    expect(associated.status).toBe(200);
+    expect(parseService(associated.json)).toMatchObject({ revision: 3, environmentIds: [env.id] });
+    const after = onboardingProgress(await facts(env.id));
+    expect(after.noEnvironments).toBe(false);
+    expect(after.currentStepId).toBe("destination");
+
+    // Already associated at the current revision: success without a new revision. At a stale revision: a conflict even though it is present.
+    expect(parseService((await send("POST", `/v1/services/${service.id}/environments`, bodies.serviceEnvironment(3, env.id))).json).revision).toBe(3);
+    expect((await send("POST", `/v1/services/${service.id}/environments`, bodies.serviceEnvironment(2, env.id))).status).toBe(409);
+    expect((await send("POST", `/v1/services/${service.id}/environments`, bodies.serviceEnvironment(3, "env_does_not_exist"))).status).toBe(404);
+    expect(parseService(await get(`/v1/services/${service.id}`)).environmentIds).toEqual([env.id]);
   });
 });

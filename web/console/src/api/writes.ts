@@ -60,6 +60,12 @@ export const bodies = {
   provider(settings: ProviderSettings): Record<string, unknown> {
     return { name: settings.name, provider_type: settings.providerType, enabled: settings.enabled, configuration: settings.configuration, credential_references: settings.credentialReferences };
   },
+  serviceRename(expectedRevision: number, name: string): Record<string, unknown> {
+    return { expected_revision: expectedRevision, name };
+  },
+  serviceEnvironment(expectedRevision: number, environmentId: string): Record<string, unknown> {
+    return { expected_revision: expectedRevision, environment_id: environmentId };
+  },
   machineName(name: string): Record<string, unknown> {
     return { name };
   },
@@ -83,6 +89,20 @@ const enc = encodeURIComponent;
 
 export async function createService(input: NewService, signal?: AbortSignal): Promise<ServiceSummary> {
   return parseService(await request("POST", "/v1/services", withSignal({ body: bodies.service(input) }, signal)));
+}
+
+/**
+ * Renames a service. `expectedRevision` is the revision the caller read: a stale one is
+ * refused with 409 even if the change is already present, and the caller must re-read.
+ * An identical name at the current revision succeeds without a new revision.
+ */
+export async function renameService(id: string, expectedRevision: number, name: string, signal?: AbortSignal): Promise<ServiceSummary> {
+  return parseService(await request("PUT", `/v1/services/${enc(id)}`, withSignal({ body: bodies.serviceRename(expectedRevision, name) }, signal)));
+}
+
+/** Associates an existing environment with a service. There is no way to remove one. */
+export async function associateServiceEnvironment(id: string, expectedRevision: number, environmentId: string, signal?: AbortSignal): Promise<ServiceSummary> {
+  return parseService(await request("POST", `/v1/services/${enc(id)}/environments`, withSignal({ body: bodies.serviceEnvironment(expectedRevision, environmentId) }, signal)));
 }
 
 // ---- destination bindings ------------------------------------------------------

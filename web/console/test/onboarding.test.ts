@@ -5,16 +5,17 @@ import { runJson } from "./fixtures";
 import { bindingJson, credentialJson, grantJson, machineJson } from "./platform-fixtures";
 
 const now = new Date("2026-12-05T00:00:00Z");
-const service = parseService({ id: "svc_catalog", slug: "catalog", name: "Catalog API", owning_team_id: "team_a", environment_ids: ["env_dev", "env_prod"] });
+const service = parseService({ id: "svc_catalog", revision: 1, slug: "catalog", name: "Catalog API", owning_team_id: "team_a", environment_ids: ["env_dev", "env_prod"] });
 const binding = (environmentId: string, enabled = true) => parseDestinationBinding(bindingJson({ id: `binding_${environmentId}`, environment_id: environmentId, enabled }));
 const identity = (grants: Record<string, unknown>[], credentials: Record<string, unknown>[], overrides: Record<string, unknown> = {}): IdentityFacts => ({ identity: parseMachineIdentity(machineJson(overrides)), grants: grants.map((grant) => parseMachineGrant(grant)), credentials: credentials.map((credential) => parseMachineCredential(credential)) });
 const report = (environmentId: string, overrides: Record<string, unknown> = {}) => grantJson({ id: `grant_${environmentId}`, environment_id: environmentId, ...overrides });
 const release = () => grantJson({ id: "grant_release", capability: "release.register", environment_id: null });
 const credential = (grantIds: string[], overrides: Record<string, unknown> = {}) => credentialJson({ grant_ids: grantIds, ...overrides });
-const run = (environmentId = "env_dev", serviceId = "svc_catalog") => {
+const run = (environmentId = "env_dev", serviceId = "svc_catalog", reporter = "machine_example") => {
   const json = runJson();
   json.derived.service_id = serviceId;
   json.derived.environment_id = environmentId;
+  json.identity.reporter_id = reporter;
   return parseObservationRun(json);
 };
 const facts = (overrides: Partial<OnboardingFacts> = {}): OnboardingFacts => ({ service, environmentId: "env_dev", bindings: [], identities: [], observations: [], ...overrides });
@@ -62,13 +63,21 @@ describe("onboarding progress derives from records, never from assumption", () =
     expect(onboardingProgress({ ...f, environmentId: "env_prod" }, now).destinationState).toBe("enabled");
   });
 
-  it("blocks, rather than guessing, when the service has no environment at all", () => {
-    const bare = parseService({ id: "s", slug: "s", name: "S", owning_team_id: "t", environment_ids: [] });
+  it("makes associating an environment the current step when the service has none, instead of blocking", () => {
+    const bare = parseService({ id: "s", revision: 1, slug: "s", name: "S", owning_team_id: "t", environment_ids: [] });
     const p = onboardingProgress(facts({ service: bare, environmentId: null }), now);
     expect(p.noEnvironments).toBe(true);
-    expect(p.steps.find((s) => s.id === "environment")!.state).toBe("blocked");
+    expect(p.steps.find((s) => s.id === "environment")!.state).toBe("current");
+    expect(p.steps.find((s) => s.id === "environment")!.detail).toContain("Associate an existing one");
     expect(p.steps.find((s) => s.id === "destination")!.state).toBe("todo");
     expect(p.currentStepId).toBe("environment");
+  });
+
+  it("moves on as soon as the environment is associated and chosen", () => {
+    const now2 = parseService({ id: "s", revision: 2, slug: "s", name: "S", owning_team_id: "t", environment_ids: ["env_dev"] });
+    const p = onboardingProgress(facts({ service: now2, environmentId: "env_dev" }), now);
+    expect(p.noEnvironments).toBe(false);
+    expect(p.currentStepId).toBe("destination");
   });
 });
 
@@ -130,6 +139,39 @@ describe("a credential only counts when it can actually report", () => {
     expect(credentialsOf(identity([{ ...report("env_dev"), revoked_at: "2026-12-01T00:00:00Z" }], [credential(["grant_env_dev"])]))).toBe(0);
     expect(credentialsOf(identity([{ ...report("env_dev"), service_id: "svc_other" }], [credential(["grant_env_dev"])]))).toBe(0);
     expect(credentialsOf(identity([{ ...report("env_dev"), capability: "release.register" }], [credential(["grant_env_dev"])]))).toBe(0);
+  });
+});
+
+describe("a report only counts when the chosen identity sent it", () => {
+  const ready = facts({ bindings: [binding("env_dev")], selectedIdentityId: "machine_example", identities: [identity([report("env_dev")], [credential(["grant_env_dev"])])] });
+
+  it("is received when the identity that reported is the chosen one, for this service and environment", () => {
+    const p = onboardingProgress({ ...ready, observations: [run("env_dev", "svc_catalog", "machine_example")] }, now);
+    expect(p.receivedObservation).not.toBeNull();
+    expect(p.currentStepId).toBeNull();
+  });
+
+  it("is not enough that some identity reported: a report from another identity leaves the step open and is surfaced", () => {
+    const p = onboardingProgress({ ...ready, observations: [run("env_dev", "svc_catalog", "machine_other")] }, now);
+    expect(p.receivedObservation).toBeNull();
+    expect(p.otherIdentityObservation).not.toBeNull();
+    expect(p.currentStepId).toBe("reporting");
+    expect(p.steps.find((s) => s.id === "observation")!.state).toBe("todo");
+  });
+
+  it("finds the matching report even when another identity's report is newer", () => {
+    const p = onboardingProgress({ ...ready, observations: [run("env_dev", "svc_catalog", "machine_other"), run("env_dev", "svc_catalog", "machine_example")] }, now);
+    expect(p.receivedObservation!.identity.reporterId).toBe("machine_example");
+    expect(p.currentStepId).toBeNull();
+  });
+
+  it("does not count a report for another environment or service even from the right identity", () => {
+    expect(onboardingProgress({ ...ready, observations: [run("env_prod", "svc_catalog", "machine_example"), run("env_dev", "svc_other", "machine_example")] }, now).receivedObservation).toBeNull();
+  });
+
+  it("has nothing to match without a chosen identity", () => {
+    const p = onboardingProgress({ ...ready, selectedIdentityId: null, identities: [], observations: [run()] }, now);
+    expect(p.receivedObservation).toBeNull();
   });
 });
 

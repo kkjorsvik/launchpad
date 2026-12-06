@@ -14,7 +14,7 @@ import { bindingJson, bindingPage, credentialJson, grantJson, machineJson } from
 
 type Rec = Record<string, any>;
 const issuedValue = ["lpm1", "ISSUED", "VALUE", "0123456789"].join("_");
-const bareService = { id: "svc_bare", slug: "bare", name: "Bare service", owning_team_id: "team_a", environment_ids: [], requestable_environment_ids: [] };
+const bareService = { id: "svc_bare", revision: 1, slug: "bare", name: "Bare service", owning_team_id: "team_a", environment_ids: [], requestable_environment_ids: [] };
 
 let root: HTMLElement;
 let dispose: () => void = () => undefined;
@@ -35,7 +35,9 @@ function fakeBackend(seed: { bindings?: Rec[]; identities?: Rec[]; grants?: Reco
     grants: { ...(seed.grants ?? {}) } as Record<string, Rec[]>,
     credentials: { ...(seed.credentials ?? {}) } as Record<string, Rec[]>,
     runs: [...(seed.runs ?? [])],
+    services: { svc_catalog: { ...services[0] }, svc_web: { ...services[1] }, svc_bare: { ...bareService } } as Record<string, Rec>,
     fail: new Set<string>(),
+    eventCredential: "cred_1",
     seq: 100,
   };
   const next = (prefix: string): string => `${prefix}_${(w.seq += 1)}`;
@@ -72,9 +74,21 @@ function fakeBackend(seed: { bindings?: Rec[]; identities?: Rec[]; grants?: Reco
   };
 
   Object.assign(routes, {
-    "GET /v1/services/svc_catalog": () => services[0],
-    "GET /v1/services/svc_web": () => services[1],
-    "GET /v1/services/svc_bare": () => bareService,
+    "GET /v1/services/svc_catalog": () => w.services.svc_catalog,
+    "GET /v1/services/svc_web": () => w.services.svc_web,
+    "GET /v1/services/svc_bare": () => failing("GET service") ?? w.services.svc_bare,
+    // The lifecycle contract: an optimistic revision, 409 when stale even if the change is present, 200 without a bump when it already holds.
+    "POST /v1/services/svc_bare/environments": (request: Recorded) => {
+      const fail = failing("POST associate");
+      if (fail) return fail;
+      const current = w.services.svc_bare!;
+      if (body(request).expected_revision !== current.revision) return apiError(409, "conflict");
+      if (current.environment_ids.includes(body(request).environment_id)) return current;
+      current.environment_ids = [...current.environment_ids, body(request).environment_id];
+      current.revision += 1;
+      return current;
+    },
+    "GET /v1/deployment-observations/obs_example/events": () => page([{ event_id: "started", sequence: 1, kind: "started", reported: { occurred_at: "2026-12-05T10:00:00Z", data: {} }, derived: { received_at: "2026-12-05T10:00:01Z", ingest_seq: 1, flags: [] }, identity: { reporter_id: "machine_1", credential_id: w.eventCredential } }]),
     "GET /v1/destination-bindings": (request: Recorded) => {
       const serviceId = request.url.searchParams.get("service_id");
       return failing("GET bindings") ?? bindingPage(w.bindings.filter((binding) => !serviceId || binding.service_id === serviceId));
@@ -323,26 +337,153 @@ describe("environments", () => {
     expect(stateOf("destination")).toBe("Next");
   });
 
-  it("explains, in one isolated place, that an existing service without an environment cannot be onboarded yet", async () => {
-    const calls = stubFetch(fakeBackend().routes);
-    open("#/onboarding/svc_bare");
-    await settle(15);
-    expect(stateOf("environment")).toBe("Blocked");
-    const note = step("environment").querySelector(".limitation")!;
-    expect(note.textContent).toContain("no environments");
-    expect(note.textContent).toContain("Launchpad has no way to add one to a service that already exists");
-    expect(note.querySelector('a[href="#/services/new"]')).not.toBeNull();
-    expect(step("environment").querySelector("form, select")).toBeNull();
-    expect(stateOf("destination")).toBe("Not yet");
-    expect(writes(calls)).toHaveLength(0);
+  describe("a service with no environment yet", () => {
+    const form = () => step("environment").querySelector("form")!;
+
+    it("offers to associate an existing environment, as the current step, not a dead end", async () => {
+      stubFetch(fakeBackend().routes);
+      open("#/onboarding/svc_bare");
+      await settle(15);
+      expect(stateOf("environment")).toBe("Next");
+      expect(step("environment").textContent).toContain("has no environments yet");
+      expect(step("environment").textContent).toContain("Associating is permanent");
+      expect([...(field(form(), "associate_environment") as HTMLSelectElement).options].map((o) => o.textContent)).toEqual(["Choose an environment", "Development", "Production"]);
+      expect(stateOf("destination")).toBe("Not yet");
+    });
+
+    it("asks for confirmation that says what association does and cannot do, and writes nothing on cancel", async () => {
+      const calls = stubFetch(fakeBackend().routes);
+      open("#/onboarding/svc_bare");
+      await settle(15);
+      fill(form(), "associate_environment", "env_dev");
+      await submit(step("environment"));
+      expect(dialog()!.textContent).toContain("Associate Development with Bare service?");
+      expect(dialog()!.textContent).toContain("It cannot be undone");
+      expect(dialog()!.textContent).toContain("environment-wide grant that already exists");
+      expect(dialog()!.textContent).toContain("No destination, release, credential or deployment is created");
+      dialogButton("Cancel").click();
+      await settle();
+      expect(writes(calls)).toHaveLength(0);
+    });
+
+    it("sends the revision it read, refreshes authoritative progress and moves on with the new environment chosen", async () => {
+      const backend = fakeBackend();
+      const calls = stubFetch(backend.routes);
+      open("#/onboarding/svc_bare");
+      await settle(15);
+      fill(form(), "associate_environment", "env_dev");
+      await submit(step("environment"));
+      dialogButton("Associate environment").click();
+      await settle(15);
+      expect(writePaths(calls)).toEqual(["POST /v1/services/svc_bare/environments"]);
+      expect(body(writes(calls)[0]!)).toEqual({ expected_revision: 1, environment_id: "env_dev" });
+      expect(backend.w.services.svc_bare!.revision).toBe(2);
+      expect(window.location.hash).toBe("#/onboarding/svc_bare?environment_id=env_dev");
+      expect(stateOf("environment")).toBe("Done");
+      expect(stateOf("destination")).toBe("Next");
+      expect(root.querySelector(".onboarding-notice")!.textContent).toContain("Development is now associated with Bare service");
+    });
+
+    it("does not overwrite a newer change: a stale revision is refused, nothing is retried, and the page shows the current state", async () => {
+      const backend = fakeBackend();
+      const calls = stubFetch(backend.routes);
+      open("#/onboarding/svc_bare");
+      await settle(15);
+      // Someone else associates Production after this page loaded.
+      backend.w.services.svc_bare!.environment_ids = ["env_prod"];
+      backend.w.services.svc_bare!.revision = 2;
+      fill(form(), "associate_environment", "env_dev");
+      await submit(step("environment"));
+      dialogButton("Associate environment").click();
+      await settle(15);
+      expect(writePaths(calls)).toEqual(["POST /v1/services/svc_bare/environments"]);
+      expect(root.querySelector(".onboarding-notice")!.textContent).toContain("changed while you were editing it (revision 1, now 2)");
+      expect(root.querySelector(".onboarding-notice")!.textContent).toContain("Nothing was saved");
+      // The refreshed service now has Production, and Development was not added.
+      expect(backend.w.services.svc_bare!.environment_ids).toEqual(["env_prod"]);
+      // The service now has exactly one environment, so the refreshed page continues with it, not with the one that was refused.
+      expect(window.location.hash).toBe("#/onboarding/svc_bare?environment_id=env_prod");
+      expect(stateOf("environment")).toBe("Done");
+      expect(step("environment").textContent).toContain("Production");
+    });
+
+    it("treats a stale revision as a conflict even when the same change is already present", async () => {
+      const backend = fakeBackend();
+      const calls = stubFetch(backend.routes);
+      open("#/onboarding/svc_bare");
+      await settle(15);
+      backend.w.services.svc_bare!.environment_ids = ["env_dev"];
+      backend.w.services.svc_bare!.revision = 2;
+      fill(form(), "associate_environment", "env_dev");
+      await submit(step("environment"));
+      dialogButton("Associate environment").click();
+      await settle(15);
+      expect(writes(calls)).toHaveLength(1);
+      expect(root.querySelector(".onboarding-notice")!.textContent).toContain("Nothing was saved");
+      expect(backend.w.services.svc_bare!.revision).toBe(2);
+      expect(window.location.hash).toBe("#/onboarding/svc_bare?environment_id=env_dev");
+    });
+
+    it("explains a refusal for lack of permission without changing anything", async () => {
+      const backend = fakeBackend();
+      backend.routes["POST /v1/services/svc_bare/environments"] = () => apiError(403, "access_denied");
+      stubFetch(backend.routes);
+      open("#/onboarding/svc_bare");
+      await settle(15);
+      fill(form(), "associate_environment", "env_dev");
+      await submit(step("environment"));
+      dialogButton("Associate environment").click();
+      await settle(15);
+      expect(text()).toContain("Only organization administrators can associate an environment");
+      expect(stateOf("environment")).toBe("Next");
+    });
+
+    it("says what to do when no environment exists at all, and never offers an empty form", async () => {
+      stubFetch(fakeBackend().routes);
+      const directory = new Directory(parseServices([...services, bareService]), []);
+      dispose = renderOnboarding(root, { directory, role: "admin", navigate, refreshDirectory: async () => undefined }, parseHash("#/onboarding/svc_bare"));
+      await settle(15);
+      expect(step("environment").textContent).toContain("No environments exist in this organization yet");
+      expect(step("environment").querySelector('a[href="#/delivery"]')).not.toBeNull();
+      expect(step("environment").querySelector("select")).toBeNull();
+    });
   });
 
-  it("never invents an environment-association request", async () => {
+  describe("a service that already has environments", () => {
+    it("offers to associate another one, listing only the ones not yet associated", async () => {
+      stubFetch(fakeBackend().routes);
+      open("#/onboarding/svc_web");
+      await settle(15);
+      const disclosure = step("environment").querySelector("details")!;
+      expect(disclosure.querySelector("summary")!.textContent).toBe("Associate another environment");
+      expect([...(field(disclosure, "associate_environment") as HTMLSelectElement).options].map((o) => o.textContent)).toEqual(["Choose an environment", "Production"]);
+    });
+
+    it("says so when every environment is already associated", async () => {
+      stubFetch(fakeBackend().routes);
+      open("#/onboarding/svc_catalog");
+      await settle(15);
+      expect(step("environment").textContent).toContain("Every environment that exists is already associated");
+      expect(step("environment").querySelector("details")).toBeNull();
+    });
+  });
+
+  it("has no control that removes an environment anywhere in the workflow", async () => {
+    stubFetch(fakeBackend().routes);
+    for (const hash of ["#/onboarding/svc_web", "#/onboarding/svc_bare", "#/onboarding/svc_catalog"]) {
+      open(hash);
+      await settle(15);
+      expect([...root.querySelectorAll("button, a")].map((el) => el.textContent).filter((label) => /remov|detach|disassociat|delete/i.test(label ?? ""))).toEqual([]);
+      dispose();
+    }
+  });
+
+  it("never invents an environment-association request outside the documented route", async () => {
     const calls = stubFetch(fakeBackend().routes);
     open("#/onboarding/svc_bare");
     await settle(15);
-    expect(calls.filter((call) => /environment/i.test(call.url.pathname) && call.method !== "GET")).toEqual([]);
-    expect(calls.some((call) => call.method === "PUT" || call.method === "PATCH")).toBe(false);
+    expect(calls.filter((call) => call.method !== "GET")).toEqual([]);
+    expect(calls.some((call) => call.method === "PUT" || call.method === "PATCH" || call.method === "DELETE")).toBe(false);
   });
 });
 
@@ -715,10 +856,11 @@ describe("reporter configuration step", () => {
 
 describe("first reported deployment", () => {
   const waiting = () => fakeBackend({ bindings: [k8sBinding()], identities: [reporter()], grants: { machine_1: [reportGrant()] }, credentials: { machine_1: [credentialJson({ id: "cred_1", machine_identity_id: "machine_1", grant_ids: ["grant_report"], secret: undefined, verifier: undefined })] } });
-  const addRun = (backend: ReturnType<typeof fakeBackend>, environmentId = "env_dev") => {
+  const addRun = (backend: ReturnType<typeof fakeBackend>, environmentId = "env_dev", reporterId = "machine_1") => {
     const run = runJson();
     run.derived.service_id = "svc_web";
     run.derived.environment_id = environmentId;
+    run.identity.reporter_id = reporterId;
     backend.w.runs.push(run);
   };
   const openWaiting = async (backend: ReturnType<typeof fakeBackend>) => {
@@ -732,7 +874,7 @@ describe("first reported deployment", () => {
     await openWaiting(backend);
     expect(stateOf("observation")).toBe("Not yet");
     expect(stateOf("reporting")).toBe("Next");
-    expect(step("observation").textContent).toContain("Waiting for the first deployment report");
+    expect(step("observation").textContent).toContain("Waiting for the first deployment report from “Web reporter”");
     addRun(backend);
     [...step("observation").querySelectorAll("button")].find((b) => b.textContent === "Check now")!.click();
     await settle(15);
@@ -741,6 +883,77 @@ describe("first reported deployment", () => {
     expect(text()).toContain("Onboarding is complete for this environment");
     expect(step("observation").querySelector('a[href^="#/deployments/obs_"]')).not.toBeNull();
     expect(step("observation").textContent).toContain("That is receipt, not success");
+    expect(step("observation").textContent).toContain("received a report from this identity");
+    expect(step("observation").textContent).toContain("sent by Web reporter");
+  });
+
+  describe("what the completion actually establishes", () => {
+    it("names the service, the environment and the identity, and which credential sent it when the events say so", async () => {
+      const backend = waiting();
+      addRun(backend);
+      await openWaiting(backend);
+      expect(step("observation").textContent).toContain("It is for Web frontend in Development");
+      expect(step("observation").textContent).toContain("sent by Web reporter");
+      expect(step("observation").textContent).toContain("Every event in the report was sent with credential cred_1 of this identity");
+    });
+
+    it("says the credential is not established when the events used one that is not among this identity's", async () => {
+      const backend = waiting();
+      backend.w.eventCredential = "cred_unknown";
+      addRun(backend);
+      await openWaiting(backend);
+      expect(step("observation").textContent).toContain("cred_unknown, which is not among this identity's credentials");
+      expect(step("observation").textContent).toContain("is not established");
+      expect(stateOf("observation")).toBe("Done");
+    });
+
+    it("says so, rather than guessing, when the events cannot be read", async () => {
+      const backend = waiting();
+      addRun(backend);
+      backend.routes["GET /v1/deployment-observations/obs_example/events"] = () => apiError(500, "internal_error");
+      await openWaiting(backend);
+      expect(step("observation").textContent).toContain("Which credential sent it could not be read just now");
+      expect(stateOf("observation")).toBe("Done");
+    });
+
+    it("does not call a report from another identity a confirmation, and stays open with an explanation", async () => {
+      const backend = waiting();
+      addRun(backend, "env_dev", "machine_other");
+      await openWaiting(backend);
+      expect(stateOf("observation")).toBe("Not yet");
+      expect(step("observation").textContent).toContain("A report for this service and environment already exists, but not from this identity");
+      expect(step("observation").textContent).toContain("does not show that this identity's credential works");
+      expect(root.textContent).not.toContain("Onboarding is complete");
+    });
+
+    it("closes when the chosen identity's own report arrives, even though another identity reported first", async () => {
+      const backend = waiting();
+      addRun(backend, "env_dev", "machine_other");
+      await openWaiting(backend);
+      addRun(backend, "env_dev", "machine_1");
+      [...step("observation").querySelectorAll("button")].find((b) => b.textContent === "Check now")!.click();
+      await settle(15);
+      expect(stateOf("observation")).toBe("Done");
+      expect(root.textContent).toContain("Onboarding is complete for this environment");
+    });
+
+    it("tells the person when only other identities have reported, on a manual check", async () => {
+      const backend = waiting();
+      await openWaiting(backend);
+      addRun(backend, "env_dev", "machine_other");
+      [...step("observation").querySelectorAll("button")].find((b) => b.textContent === "Check now")!.click();
+      await settle(15);
+      expect(step("observation").textContent).toContain("Only reports from other identities so far");
+      expect(stateOf("observation")).toBe("Not yet");
+    });
+
+    it("does not read the first report's events until a matching report exists", async () => {
+      const backend = waiting();
+      const calls = stubFetch(backend.routes);
+      open("#/onboarding/svc_web?environment_id=env_dev&machine_id=machine_1");
+      await settle(15);
+      expect(calls.map((call) => call.url.pathname).some((path) => path.endsWith("/events"))).toBe(false);
+    });
   });
 
   it("checks again by itself every ten seconds while open, and stops when left", async () => {
@@ -752,7 +965,7 @@ describe("first reported deployment", () => {
     await vi.advanceTimersByTimeAsync(10_000);
     await settle(10);
     expect(calls.length).toBeGreaterThan(before);
-    expect(calls.at(-1)!.url.searchParams.get("limit")).toBe("1");
+    expect(calls.at(-1)!.url.searchParams.get("limit")).toBe("25");
     expect(calls.at(-1)!.url.searchParams.get("environment_id")).toBe("env_dev");
     addRun(backend);
     await vi.advanceTimersByTimeAsync(10_000);
@@ -869,5 +1082,45 @@ describe("accessibility", () => {
     }
     expect(root.querySelectorAll('[aria-current="step"]')).toHaveLength(1);
     expect(sections.every((section) => section.querySelector("h3 .pill")!.textContent!.length > 0)).toBe(true);
+  });
+});
+
+describe("reporter configuration guidance in the page", () => {
+  const ready = (binding: Rec) => fakeBackend({ bindings: [binding], identities: [reporter()], grants: { machine_1: [reportGrant()] }, credentials: { machine_1: [credentialJson({ id: "cred_1", machine_identity_id: "machine_1", grant_ids: ["grant_report"], secret: undefined, verifier: undefined })] } });
+  const show = async (binding: Rec) => {
+    stubFetch(ready(binding).routes);
+    open("#/onboarding/svc_web?environment_id=env_dev&machine_id=machine_1");
+    await settle(15);
+    return step("reporting");
+  };
+  const ecsBinding = bindingJson({ id: "binding_ecs", service_id: "svc_web", environment_id: "env_dev", destination_type: "aws-ecs", revision: 1 });
+
+  it("lists what to have ready before the step, for every workload", async () => {
+    const panel = await show(k8sBinding());
+    const before = [...panel.querySelectorAll(".config-block")].find((block) => block.querySelector("h4")!.textContent === "Before you start")!;
+    expect(before.textContent).toContain("reviewed launchpad-report binary");
+    expect(before.textContent).toContain("prepare.py and observe.py copied from examples/reporting");
+    expect(before.textContent).toContain("relative to your checkout");
+  });
+
+  it("shows no qualification for Kubernetes", async () => {
+    expect((await show(k8sBinding())).querySelector(".limitation")).toBeNull();
+  });
+
+  it("puts the ECS qualification above the steps, as a note, before anything can be copied", async () => {
+    const panel = await show(ecsBinding);
+    const note = panel.querySelector(".limitation")!;
+    expect(note.textContent).toContain("Read this first: ECS goes beyond the reviewed examples.");
+    expect(note.textContent).toContain("There is no reviewed ECS example");
+    expect(note.textContent).toContain("placeholder for your own ECS deployment step");
+    expect(note.getAttribute("role")).toBe("note");
+    const order = [...panel.querySelectorAll(".limitation, .config-steps, .config-text")];
+    expect(order[0]).toBe(note);
+  });
+
+  it("states what a report proves, and that Launchpad did not check the infrastructure", async () => {
+    const panel = await show(ecsBinding);
+    expect(panel.textContent).toContain("Reports are claims by your pipeline");
+    expect(panel.textContent).toContain("does not run, approve or verify the deployment");
   });
 });

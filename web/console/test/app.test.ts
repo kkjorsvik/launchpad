@@ -402,3 +402,97 @@ describe("console shell", () => {
     expect(calls.length).toBe(before);
   });
 });
+
+describe("shell navigation and orientation", () => {
+  const nav = (label: string) => [...document.querySelectorAll<HTMLElement>("#console-navigation .nav-item")].find((b) => b.textContent === label)!;
+
+  it("names the current page in the document title, and updates it as the person moves", async () => {
+    await boot(admin);
+    expect(document.title).toBe("Overview · Launchpad");
+    nav("Services").click();
+    await settle(15);
+    expect(document.title).toBe("Services · Launchpad");
+    nav("Machine identities").click();
+    await settle(15);
+    expect(document.title).toBe("Machine identities · Launchpad");
+  });
+
+  it("moves focus to the new page's heading when the person goes to another page, so assistive technology announces it", async () => {
+    await boot(admin);
+    expect(document.activeElement).not.toBe(document.getElementById("workspace-title"));
+    nav("Deployments").click();
+    await settle(15);
+    expect(document.activeElement).toBe(document.getElementById("workspace-title"));
+    expect(document.getElementById("workspace-title")!.getAttribute("tabindex")).toBe("-1");
+  });
+
+  it("does not take focus when only a filter in the address changed", async () => {
+    await boot(member);
+    const input = document.createElement("input");
+    document.body.append(input);
+    input.focus();
+    window.location.hash = "#/deployments?state=failed";
+    await settle(15);
+    expect(document.activeElement).toBe(input);
+  });
+
+  it("does not take focus on the first load", async () => {
+    window.location.hash = "#/services";
+    await boot(admin);
+    expect(document.activeElement).not.toBe(document.getElementById("workspace-title"));
+  });
+
+  it("has a skip link that moves focus to the content without touching the address", async () => {
+    await boot(admin);
+    window.location.hash = "#/services";
+    await settle(15);
+    const hash = window.location.hash;
+    const skip = document.getElementById("skip-link") as HTMLButtonElement;
+    expect(skip.tagName).toBe("BUTTON");
+    expect(skip.textContent).toBe("Skip to content");
+    skip.click();
+    expect(document.activeElement).toBe(document.getElementById("console-main"));
+    expect(window.location.hash).toBe(hash);
+    expect(document.querySelector("main")!.id).toBe("console-main");
+  });
+
+  it("is the first thing reachable by keyboard", async () => {
+    await boot(admin);
+    const focusable = [...document.querySelectorAll<HTMLElement>("button, a[href], input, select, textarea, [tabindex='0']")].filter((el) => !el.hidden && el.tabIndex >= 0);
+    expect(focusable[0]!.id).toBe("skip-link");
+  });
+});
+
+describe("what an administrator can find from the overview", () => {
+  it("lists the common tasks, each leading to a real page, and the older pages remain", async () => {
+    await boot(admin);
+    const tasks = document.querySelector('section[aria-labelledby="common-tasks-title"]')!;
+    expect(tasks.querySelector("h2")!.textContent).toBe("Common tasks");
+    const targets = [...tasks.querySelectorAll<HTMLElement>("[data-open-page]")].map((button) => button.dataset.openPage);
+    expect(targets).toEqual(["onboarding", "services", "destinations", "machines", "providers", "deployments"]);
+    for (const target of targets) expect(document.querySelector(`#console-navigation [data-page="${target}"]`), String(target)).not.toBeNull();
+    expect([...document.querySelectorAll<HTMLElement>(".overview-links > [data-open-page]")].map((b) => b.dataset.openPage)).toEqual(expect.arrayContaining(["catalog", "delivery", "organization"]));
+  });
+
+  it("opens the page a task card names", async () => {
+    await boot(admin);
+    (document.querySelector('[data-open-page="onboarding"]') as HTMLElement).click();
+    await settle(15);
+    expect(window.location.hash).toBe("#/onboarding");
+    expect(document.getElementById("workspace-title")!.textContent).toBe("Onboarding");
+  });
+
+  it("points from the older Catalog and Delivery pages to where newer operations live, without removing what they do", async () => {
+    await boot(admin);
+    const pointers = [...document.querySelectorAll(".legacy-pointer")];
+    expect(pointers).toHaveLength(2);
+    expect(pointers[0]!.textContent).toContain("renamed, given another environment, or onboarded");
+    expect(pointers[0]!.textContent).toContain("Both ways create the same record");
+    expect(pointers[0]!.querySelector('a[href="#/onboarding"]')).not.toBeNull();
+    expect(pointers[1]!.textContent).toContain("Environments are created here");
+    for (const href of ["#/destinations", "#/machines", "#/providers"]) expect(pointers[1]!.querySelector(`a[href="${href}"]`)).not.toBeNull();
+    // The older forms are still there.
+    expect(document.getElementById("service-form")).not.toBeNull();
+    expect(document.getElementById("environment-form")).not.toBeNull();
+  });
+});
