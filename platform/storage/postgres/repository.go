@@ -121,14 +121,14 @@ func loadAuthorizationContextInTx(ctx context.Context, tx pgx.Tx, userID domain.
 	}
 	rows.Close()
 
-	rows, err = tx.Query(ctx, `SELECT id, organization_id, owning_team_id, project_id, slug, name, created_at FROM services WHERE organization_id=$1 ORDER BY id`, organizationID)
+	rows, err = tx.Query(ctx, `SELECT id, organization_id, owning_team_id, project_id, slug, name, created_at, revision FROM services WHERE organization_id=$1 ORDER BY id`, organizationID)
 	if err != nil {
 		return domain.AuthorizationContext{}, fmt.Errorf("load services: %w", err)
 	}
 	for rows.Next() {
 		var item domain.Service
 		var projectID *string
-		if err := rows.Scan(&item.ID, &item.OrganizationID, &item.OwningTeamID, &projectID, &item.Slug, &item.Name, &item.CreatedAt); err != nil {
+		if err := rows.Scan(&item.ID, &item.OrganizationID, &item.OwningTeamID, &projectID, &item.Slug, &item.Name, &item.CreatedAt, &item.Revision); err != nil {
 			rows.Close()
 			return domain.AuthorizationContext{}, fmt.Errorf("scan service: %w", err)
 		}

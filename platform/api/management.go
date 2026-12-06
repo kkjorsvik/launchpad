@@ -73,6 +73,7 @@ type projectResponse struct {
 }
 
 type serviceResponse struct {
+	Revision                  int64                  `json:"revision"`
 	ID                        domain.ServiceID       `json:"id"`
 	Slug                      string                 `json:"slug"`
 	Name                      string                 `json:"name"`
@@ -178,6 +179,8 @@ func (h *Handler) registerManagementRoutes(mux *http.ServeMux, authenticator Aut
 	mux.Handle("GET /v1/teams/{teamID}/members", RequireAuthentication(authenticator, http.HandlerFunc(h.listTeamUsers)))
 	mux.Handle("PUT /v1/teams/{teamID}/members/{userID}", RequireAuthentication(authenticator, http.HandlerFunc(h.updateTeamMembership)))
 	mux.Handle("POST /v1/services", RequireAuthentication(authenticator, http.HandlerFunc(h.createService)))
+	mux.Handle("PUT /v1/services/{serviceID}", RequireAuthentication(authenticator, http.HandlerFunc(h.updateServiceMetadata)))
+	mux.Handle("POST /v1/services/{serviceID}/environments", RequireAuthentication(authenticator, http.HandlerFunc(h.addServiceEnvironment)))
 	mux.Handle("GET /v1/services/{serviceID}/repositories", RequireAuthentication(authenticator, http.HandlerFunc(h.listServiceRepositories)))
 	mux.Handle("POST /v1/services/{serviceID}/repositories", RequireAuthentication(authenticator, http.HandlerFunc(h.linkServiceRepository)))
 	mux.Handle("DELETE /v1/services/{serviceID}/repositories/{linkID}", RequireAuthentication(authenticator, http.HandlerFunc(h.unlinkServiceRepository)))
@@ -475,7 +478,7 @@ func (h *Handler) createService(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusCreated, serviceResponse{
-		ID: service.ID, Slug: service.Slug, Name: service.Name,
+		ID: service.ID, Revision: service.Revision, Slug: service.Slug, Name: service.Name,
 		OwningTeamID: service.OwningTeamID, ProjectID: service.ProjectID, Environments: input.EnvironmentIDs,
 	})
 }

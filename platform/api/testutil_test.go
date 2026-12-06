@@ -86,8 +86,8 @@ func (w *world) snapshot(user domain.UserID) (domain.AuthorizationContext, bool)
 			{ID: "om-" + domain.OrganizationMemberID(user), OrganizationID: testOrg, UserID: user, Role: orgRole, Status: membershipStatus}},
 		Teams: []domain.Team{{ID: "team-a", OrganizationID: testOrg, Slug: "a", Name: "A"}, {ID: "team-b", OrganizationID: testOrg, Slug: "b", Name: "B"}},
 		Services: []domain.Service{
-			{ID: "svc-a", OrganizationID: testOrg, OwningTeamID: "team-a", Slug: "svc-a", Name: "Service A"},
-			{ID: "svc-b", OrganizationID: testOrg, OwningTeamID: "team-b", Slug: "svc-b", Name: "Service B"}},
+			{ID: "svc-a", Revision: 1, OrganizationID: testOrg, OwningTeamID: "team-a", Slug: "svc-a", Name: "Service A"},
+			{ID: "svc-b", Revision: 1, OrganizationID: testOrg, OwningTeamID: "team-b", Slug: "svc-b", Name: "Service B"}},
 		Environments: []domain.Environment{
 			{ID: "env-dev", OrganizationID: testOrg, Slug: "dev", Name: "Dev", ApprovalPolicy: domain.ApprovalNotRequired},
 			{ID: "env-prod", OrganizationID: testOrg, Slug: "prod", Name: "Prod", ApprovalPolicy: domain.ApprovalRequiredByDifferentUser}},
@@ -265,7 +265,7 @@ func (f *fakeRepo) CreateProject(_ context.Context, actor domain.UserID, org dom
 }
 
 func (f *fakeRepo) CreateService(_ context.Context, actor domain.UserID, org domain.OrganizationID, team domain.TeamID, project *domain.ProjectID, envs []domain.EnvironmentID, slug, name string) (domain.Service, error) {
-	return domain.Service{ID: "svc-new", OwningTeamID: team, Slug: slug, Name: name}, f.record("CreateService", actor, org, team, project, envs, slug, name)
+	return domain.Service{ID: "svc-new", Revision: 1, OwningTeamID: team, Slug: slug, Name: name}, f.record("CreateService", actor, org, team, project, envs, slug, name)
 }
 
 func (f *fakeRepo) ListServiceRepositories(_ context.Context, org domain.OrganizationID, service domain.ServiceID) ([]domain.ServiceRepository, error) {

@@ -18,6 +18,7 @@ existing GET /v1/services array:
   "id": "svc_example",
   "slug": "website",
   "name": "Personal website",
+  "revision": 1,
   "owning_team_id": "team_example",
   "project_id": "prj_example",
   "environment_ids": ["env_home"],

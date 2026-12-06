@@ -40,10 +40,14 @@ func (h *Handler) getService(w http.ResponseWriter, r *http.Request) {
 }
 
 func formatService(snapshot domain.AuthorizationContext, service domain.Service) serviceResponse {
-	return serviceResponse{ID: service.ID, Slug: service.Slug, Name: service.Name,
+	return formatServiceState(domain.ProjectServiceState(snapshot, service))
+}
+
+func formatServiceState(state domain.ServiceState) serviceResponse {
+	service := state.Service
+	return serviceResponse{ID: service.ID, Revision: service.Revision, Slug: service.Slug, Name: service.Name,
 		OwningTeamID: service.OwningTeamID, ProjectID: service.ProjectID,
-		Environments:              serviceEnvironmentIDs(snapshot, service.ID),
-		RequestableEnvironmentIDs: serviceRequestableEnvironmentIDs(snapshot, service.ID)}
+		Environments: state.EnvironmentIDs, RequestableEnvironmentIDs: state.RequestableEnvironmentIDs}
 }
 
 func (h *Handler) catalogReader(w http.ResponseWriter, r *http.Request) (CatalogReadRepository, Principal, bool) {

@@ -154,6 +154,7 @@ type Project struct {
 
 type Service struct {
 	ID             ServiceID
+	Revision       int64
 	OrganizationID OrganizationID
 	OwningTeamID   TeamID
 	ProjectID      *ProjectID
