@@ -22,18 +22,25 @@ import {
   parseObservationEvent,
   parseObservationRun,
   parsePage,
-  parseProjects,
   parseProviderConnections,
-  parseRegisteredReleases,
+  parseCatalogMetadata,
+  parseRegisteredRelease,
+  parseService,
   parseRevisionPage,
   parseServices,
-  parseTeams,
 } from "../src/api/contract";
 import { changedFields } from "../src/pages/destinations/history";
+import { bodies } from "../src/api/writes";
+import { parseTeams, parseIssuedCredential, parseMachineCredential, parseMachineGrant, parseMachineIdentity, parseProviderConnection } from "../src/api/contract";
 
 const env = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env ?? {};
 const base = env.LAUNCHPAD_CONTRACT_URL;
 const token = env.LAUNCHPAD_CONTRACT_TOKEN;
+
+async function send(method: string, path: string, body?: unknown): Promise<{ status: number; json: any }> {
+  const response = await fetch(`${base}${path}`, { method, headers: { Authorization: `Bearer ${token}`, Accept: "application/json", ...(body === undefined ? {} : { "Content-Type": "application/json" }) }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+  return { status: response.status, json: await response.json().catch(() => null) };
+}
 
 async function get(path: string): Promise<unknown> {
   const response = await fetch(`${base}${path}`, { headers: { Authorization: `Bearer ${token}`, Accept: "application/json" } });
@@ -76,31 +83,55 @@ describe.skipIf(!base || !token)("live control plane contract", () => {
     parsePage(await get("/v1/deployment-observations?state=failed"), "filtered", parseObservationRun);
   });
 
-  it("parses the real release registry for every service, including typed and legacy artifacts", async () => {
+  it("parses the real release history through the server's keyset pagination, including typed and legacy artifacts", async () => {
     const serviceList = parseServices(await get("/v1/services"));
     const seen = new Set<string>();
     let total = 0;
     for (const service of serviceList) {
-      const releases = parseRegisteredReleases(await get(`/v1/services/${service.id}/releases`));
-      for (const release of releases) {
-        total += 1;
-        expect(release.serviceId).toBe(service.id);
-        expect(release.artifacts.length).toBeGreaterThan(0);
-        for (const artifact of release.artifacts) {
-          seen.add(artifact.type);
-          expect(artifact.digest).toMatch(/^sha256:[0-9a-f]{64}$/);
+      const full: string[] = [];
+      let after: string | null = null;
+      let pages = 0;
+      do {
+        // A page size of 2 forces several pages out of the seeded history.
+        const query: string = `limit=2${after ? `&after=${encodeURIComponent(after)}` : ""}`;
+        const page = parsePage(await get(`/v1/services/${service.id}/releases?${query}`), "releases", parseRegisteredRelease);
+        pages += 1;
+        expect(page.items.length).toBeLessThanOrEqual(2);
+        for (const release of page.items) {
+          full.push(release.id);
+          total += 1;
+          expect(release.serviceId).toBe(service.id);
+          expect(release.artifacts.length).toBeGreaterThan(0);
+          for (const artifact of release.artifacts) {
+            seen.add(artifact.type);
+            expect(artifact.digest).toMatch(/^sha256:[0-9a-f]{64}$/);
+          }
         }
-      }
+        after = page.nextAfter;
+      } while (after && pages < 50);
+      expect(new Set(full).size).toBe(full.length);
+      // The legacy no-query array lists the same releases in the same order.
+      expect((await get(`/v1/services/${service.id}/releases`) as { id: string }[]).map((release) => release.id)).toEqual(full);
     }
-    expect(total).toBeGreaterThan(0);
+    expect(total).toBeGreaterThan(2);
     console.log(`live contract: parsed ${total} releases with artifact types: ${[...seen].sort().join(", ")}`);
   });
 
-  it("resolves ownership names from the real team and project lists", async () => {
-    const teams = parseTeams(await get("/v1/teams"));
-    parseProjects(await get("/v1/projects"));
+  it("reads one service and one release through the scoped detail endpoints, and 404s on a foreign pair", async () => {
+    const [service] = parseServices(await get("/v1/services"));
+    expect(parseService(await get(`/v1/services/${service!.id}`))).toEqual(service);
+    const first = parsePage(await get(`/v1/services/${service!.id}/releases?limit=1`), "releases", parseRegisteredRelease).items[0]!;
+    expect(parseRegisteredRelease(await get(`/v1/services/${service!.id}/releases/${first.id}`))).toEqual(first);
+    const missing = await fetch(`${base}/v1/services/${service!.id}/releases/rel_does_not_exist`, { headers: { Authorization: `Bearer ${token}` } });
+    expect(missing.status).toBe(404);
+  });
+
+  it("resolves team and project names from the scoped catalog metadata", async () => {
+    const metadata = parseCatalogMetadata(await get("/v1/catalog-metadata"));
     const owners = new Set(parseServices(await get("/v1/services")).map((service) => service.owningTeamId));
-    for (const owner of owners) expect(teams.some((team) => team.id === owner)).toBe(true);
+    for (const owner of owners) expect(metadata.teams.some((team) => team.id === owner)).toBe(true);
+    // Only records referenced by visible services are returned, never the whole directory.
+    expect(metadata.teams.length).toBeLessThanOrEqual(owners.size);
   });
 
   it("links every observation matched to a release to a release the registry actually lists", async () => {
@@ -110,8 +141,7 @@ describe.skipIf(!base || !token)("live control plane contract", () => {
       const releaseId = run.derived.release.id;
       if (!releaseId) continue;
       linked += 1;
-      const releases = parseRegisteredReleases(await get(`/v1/services/${run.derived.serviceId}/releases`));
-      expect(releases.some((release) => release.id === releaseId)).toBe(true);
+      expect(parseRegisteredRelease(await get(`/v1/services/${run.derived.serviceId}/releases/${releaseId}`)).id).toBe(releaseId);
       const filtered = parsePage(await get(`/v1/deployment-observations?service_id=${run.derived.serviceId}&release_id=${releaseId}`), "filtered", parseObservationRun);
       expect(filtered.items.some((item) => item.id === run.id)).toBe(true);
     }
@@ -159,5 +189,69 @@ describe.skipIf(!base || !token)("live control plane contract", () => {
     expect(credentials.length).toBeGreaterThan(0);
     expect(JSON.stringify(raw)).not.toContain("lpm1_");
     expect(JSON.stringify(credentials)).not.toContain("lpm1_");
+  });
+
+  // The write layer's request bodies, sent to the real server. The seeded data is disposable, so these create real records.
+  it("accepts the bodies the administrative pages send, and parses the real responses", async () => {
+    const unique = Date.now().toString(36);
+    const [team] = parseTeams(await get("/v1/teams"));
+    const [env] = (await get("/v1/environments")) as { id: string }[];
+    expect(team && env).toBeTruthy();
+
+    // Service: created with its environments, and visible through the scoped read.
+    const created = await send("POST", "/v1/services", bodies.service({ slug: `live-${unique}`, name: `Live ${unique}`, owningTeamId: team!.id, environmentIds: [env!.id] }));
+    expect(created.status).toBe(201);
+    const service = parseService(created.json);
+    expect(service.environmentIds).toEqual([env!.id]);
+    expect(parseService(await get(`/v1/services/${service.id}`)).slug).toBe(`live-${unique}`);
+    expect((await send("POST", "/v1/services", bodies.service({ slug: `live-${unique}`, name: "Duplicate", owningTeamId: team!.id, environmentIds: [] }))).status).toBe(409);
+
+    // Destination: create, revise with the revision it was shown at, a stale revise is refused, then disable.
+    const settings = { destinationType: "aws-ecs", locator: { account_id: "123456789012", region: "us-east-1", cluster: "live", service: unique }, executionConnectionId: null, enabled: true };
+    const binding = await send("POST", "/v1/destination-bindings", bodies.bindingCreate(service.id, env!.id, settings));
+    expect(binding.status).toBe(201);
+    const bound = parseDestinationBinding(binding.json);
+    expect(bound.revision).toBe(1);
+    const revised = await send("PUT", `/v1/destination-bindings/${bound.id}`, bodies.bindingRevise(1, { ...settings, locator: { ...settings.locator, service: `${unique}-v2` } }));
+    expect(revised.status).toBe(200);
+    expect(parseDestinationBinding(revised.json).revision).toBe(2);
+    expect((await send("PUT", `/v1/destination-bindings/${bound.id}`, bodies.bindingRevise(1, settings))).status).toBe(409);
+    const disabled = await send("POST", `/v1/destination-bindings/${bound.id}/disable`, bodies.bindingDisable(2));
+    expect(parseDestinationBinding(disabled.json)).toMatchObject({ revision: 3, enabled: false });
+
+    // Provider connection: the reference goes in, and never comes back as text the parser keeps.
+    const provider = { name: `Live ${unique}`, providerType: "github", enabled: true, configuration: { app_id: "999", endpoint: "https://api.github.com" }, credentialReferences: { private_key: "env:LIVE_TEST_KEY" } };
+    const connection = parseProviderConnection((await send("POST", "/v1/provider-connections", bodies.provider(provider))).json);
+    expect(JSON.stringify(connection)).not.toContain("LIVE_TEST_KEY");
+    expect((await send("PUT", `/v1/provider-connections/${connection.id}`, bodies.provider({ ...provider, name: `Renamed ${unique}` }))).status).toBe(200);
+    expect(parseProviderConnection((await send("POST", `/v1/provider-connections/${connection.id}/disable`)).json).enabled).toBe(false);
+
+    // Machine identity: create, source, grant, credential (secret once), rotate, revoke, revoke grant, disable.
+    const identity = parseMachineIdentity((await send("POST", "/v1/machine-identities", bodies.machineName(`Live ${unique}`))).json);
+    expect(parseMachineIdentity((await send("PUT", `/v1/machine-identities/${identity.id}`, bodies.machineName(`Live renamed ${unique}`))).json).name).toBe(`Live renamed ${unique}`);
+    expect(parseMachineIdentity((await send("PUT", `/v1/machine-identities/${identity.id}/source`, bodies.machineSource("github-actions", "github.com"))).json).source).toEqual({ system: "github-actions", instance: "github.com" });
+    const grant = parseMachineGrant((await send("POST", `/v1/machine-identities/${identity.id}/grants`, bodies.grant("deployment.observation.report", service.id, env!.id))).json);
+    const expiresAt = new Date(Date.now() + 14 * 24 * 3600 * 1000).toISOString().replace(/\.\d{3}Z$/, "Z");
+    const issuedResponse = await send("POST", `/v1/machine-identities/${identity.id}/credentials`, bodies.credentialIssue([grant.id], expiresAt));
+    expect(issuedResponse.status).toBe(201);
+    const issued = parseIssuedCredential(issuedResponse.json);
+    expect(issued.secret).toMatch(/^lpm1/);
+    // The secret is in the issuing response only: not in the credential list, and not in the parsed metadata.
+    const listed = await get(`/v1/machine-identities/${identity.id}/credentials`);
+    expect(JSON.stringify(listed)).not.toContain(issued.secret);
+    expect(JSON.stringify(parseMachineCredentials(listed))).not.toContain(issued.secret);
+    const rotated = parseIssuedCredential((await send("POST", `/v1/machine-identities/${identity.id}/credentials/${issued.credential.id}/rotate`, bodies.credentialRotate(expiresAt))).json);
+    expect(rotated.secret).not.toBe(issued.secret);
+    expect(rotated.credential.rotatedFrom).toBe(issued.credential.id);
+    const relisted = parseMachineCredentials(await get(`/v1/machine-identities/${identity.id}/credentials`));
+    expect(relisted.find((credential) => credential.id === issued.credential.id)!.revokedAt).not.toBeNull();
+    expect(parseMachineCredential((await send("POST", `/v1/machine-identities/${identity.id}/credentials/${rotated.credential.id}/revoke`)).json).revokedAt).not.toBeNull();
+    expect(parseMachineGrant((await send("POST", `/v1/machine-identities/${identity.id}/grants/${grant.id}/revoke`)).json).revokedAt).not.toBeNull();
+    expect(parseMachineIdentity((await send("POST", `/v1/machine-identities/${identity.id}/disable`)).json).status).toBe("disabled");
+
+    // Refusals carry a fixed error code, which is all the console ever shows.
+    const refused = await send("POST", "/v1/services", { slug: "Bad Slug", name: "x", owning_team_id: team!.id });
+    expect(refused.status).toBe(400);
+    expect(refused.json).toEqual({ error: "invalid_service" });
   });
 });

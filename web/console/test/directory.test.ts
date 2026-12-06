@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { parseEnvironmentMetadata, parseServices } from "../src/api/contract";
-import { Directory, loadDirectory } from "../src/api/directory";
+import { Directory, loadDirectory, reloadDirectory } from "../src/api/directory";
 import { environments, projects, services, teams } from "./fixtures";
 import { apiError, resetDom, stubFetch } from "./helpers";
 
@@ -9,47 +9,44 @@ afterEach(resetDom);
 
 describe("directory name resolution", () => {
   const known = parseServices(services);
-
   const labels = parseEnvironmentMetadata(environments);
+  const catalog = { teams, projects };
 
-  it("admin: takes environment names as given and loads teams and projects", async () => {
-    const calls = stubFetch({ "GET /v1/teams": () => teams, "GET /v1/projects": () => projects });
-    const directory = await loadDirectory("admin", known, labels);
+  it("takes environment names as given and loads team and project names from the scoped catalog metadata", async () => {
+    const calls = stubFetch({ "GET /v1/catalog-metadata": () => catalog });
+    const directory = await loadDirectory(known, labels);
     expect(directory.environmentName("env_dev")).toBe("Development");
     expect(directory.environmentNamesAvailable).toBe(true);
     expect(directory.teamName("team_a")).toBe("Platform");
     expect(directory.projectName("proj_a")).toBe("Storefront");
     expect(directory.projectNamesAvailable).toBe(true);
-    // Environment names come from /v1/environment-metadata (loaded with the session), never from the admin-only list.
-    expect(calls.map((call) => call.url.pathname).sort()).toEqual(["/v1/projects", "/v1/teams"]);
+    // Everyone uses the same scoped endpoint: no administrator-only list is read for display names.
+    expect(calls.map((call) => call.url.pathname)).toEqual(["/v1/catalog-metadata"]);
   });
 
-  it("member: never requests administrator-only lists, and uses the environment names the server allows", async () => {
-    const calls = stubFetch({ "GET /v1/teams": () => teams });
-    const directory = await loadDirectory("member", known, [labels[0]!]);
-    expect(calls.map((call) => call.url.pathname)).toEqual(["/v1/teams"]);
-    expect(directory.environmentNamesAvailable).toBe(true);
+  it("an ID the server did not name stays an ID, and the directory says so", async () => {
+    stubFetch({ "GET /v1/catalog-metadata": () => ({ teams, projects: [] }) });
+    const directory = await loadDirectory(known, [labels[0]!]);
     expect(directory.environmentName("env_dev")).toBe("Development");
-    // An environment the server did not return keeps its ID: historical or not visible.
     expect(directory.environmentName("env_prod")).toBe("env_prod");
     expect(directory.hasEnvironmentName("env_prod")).toBe(false);
-    expect(directory.projectNamesAvailable).toBe(false);
-    expect(directory.teamName("team_a")).toBe("Platform");
     expect(directory.teamName("team_other")).toBe("team_other");
     expect(directory.hasTeamName("team_other")).toBe(false);
     expect(directory.projectName("proj_a")).toBe("proj_a");
+    expect(directory.hasProjectName("proj_a")).toBe(false);
+    expect(directory.projectNamesAvailable).toBe(true);
   });
 
   it("without environment metadata every environment keeps its ID and the directory says names are unavailable", async () => {
-    stubFetch({ "GET /v1/teams": () => teams });
-    const directory = await loadDirectory("member", known, null);
+    stubFetch({ "GET /v1/catalog-metadata": () => catalog });
+    const directory = await loadDirectory(known, null);
     expect(directory.environmentNamesAvailable).toBe(false);
     expect(directory.environmentName("env_dev")).toBe("env_dev");
   });
 
   it("a failed name lookup degrades to IDs instead of failing the page", async () => {
-    stubFetch({ "GET /v1/teams": () => apiError(503, "unavailable"), "GET /v1/projects": () => apiError(403, "access_denied") });
-    const directory = await loadDirectory("admin", known, null);
+    stubFetch({ "GET /v1/catalog-metadata": () => apiError(503, "catalog_read_unavailable") });
+    const directory = await loadDirectory(known, null);
     expect(directory.teamName("team_a")).toBe("team_a");
     expect(directory.projectNamesAvailable).toBe(false);
     expect(directory.serviceName("svc_catalog")).toBe("Catalog API");
@@ -59,5 +56,18 @@ describe("directory name resolution", () => {
     const directory = new Directory(known, null);
     expect(directory.teamName("team_a")).toBe("team_a");
     expect(directory.projectNamesAvailable).toBe(false);
+  });
+
+  it("updates in place, so pages holding it see an administrator's change", async () => {
+    const directory = new Directory(known, labels, catalog);
+    stubFetch({
+      "GET /v1/services": () => [...services, { id: "svc_new", slug: "new", name: "Brand new", owning_team_id: "team_a", environment_ids: [], requestable_environment_ids: [] }],
+      "GET /v1/environment-metadata": () => environments,
+      "GET /v1/catalog-metadata": () => catalog,
+    });
+    expect(directory.service("svc_new")).toBeUndefined();
+    await reloadDirectory(directory);
+    expect(directory.serviceName("svc_new")).toBe("Brand new");
+    expect(directory.teamName("team_a")).toBe("Platform");
   });
 });

@@ -11,8 +11,11 @@ import {
   parseObservationRun,
   parsePage,
   parseProjects,
+  parseProviderConnection,
   parseProviderConnections,
-  parseRegisteredReleases,
+  parseCatalogMetadata,
+  parseRegisteredRelease,
+  parseService,
   parseRevisionPage,
   parseServices,
   parseTeams,
@@ -67,12 +70,34 @@ export async function listServices(signal?: AbortSignal): Promise<ServiceSummary
   return parseServices(await get("/v1/services", undefined, signal));
 }
 
-/** GET /v1/services/{id}/releases: a plain array, all releases. There is no single-release endpoint. */
-export async function listReleases(serviceId: string, signal?: AbortSignal): Promise<RegisteredRelease[]> {
-  return parseRegisteredReleases(await get(`/v1/services/${encodeURIComponent(serviceId)}/releases`, undefined, signal));
+/** GET /v1/services/{id}: one service the caller may view. 404 for a missing and a hidden service alike. */
+export async function getService(id: string, signal?: AbortSignal): Promise<ServiceSummary> {
+  return parseService(await get(`/v1/services/${encodeURIComponent(id)}`, undefined, signal));
 }
 
-/** Administrators see every team; anyone else sees only teams they belong to. */
+/** GET /v1/services/{id}/releases/{releaseId}: one release of that service. */
+export async function getRelease(serviceId: string, releaseId: string, signal?: AbortSignal): Promise<RegisteredRelease> {
+  return parseRegisteredRelease(await get(`/v1/services/${encodeURIComponent(serviceId)}/releases/${encodeURIComponent(releaseId)}`, undefined, signal));
+}
+
+export const releasePageSize = 25;
+
+/**
+ * One page of release history, newest first. `after` is the opaque `next_after`
+ * of the previous page of the same service; it is passed back unchanged and never
+ * built by the client. Asking for `limit` opts in to the paginated response shape.
+ */
+export async function listReleasePage(serviceId: string, after?: string | null, signal?: AbortSignal, limit = releasePageSize): Promise<Page<RegisteredRelease>> {
+  const query: Record<string, string | number | undefined> = { limit, after: after ?? undefined };
+  return parsePage(await get(`/v1/services/${encodeURIComponent(serviceId)}/releases`, query, signal), "releases", parseRegisteredRelease);
+}
+
+/** Display names for the teams and projects the visible services reference. Scoped by the server to this caller. */
+export async function getCatalogMetadata(signal?: AbortSignal): Promise<{ teams: NamedRecord[]; projects: NamedRecord[] }> {
+  return parseCatalogMetadata(await get("/v1/catalog-metadata", undefined, signal));
+}
+
+/** Administrators see every team; anyone else sees only teams they belong to. Used by administrator forms; names for display come from getCatalogMetadata. */
 export async function listTeams(signal?: AbortSignal): Promise<NamedRecord[]> {
   return parseTeams(await get("/v1/teams", undefined, signal));
 }
@@ -117,6 +142,10 @@ export async function listBindingRevisions(id: string, after?: number | null, si
 
 export async function listProviderConnections(signal?: AbortSignal): Promise<ProviderConnection[]> {
   return parseProviderConnections(await get("/v1/provider-connections", undefined, signal));
+}
+
+export async function getProviderConnection(id: string, signal?: AbortSignal): Promise<ProviderConnection> {
+  return parseProviderConnection(await get(`/v1/provider-connections/${encodeURIComponent(id)}`, undefined, signal));
 }
 
 export async function listMachineIdentities(signal?: AbortSignal): Promise<MachineIdentity[]> {

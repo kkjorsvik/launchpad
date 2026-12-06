@@ -4,7 +4,7 @@
 // unchanged and still drives the Overview, Catalog, Delivery and Organization
 // pages for organization administrators.
 import { detectSession, type SessionState } from "./api/data";
-import { loadDirectory } from "./api/directory";
+import { loadDirectory, reloadDirectory } from "./api/directory";
 import { describeError, type DescribedError } from "./api/errors";
 import * as legacy from "./legacy/console.js";
 import { buildHash, parseHash, type Route } from "./lib/router";
@@ -121,7 +121,7 @@ async function enter(session: Ready): Promise<() => void> {
 
   for (const button of document.querySelectorAll<HTMLElement>("[data-legacy-page], [data-admin-page]")) button.hidden = role !== "admin";
 
-  const directoryPromise = loadDirectory(role, session.services, session.environments);
+  const directoryPromise = loadDirectory(session.services, session.environments);
   if (role === "admin") {
     // Existing administrator experience: people, teams, catalog, delivery.
     await legacy.loadAdminView();
@@ -131,6 +131,7 @@ async function enter(session: Ready): Promise<() => void> {
   }
   const directory = await directoryPromise;
 
+  const refreshDirectory = (): Promise<void> => reloadDirectory(directory);
   const deploymentsHost = element("deployments-root");
   const servicesHost = element("services-root");
   const destinationsHost = element("destinations-root");
@@ -161,13 +162,13 @@ async function enter(session: Ready): Promise<() => void> {
       const deploymentsRoute: Route = requested.segments[0] === "deployments" ? requested : parseHash(buildHash(["deployments"]));
       dispose = renderDeployments(deploymentsHost, { directory, role, navigate }, deploymentsRoute);
     } else if (page === "services") {
-      dispose = renderServices(servicesHost, { directory, role, navigate }, requested);
+      dispose = renderServices(servicesHost, { directory, role, navigate, refreshDirectory }, requested);
     } else if (page === "destinations") {
-      dispose = renderDestinations(destinationsHost, { directory, role, navigate }, requested);
+      dispose = renderDestinations(destinationsHost, { directory, role, navigate, refreshDirectory }, requested);
     } else if (page === "providers") {
-      dispose = renderProviders(providersHost, { directory, role, navigate });
+      dispose = renderProviders(providersHost, { directory, role, navigate, refreshDirectory }, requested);
     } else if (page === "machines") {
-      dispose = renderMachines(machinesHost, { directory, role, navigate }, requested);
+      dispose = renderMachines(machinesHost, { directory, role, navigate, refreshDirectory }, requested);
     }
   }
 

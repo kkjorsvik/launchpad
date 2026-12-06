@@ -57,6 +57,27 @@
     }
     return { kind: "server", title: "Something went wrong", detail: "An unexpected error occurred." };
   }
+  function describeWriteError(error, context = {}) {
+    if (error instanceof ApiError) {
+      const code = /^[a-z0-9_]{1,64}$/.test(error.code) ? error.code : "unknown";
+      const known = context.codes?.[code];
+      if (known) return { kind: error.status === 409 ? "conflict" : "invalid", title: known, detail: `The server reported ${code}.` };
+      switch (error.status) {
+        case 400:
+        case 422:
+          return { kind: "invalid", title: "Launchpad did not accept these values", detail: `The server rejected the request (${code}). Check the fields and try again.` };
+        case 403:
+          return { kind: "forbidden", title: "You are not allowed to make this change", detail: "Your account does not have permission for this action. Nothing was changed." };
+        case 404:
+          return { kind: "not_found", title: "It no longer exists, or you cannot see it", detail: context.notFound ?? "Reload the page to see what is there now. Nothing was changed." };
+        case 409:
+          return { kind: "conflict", title: "This conflicts with the current state", detail: context.conflict ?? `Something changed since you opened this (${code}). Reload to see the current state, then try again. Nothing was changed.` };
+        default:
+          return describeError(error);
+      }
+    }
+    return describeError(error);
+  }
 
   // src/api/client.ts
   var csrfCookie = "launchpad_csrf";
@@ -252,18 +273,19 @@
     if (next !== null && next !== void 0 && typeof next !== "string") throw new ContractError(`${path}.next_after`, "a string or null");
     return { items: arr(p.items, `${path}.items`).map((item, i) => parseItem(item, `${path}.items[${i}]`)), nextAfter: typeof next === "string" && next !== "" ? next : null };
   }
+  function parseService(value, path = "service") {
+    const s = rec(value, path);
+    return {
+      id: str(s.id, `${path}.id`),
+      slug: str(s.slug, `${path}.slug`),
+      name: str(s.name, `${path}.name`),
+      owningTeamId: str(s.owning_team_id, `${path}.owning_team_id`),
+      projectId: optStr(s.project_id, `${path}.project_id`) || void 0,
+      environmentIds: strList(optArr(s.environment_ids, `${path}.environment_ids`), `${path}.environment_ids`)
+    };
+  }
   function parseServices(value) {
-    return arr(value, "services").map((item, i) => {
-      const s = rec(item, `services[${i}]`);
-      return {
-        id: str(s.id, `services[${i}].id`),
-        slug: str(s.slug, `services[${i}].slug`),
-        name: str(s.name, `services[${i}].name`),
-        owningTeamId: str(s.owning_team_id, `services[${i}].owning_team_id`),
-        projectId: optStr(s.project_id, `services[${i}].project_id`) || void 0,
-        environmentIds: strList(optArr(s.environment_ids, `services[${i}].environment_ids`), `services[${i}].environment_ids`)
-      };
-    });
+    return arr(value, "services").map((item, i) => parseService(item, `services[${i}]`));
   }
   function parseNamed(value, path) {
     const n = rec(value, path);
@@ -275,40 +297,41 @@
   function parseProjects(value) {
     return arr(value, "projects").map((item, i) => parseNamed(item, `projects[${i}]`));
   }
-  function parseRegisteredReleases(value) {
-    return arr(value, "releases").map((item, i) => {
-      const path = `releases[${i}]`;
-      const r = rec(item, path);
-      return {
-        id: str(r.id, `${path}.id`),
-        serviceId: str(r.service_id, `${path}.service_id`),
-        sourceCommit: optStr(r.source_commit, `${path}.source_commit`) || void 0,
-        sources: optArr(r.sources, `${path}.sources`).map((source, j) => {
-          const sp = `${path}.sources[${j}]`;
-          const s = rec(source, sp);
-          return {
-            id: str(s.id, `${sp}.id`),
-            serviceRepositoryId: str(s.service_repository_id, `${sp}.service_repository_id`),
-            repositoryId: str(s.repository_id, `${sp}.repository_id`),
-            repositoryUrl: str(s.repository_url, `${sp}.repository_url`),
-            sourcePath: str(s.source_path, `${sp}.source_path`),
-            commit: str(s.commit, `${sp}.commit`)
-          };
-        }),
-        imageDigest: optStr(r.image_digest, `${path}.image_digest`) ?? "",
-        artifacts: optArr(r.artifacts, `${path}.artifacts`).map((artifact, j) => {
-          const ap = `${path}.artifacts[${j}]`;
-          const a = rec(artifact, ap);
-          const locator = {};
-          for (const [key, entry] of Object.entries(a.locator === void 0 || a.locator === null ? {} : rec(a.locator, `${ap}.locator`))) locator[key] = str(entry, `${ap}.locator.${key}`);
-          return { id: str(a.id, `${ap}.id`), name: str(a.name, `${ap}.name`), type: str(a.type, `${ap}.type`), digest: str(a.digest, `${ap}.digest`), mediaType: optStr(a.media_type, `${ap}.media_type`) ?? "", locator };
-        }),
-        createdBy: optStr(r.created_by, `${path}.created_by`) ?? "",
-        createdByMachineId: optStr(r.created_by_machine_id, `${path}.created_by_machine_id`) || void 0,
-        createdByCredentialId: optStr(r.created_by_credential_id, `${path}.created_by_credential_id`) || void 0,
-        createdAt: str(r.created_at, `${path}.created_at`)
-      };
-    });
+  function parseCatalogMetadata(value) {
+    const m = rec(value, "catalog-metadata");
+    return { teams: parseTeams(m.teams), projects: parseProjects(m.projects) };
+  }
+  function parseRegisteredRelease(item, path = "release") {
+    const r = rec(item, path);
+    return {
+      id: str(r.id, `${path}.id`),
+      serviceId: str(r.service_id, `${path}.service_id`),
+      sourceCommit: optStr(r.source_commit, `${path}.source_commit`) || void 0,
+      sources: optArr(r.sources, `${path}.sources`).map((source, j) => {
+        const sp = `${path}.sources[${j}]`;
+        const s = rec(source, sp);
+        return {
+          id: str(s.id, `${sp}.id`),
+          serviceRepositoryId: str(s.service_repository_id, `${sp}.service_repository_id`),
+          repositoryId: str(s.repository_id, `${sp}.repository_id`),
+          repositoryUrl: str(s.repository_url, `${sp}.repository_url`),
+          sourcePath: str(s.source_path, `${sp}.source_path`),
+          commit: str(s.commit, `${sp}.commit`)
+        };
+      }),
+      imageDigest: optStr(r.image_digest, `${path}.image_digest`) ?? "",
+      artifacts: optArr(r.artifacts, `${path}.artifacts`).map((artifact, j) => {
+        const ap = `${path}.artifacts[${j}]`;
+        const a = rec(artifact, ap);
+        const locator = {};
+        for (const [key, entry] of Object.entries(a.locator === void 0 || a.locator === null ? {} : rec(a.locator, `${ap}.locator`))) locator[key] = str(entry, `${ap}.locator.${key}`);
+        return { id: str(a.id, `${ap}.id`), name: str(a.name, `${ap}.name`), type: str(a.type, `${ap}.type`), digest: str(a.digest, `${ap}.digest`), mediaType: optStr(a.media_type, `${ap}.media_type`) ?? "", locator };
+      }),
+      createdBy: optStr(r.created_by, `${path}.created_by`) ?? "",
+      createdByMachineId: optStr(r.created_by_machine_id, `${path}.created_by_machine_id`) || void 0,
+      createdByCredentialId: optStr(r.created_by_credential_id, `${path}.created_by_credential_id`) || void 0,
+      createdAt: str(r.created_at, `${path}.created_at`)
+    };
   }
   function parseMe(value) {
     const m = rec(value, "me");
@@ -377,27 +400,27 @@
     const colon = reference.indexOf(":");
     return colon > 0 ? reference.slice(0, colon) : "unknown";
   }
+  function parseProviderConnection(item, path = "provider-connection") {
+    const r = rec(item, path);
+    const configuration = {};
+    for (const [key, v] of Object.entries(r.configuration === void 0 || r.configuration === null ? {} : rec(r.configuration, `${path}.configuration`))) configuration[key] = str(v, `${path}.configuration.${key}`);
+    const references = r.credential_references === void 0 || r.credential_references === null ? {} : rec(r.credential_references, `${path}.credential_references`);
+    return {
+      id: str(r.id, `${path}.id`),
+      name: str(r.name, `${path}.name`),
+      providerType: str(r.provider_type, `${path}.provider_type`),
+      enabled: bool(r.enabled, `${path}.enabled`),
+      capabilities: strList(optArr(r.capabilities, `${path}.capabilities`), `${path}.capabilities`),
+      configuration,
+      credentialSlots: Object.keys(references).sort().map((slot) => ({ slot, referenceKind: referenceKind(str(references[slot], `${path}.credential_references.${slot}`)) })),
+      createdBy: optStr(r.created_by, `${path}.created_by`) ?? "",
+      createdAt: str(r.created_at, `${path}.created_at`),
+      updatedBy: optStr(r.updated_by, `${path}.updated_by`) ?? "",
+      updatedAt: str(r.updated_at, `${path}.updated_at`)
+    };
+  }
   function parseProviderConnections(value) {
-    return arr(value, "provider-connections").map((item, i) => {
-      const path = `provider-connections[${i}]`;
-      const r = rec(item, path);
-      const configuration = {};
-      for (const [key, v] of Object.entries(r.configuration === void 0 || r.configuration === null ? {} : rec(r.configuration, `${path}.configuration`))) configuration[key] = str(v, `${path}.configuration.${key}`);
-      const references = r.credential_references === void 0 || r.credential_references === null ? {} : rec(r.credential_references, `${path}.credential_references`);
-      return {
-        id: str(r.id, `${path}.id`),
-        name: str(r.name, `${path}.name`),
-        providerType: str(r.provider_type, `${path}.provider_type`),
-        enabled: bool(r.enabled, `${path}.enabled`),
-        capabilities: strList(optArr(r.capabilities, `${path}.capabilities`), `${path}.capabilities`),
-        configuration,
-        credentialSlots: Object.keys(references).sort().map((slot) => ({ slot, referenceKind: referenceKind(str(references[slot], `${path}.credential_references.${slot}`)) })),
-        createdBy: optStr(r.created_by, `${path}.created_by`) ?? "",
-        createdAt: str(r.created_at, `${path}.created_at`),
-        updatedBy: optStr(r.updated_by, `${path}.updated_by`) ?? "",
-        updatedAt: str(r.updated_at, `${path}.updated_at`)
-      };
-    });
+    return arr(value, "provider-connections").map((item, i) => parseProviderConnection(item, `provider-connections[${i}]`));
   }
   function parseMachineIdentity(value, path = "machine-identity") {
     const r = rec(value, path);
@@ -416,27 +439,33 @@
   function parseMachineIdentities(value) {
     return arr(value, "machine-identities").map((item, i) => parseMachineIdentity(item, `machine-identities[${i}]`));
   }
+  function parseMachineGrant(item, path = "machine-grant") {
+    const r = rec(item, path);
+    return { id: str(r.id, `${path}.id`), capability: str(r.capability, `${path}.capability`), serviceId: str(r.service_id, `${path}.service_id`), environmentId: optStr(r.environment_id, `${path}.environment_id`) ?? null, grantedAt: str(r.granted_at, `${path}.granted_at`), revokedAt: optStr(r.revoked_at, `${path}.revoked_at`) ?? null };
+  }
   function parseMachineGrants(value) {
-    return arr(value, "machine-grants").map((item, i) => {
-      const path = `machine-grants[${i}]`;
-      const r = rec(item, path);
-      return { id: str(r.id, `${path}.id`), capability: str(r.capability, `${path}.capability`), serviceId: str(r.service_id, `${path}.service_id`), environmentId: optStr(r.environment_id, `${path}.environment_id`) ?? null, grantedAt: str(r.granted_at, `${path}.granted_at`), revokedAt: optStr(r.revoked_at, `${path}.revoked_at`) ?? null };
-    });
+    return arr(value, "machine-grants").map((item, i) => parseMachineGrant(item, `machine-grants[${i}]`));
+  }
+  function parseMachineCredential(item, path = "machine-credential") {
+    const r = rec(item, path);
+    return {
+      id: str(r.id, `${path}.id`),
+      grantIds: strList(optArr(r.grant_ids, `${path}.grant_ids`), `${path}.grant_ids`),
+      createdAt: str(r.created_at, `${path}.created_at`),
+      expiresAt: str(r.expires_at, `${path}.expires_at`),
+      lastUsedAt: optStr(r.last_used_at, `${path}.last_used_at`) ?? null,
+      revokedAt: optStr(r.revoked_at, `${path}.revoked_at`) ?? null,
+      rotatedFrom: optStr(r.rotated_from, `${path}.rotated_from`) ?? null
+    };
   }
   function parseMachineCredentials(value) {
-    return arr(value, "machine-credentials").map((item, i) => {
-      const path = `machine-credentials[${i}]`;
-      const r = rec(item, path);
-      return {
-        id: str(r.id, `${path}.id`),
-        grantIds: strList(optArr(r.grant_ids, `${path}.grant_ids`), `${path}.grant_ids`),
-        createdAt: str(r.created_at, `${path}.created_at`),
-        expiresAt: str(r.expires_at, `${path}.expires_at`),
-        lastUsedAt: optStr(r.last_used_at, `${path}.last_used_at`) ?? null,
-        revokedAt: optStr(r.revoked_at, `${path}.revoked_at`) ?? null,
-        rotatedFrom: optStr(r.rotated_from, `${path}.rotated_from`) ?? null
-      };
-    });
+    return arr(value, "machine-credentials").map((item, i) => parseMachineCredential(item, `machine-credentials[${i}]`));
+  }
+  function parseIssuedCredential(value) {
+    const r = rec(value, "issued-credential");
+    const secret = str(r.secret, "issued-credential.secret");
+    if (secret === "") throw new ContractError("issued-credential.secret", "a non-empty string");
+    return { credential: parseMachineCredential(r.credential, "issued-credential.credential"), secret };
   }
 
   // src/api/data.ts
@@ -455,8 +484,19 @@
   async function listServices(signal) {
     return parseServices(await get("/v1/services", void 0, signal));
   }
-  async function listReleases(serviceId, signal) {
-    return parseRegisteredReleases(await get(`/v1/services/${encodeURIComponent(serviceId)}/releases`, void 0, signal));
+  async function getService(id, signal) {
+    return parseService(await get(`/v1/services/${encodeURIComponent(id)}`, void 0, signal));
+  }
+  async function getRelease(serviceId, releaseId, signal) {
+    return parseRegisteredRelease(await get(`/v1/services/${encodeURIComponent(serviceId)}/releases/${encodeURIComponent(releaseId)}`, void 0, signal));
+  }
+  var releasePageSize = 25;
+  async function listReleasePage(serviceId, after, signal, limit = releasePageSize) {
+    const query = { limit, after: after ?? void 0 };
+    return parsePage(await get(`/v1/services/${encodeURIComponent(serviceId)}/releases`, query, signal), "releases", parseRegisteredRelease);
+  }
+  async function getCatalogMetadata(signal) {
+    return parseCatalogMetadata(await get("/v1/catalog-metadata", void 0, signal));
   }
   async function listTeams(signal) {
     return parseTeams(await get("/v1/teams", void 0, signal));
@@ -482,6 +522,9 @@
   }
   async function listProviderConnections(signal) {
     return parseProviderConnections(await get("/v1/provider-connections", void 0, signal));
+  }
+  async function getProviderConnection(id, signal) {
+    return parseProviderConnection(await get(`/v1/provider-connections/${encodeURIComponent(id)}`, void 0, signal));
   }
   async function listMachineIdentities(signal) {
     return parseMachineIdentities(await get("/v1/machine-identities", void 0, signal));
@@ -525,9 +568,17 @@
     environments = /* @__PURE__ */ new Map();
     teams = /* @__PURE__ */ new Map();
     projects = /* @__PURE__ */ new Map();
-    environmentNamesAvailable;
-    projectNamesAvailable;
+    environmentNamesAvailable = false;
+    projectNamesAvailable = false;
     constructor(services, environments, names = {}) {
+      this.update(services, environments, names);
+    }
+    /** Replaces everything in place, so pages holding this directory see fresh data after an administrator changes the catalog. */
+    update(services, environments, names = {}) {
+      this.services.clear();
+      this.environments.clear();
+      this.teams.clear();
+      this.projects.clear();
       for (const service of services) this.services.set(service.id, service);
       for (const environment of environments ?? []) this.environments.set(environment.id, environment);
       for (const team of names.teams ?? []) this.teams.set(team.id, team);
@@ -572,9 +623,13 @@
       return this.projects.has(id);
     }
   };
-  async function loadDirectory(role, services, environments, signal) {
-    const [teams, projects] = await Promise.all([bestEffort(() => listTeams(signal)), role === "admin" ? bestEffort(() => listProjects(signal)) : null]);
-    return new Directory(services, environments, { teams, projects });
+  async function loadDirectory(services, environments, signal) {
+    const catalog2 = await bestEffort(() => getCatalogMetadata(signal));
+    return new Directory(services, environments, { teams: catalog2?.teams ?? null, projects: catalog2?.projects ?? null });
+  }
+  async function reloadDirectory(directory, signal) {
+    const [services, environments, catalog2] = await Promise.all([listServices(signal), bestEffort(() => listEnvironmentMetadata(signal)), bestEffort(() => getCatalogMetadata(signal))]);
+    directory.update(services, environments, { teams: catalog2?.teams ?? null, projects: catalog2?.projects ?? null });
   }
 
   // src/legacy/console.js
@@ -696,24 +751,24 @@
     const body2 = byId("invitation-rows");
     body2.replaceChildren();
     byId("invitations-empty").hidden = invitations.length !== 0;
-    const pending = invitations.filter((item) => item.status === "pending");
-    byId("invitation-count").textContent = String(pending.length);
+    const pending2 = invitations.filter((item) => item.status === "pending");
+    byId("invitation-count").textContent = String(pending2.length);
     for (const invitation of invitations) {
       const row = document.createElement("tr");
       row.append(createCell(invitation.email));
       row.append(createCell(invitation.organization_role));
       row.append(createPill(invitation.status));
       row.append(createCell(formatDate(invitation.expires_at)));
-      const actions = document.createElement("td");
+      const actions2 = document.createElement("td");
       if (invitation.status === "pending") {
         const revoke = document.createElement("button");
         revoke.className = "button button-small";
         revoke.type = "button";
         revoke.textContent = "Revoke";
         revoke.addEventListener("click", () => revokeInvitation(invitation.id, invitation.email));
-        actions.append(revoke);
+        actions2.append(revoke);
       }
-      row.append(actions);
+      row.append(actions2);
       body2.append(row);
     }
   }
@@ -726,14 +781,14 @@
       const row = document.createElement("tr");
       row.append(createCell(team.name));
       row.append(createCell(team.slug));
-      const actions = document.createElement("td");
+      const actions2 = document.createElement("td");
       const manage = document.createElement("button");
       manage.className = "button button-small button-manage";
       manage.type = "button";
       manage.textContent = "Manage members";
       manage.addEventListener("click", () => openTeam(team));
-      actions.append(manage);
-      row.append(actions);
+      actions2.append(manage);
+      row.append(actions2);
       body2.append(row);
     }
   }
@@ -852,20 +907,20 @@
       row.append(createCell(teamNames.get(service.owning_team_id) || service.owning_team_id));
       row.append(createCell(service.project_id ? projectNames.get(service.project_id) || service.project_id : "\u2014"));
       row.append(createCell((service.environment_ids || []).map((id) => environmentNames.get(id) || id).join(", ") || "\u2014"));
-      const actions = document.createElement("td");
+      const actions2 = document.createElement("td");
       const releases = document.createElement("button");
       releases.className = "button button-small button-manage";
       releases.type = "button";
       releases.textContent = "Releases";
       releases.addEventListener("click", () => openServiceReleases(service));
-      actions.append(releases);
+      actions2.append(releases);
       const repositories = document.createElement("button");
       repositories.className = "button button-small button-manage";
       repositories.type = "button";
       repositories.textContent = "Repositories";
       repositories.addEventListener("click", () => openServiceRepositories(service));
-      actions.append(repositories);
-      row.append(actions);
+      actions2.append(repositories);
+      row.append(actions2);
       body2.append(row);
     }
   }
@@ -1005,7 +1060,7 @@
       row.append(createCell(request2.job_id ? request2.job_id.slice(0, 12) : "\u2014"));
       row.append(createPill(request2.status));
       row.append(renderDeploymentAttemptHistory(request2));
-      const actions = document.createElement("td");
+      const actions2 = document.createElement("td");
       if (request2.can_approve) {
         for (const decision of ["approved", "rejected"]) {
           const button = document.createElement("button");
@@ -1013,10 +1068,10 @@
           button.type = "button";
           button.textContent = decision === "approved" ? "Approve" : "Reject";
           button.addEventListener("click", () => recordApproval(request2, decision, button));
-          actions.append(button);
+          actions2.append(button);
         }
       }
-      row.append(actions);
+      row.append(actions2);
       body2.append(row);
     }
   }
@@ -1295,14 +1350,14 @@
       row.append(createCell(environment.name));
       row.append(createCell(environment.slug));
       row.append(createCell(formatApprovalPolicy(environment.approval_policy)));
-      const actions = document.createElement("td");
+      const actions2 = document.createElement("td");
       const manage = document.createElement("button");
       manage.className = "button button-small button-manage";
       manage.type = "button";
       manage.textContent = "Manage access";
       manage.addEventListener("click", () => openEnvironmentGrants(environment));
-      actions.append(manage);
-      row.append(actions);
+      actions2.append(manage);
+      row.append(actions2);
       body2.append(row);
     }
   }
@@ -2204,13 +2259,13 @@
   function isAbort(error) {
     return error instanceof DOMException && error.name === "AbortError";
   }
-  function asyncSection(host, loadingLabel, fetchData, render, signal) {
+  function asyncSection(host, loadingLabel, fetchData, render2, signal) {
     const run = async () => {
       mount(host, loadingBlock(loadingLabel));
       try {
         const data = await fetchData();
         if (signal.aborted) return;
-        mount(host, render(data));
+        mount(host, render2(data));
       } catch (error) {
         if (signal.aborted || isAbort(error)) return;
         mount(host, errorBlock(error, () => void run()));
@@ -2218,9 +2273,9 @@
     };
     void run();
   }
-  function section(title, id, intro2, body2) {
+  function section(title, id, intro3, body2) {
     const headingId = `section-${id}`;
-    return h("section", { class: "catalog-section", attrs: { "aria-labelledby": headingId } }, h("h3", { text: title, attrs: { id: headingId } }), intro2 ? h("div", { class: "section-intro" }, intro2) : null, body2);
+    return h("section", { class: "catalog-section", attrs: { "aria-labelledby": headingId } }, h("h3", { text: title, attrs: { id: headingId } }), intro3 ? h("div", { class: "section-intro" }, intro3) : null, body2);
   }
   function registeredBy(release) {
     if (release.createdByMachineId) {
@@ -2238,52 +2293,57 @@
     if (release.sourceCommit) return h("span", { class: "release-claim" }, h("span", { class: "claim-line" }, identifier(release.sourceCommit, "commit"), h("span", { class: "muted-text", text: " unverified" })));
     return h("span", { class: "muted-text", text: "\u2014" });
   }
-  function newestFirst(releases) {
-    return [...releases].sort((a, b) => a.createdAt < b.createdAt ? 1 : a.createdAt > b.createdAt ? -1 : a.id < b.id ? 1 : -1);
-  }
-  var releasePage = 10;
-  function releaseTable(releases, serviceId) {
-    const sorted = newestFirst(releases);
+  function releaseHistory(serviceId, signal) {
     const tbody = h("tbody");
     const footer = h("div", { class: "list-footer" });
+    const tableWrap = h(
+      "div",
+      { class: "table-wrap" },
+      h(
+        "table",
+        { class: "data-table releases-table" },
+        h("caption", { class: "visually-hidden", text: "Registered releases, newest first" }),
+        h("thead", null, h("tr", null, ...["Registered", "Release", "Source", "Artifacts", "Registered by"].map((column) => h("th", { text: column, attrs: { scope: "col" } })))),
+        tbody
+      )
+    );
+    tableWrap.hidden = true;
+    const wrap = h("div", { class: "release-history" }, tableWrap, footer);
     let shown = 0;
-    const showMore = () => {
-      for (const release of sorted.slice(shown, shown + releasePage)) {
-        tbody.append(
-          h(
-            "tr",
-            { class: "release-row" },
-            h("td", null, time(release.createdAt, { relative: true })),
-            h("td", null, h("a", { class: "row-link", attrs: { href: releaseHash(serviceId, release.id), "aria-label": `Open release ${release.id}` }, text: release.id })),
-            h("td", null, sourceSummary(release)),
-            h("td", null, artifactSummary(release.artifacts)),
-            h("td", null, registeredBy(release))
-          )
-        );
-      }
-      shown = Math.min(sorted.length, shown + releasePage);
-      footer.replaceChildren(h("span", { class: "muted-text", text: `${shown} of ${sorted.length} release${sorted.length === 1 ? "" : "s"} shown, newest first` }));
-      if (shown < sorted.length) {
-        footer.append(h("button", { class: "button button-secondary", attrs: { type: "button" }, text: "Show more", on: { click: showMore } }));
+    const fetchPage = async (after) => {
+      footer.replaceChildren(loadingBlock(after ? "Loading more releases\u2026" : "Loading releases\u2026"));
+      try {
+        const page = await listReleasePage(serviceId, after, signal);
+        if (signal.aborted) return;
+        if (shown === 0 && page.items.length === 0) {
+          wrap.replaceChildren(emptyBlock("No releases registered for this service", "Releases are registered by your CI/CD systems using a machine credential, or by an administrator in Delivery."));
+          return;
+        }
+        for (const release of page.items) tbody.append(releaseRow(release, serviceId));
+        shown += page.items.length;
+        tableWrap.hidden = false;
+        footer.replaceChildren(h("span", { class: "muted-text", text: `${shown} release${shown === 1 ? "" : "s"} shown, newest first${page.nextAfter ? "" : ". That is all of them."}` }));
+        if (page.nextAfter) {
+          const cursor = page.nextAfter;
+          footer.append(h("button", { class: "button button-secondary", attrs: { type: "button" }, text: "Show more", on: { click: () => void fetchPage(cursor) } }));
+        }
+      } catch (error) {
+        if (signal.aborted || isAbort(error)) return;
+        footer.replaceChildren(errorBlock(error, () => void fetchPage(after)));
       }
     };
-    showMore();
-    const columns = ["Registered", "Release", "Source", "Artifacts", "Registered by"];
+    void fetchPage(null);
+    return wrap;
+  }
+  function releaseRow(release, serviceId) {
     return h(
-      "div",
-      null,
-      h(
-        "div",
-        { class: "table-wrap" },
-        h(
-          "table",
-          { class: "data-table releases-table" },
-          h("caption", { class: "visually-hidden", text: "Registered releases, newest first" }),
-          h("thead", null, h("tr", null, ...columns.map((column) => h("th", { text: column, attrs: { scope: "col" } })))),
-          tbody
-        )
-      ),
-      footer
+      "tr",
+      { class: "release-row" },
+      h("td", null, time(release.createdAt, { relative: true })),
+      h("td", null, h("a", { class: "row-link", attrs: { href: releaseHash(serviceId, release.id), "aria-label": `Open release ${release.id}` }, text: release.id })),
+      h("td", null, sourceSummary(release)),
+      h("td", null, artifactSummary(release.artifacts)),
+      h("td", null, registeredBy(release))
     );
   }
   function deploymentsTable(runs, directory) {
@@ -2491,7 +2551,7 @@
     const list2 = h("ol", { class: "timeline" });
     const footer = h("div", { class: "list-footer" });
     mount(host, list2, footer);
-    const render = (items) => {
+    const render2 = (items) => {
       for (const event of items) list2.append(timelineItem(event));
     };
     const renderFooter = (cursor) => {
@@ -2502,7 +2562,7 @@
         button.disabled = true;
         try {
           const next = await more(cursor);
-          render(next.items);
+          render2(next.items);
           renderFooter(next.nextAfter);
         } catch {
           button.disabled = false;
@@ -2515,7 +2575,7 @@
       list2.append(h("li", { class: "muted-text", text: "No events." }));
       return;
     }
-    render(events);
+    render2(events);
     renderFooter(nextAfter);
   }
   function timelineItem(event) {
@@ -2767,6 +2827,190 @@
     return renderDeploymentList(root, context, route.query);
   }
 
+  // src/ui/dialog.ts
+  var counter2 = 0;
+  function confirmAction(options) {
+    const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const id = `confirm-${counter2 += 1}`;
+    return new Promise((resolve) => {
+      const cancel = h("button", { class: "button button-secondary", attrs: { type: "button" }, text: "Cancel" });
+      const confirm = h("button", { class: `button ${options.danger ? "button-danger" : "button-primary"}`, attrs: { type: "button" }, text: options.confirmLabel });
+      let typed = null;
+      let typedBlock = null;
+      if (options.requireText) {
+        const typedId = `${id}-typed`;
+        typed = h("input", { attrs: { id: typedId, type: "text", autocomplete: "off", spellcheck: "false" } });
+        typedBlock = h("div", { class: "field" }, h("label", { attrs: { for: typedId } }, "Type ", h("strong", { text: options.requireText.value }), ` to confirm (${options.requireText.label})`), typed);
+        confirm.disabled = true;
+        const expected = options.requireText.value;
+        typed.addEventListener("input", () => {
+          confirm.disabled = typed.value.trim() !== expected;
+        });
+      }
+      const panel = h(
+        "div",
+        { class: "dialog", attrs: { role: "dialog", "aria-modal": "true", "aria-labelledby": `${id}-title`, "aria-describedby": `${id}-body` } },
+        h("h2", { class: "dialog-title", text: options.title, attrs: { id: `${id}-title` } }),
+        h(
+          "div",
+          { class: "dialog-body", attrs: { id: `${id}-body` } },
+          h("p", null, options.summary),
+          h("p", { class: "dialog-lead", text: "If you continue:" }),
+          h("ul", { class: "plain-list" }, ...options.consequences.map((consequence) => h("li", { text: consequence }))),
+          options.note ? h("p", { class: "muted-text" }, options.note) : null,
+          typedBlock,
+          options.extra ?? null
+        ),
+        h("div", { class: "form-actions" }, confirm, cancel)
+      );
+      const backdrop = h("div", { class: "dialog-backdrop" }, panel);
+      const close = (answer) => {
+        document.removeEventListener("keydown", onKey, true);
+        backdrop.remove();
+        opener?.focus();
+        resolve(answer);
+      };
+      const focusable = () => [...panel.querySelectorAll("button, input")].filter((element2) => !element2.disabled);
+      const onKey = (event) => {
+        if (event.key === "Escape") {
+          event.preventDefault();
+          event.stopPropagation();
+          close(false);
+        } else if (event.key === "Tab") {
+          const items = focusable();
+          if (items.length === 0) return;
+          const first = items[0];
+          const last = items[items.length - 1];
+          const active = document.activeElement;
+          if (!panel.contains(active)) {
+            event.preventDefault();
+            first.focus();
+          } else if (event.shiftKey && active === first) {
+            event.preventDefault();
+            last.focus();
+          } else if (!event.shiftKey && active === last) {
+            event.preventDefault();
+            first.focus();
+          }
+        }
+      };
+      cancel.addEventListener("click", () => close(false));
+      confirm.addEventListener("click", () => {
+        if (options.beforeConfirm && !options.beforeConfirm()) return;
+        close(true);
+      });
+      backdrop.addEventListener("click", (event) => {
+        if (event.target === backdrop) close(false);
+      });
+      document.addEventListener("keydown", onKey, true);
+      document.body.append(backdrop);
+      cancel.focus();
+    });
+  }
+
+  // src/ui/flash.ts
+  var pending = null;
+  function setFlash(message) {
+    pending = message;
+  }
+  function takeFlash() {
+    const message = pending;
+    pending = null;
+    return message;
+  }
+  function flashBanner() {
+    const message = takeFlash();
+    return message === null ? null : h("div", { class: "status-line status-success", attrs: { role: "status", "aria-live": "polite" }, text: message });
+  }
+
+  // src/api/writes.ts
+  var bodies = {
+    service(input) {
+      const body2 = { slug: input.slug, name: input.name, owning_team_id: input.owningTeamId, environment_ids: input.environmentIds };
+      if (input.projectId) body2.project_id = input.projectId;
+      return body2;
+    },
+    bindingCreate(serviceId, environmentId, settings) {
+      return { service_id: serviceId, environment_id: environmentId, destination_type: settings.destinationType, locator: settings.locator, execution_connection_id: settings.executionConnectionId, enabled: settings.enabled };
+    },
+    bindingRevise(expectedRevision, settings) {
+      return { expected_revision: expectedRevision, destination_type: settings.destinationType, locator: settings.locator, execution_connection_id: settings.executionConnectionId, enabled: settings.enabled };
+    },
+    bindingDisable(expectedRevision) {
+      return { expected_revision: expectedRevision };
+    },
+    provider(settings) {
+      return { name: settings.name, provider_type: settings.providerType, enabled: settings.enabled, configuration: settings.configuration, credential_references: settings.credentialReferences };
+    },
+    machineName(name) {
+      return { name };
+    },
+    machineSource(system, instance) {
+      return { system, instance };
+    },
+    grant(capability, serviceId, environmentId) {
+      return environmentId === null ? { capability, service_id: serviceId } : { capability, service_id: serviceId, environment_id: environmentId };
+    },
+    credentialIssue(grantIds, expiresAt) {
+      return { grant_ids: [...grantIds], expires_at: expiresAt };
+    },
+    credentialRotate(expiresAt) {
+      return { expires_at: expiresAt };
+    }
+  };
+  var enc = encodeURIComponent;
+  async function createService2(input, signal) {
+    return parseService(await request("POST", "/v1/services", withSignal({ body: bodies.service(input) }, signal)));
+  }
+  async function createDestinationBinding(serviceId, environmentId, settings, signal) {
+    return parseDestinationBinding(await request("POST", "/v1/destination-bindings", withSignal({ body: bodies.bindingCreate(serviceId, environmentId, settings) }, signal)));
+  }
+  async function reviseDestinationBinding(id, expectedRevision, settings, signal) {
+    return parseDestinationBinding(await request("PUT", `/v1/destination-bindings/${enc(id)}`, withSignal({ body: bodies.bindingRevise(expectedRevision, settings) }, signal)));
+  }
+  async function disableDestinationBinding(id, expectedRevision, signal) {
+    return parseDestinationBinding(await request("POST", `/v1/destination-bindings/${enc(id)}/disable`, withSignal({ body: bodies.bindingDisable(expectedRevision) }, signal)));
+  }
+  async function createProviderConnection(settings, signal) {
+    return parseProviderConnection(await request("POST", "/v1/provider-connections", withSignal({ body: bodies.provider(settings) }, signal)));
+  }
+  async function updateProviderConnection(id, settings, signal) {
+    return parseProviderConnection(await request("PUT", `/v1/provider-connections/${enc(id)}`, withSignal({ body: bodies.provider(settings) }, signal)));
+  }
+  async function disableProviderConnection(id, signal) {
+    return parseProviderConnection(await request("POST", `/v1/provider-connections/${enc(id)}/disable`, withSignal({}, signal)));
+  }
+  async function createMachineIdentity(name, signal) {
+    return parseMachineIdentity(await request("POST", "/v1/machine-identities", withSignal({ body: bodies.machineName(name) }, signal)));
+  }
+  async function renameMachineIdentity(id, name, signal) {
+    return parseMachineIdentity(await request("PUT", `/v1/machine-identities/${enc(id)}`, withSignal({ body: bodies.machineName(name) }, signal)));
+  }
+  async function disableMachineIdentity(id, signal) {
+    return parseMachineIdentity(await request("POST", `/v1/machine-identities/${enc(id)}/disable`, withSignal({}, signal)));
+  }
+  async function registerMachineSource(id, system, instance, signal) {
+    return parseMachineIdentity(await request("PUT", `/v1/machine-identities/${enc(id)}/source`, withSignal({ body: bodies.machineSource(system, instance) }, signal)));
+  }
+  async function createMachineGrant(id, capability, serviceId, environmentId, signal) {
+    return parseMachineGrant(await request("POST", `/v1/machine-identities/${enc(id)}/grants`, withSignal({ body: bodies.grant(capability, serviceId, environmentId) }, signal)));
+  }
+  async function revokeMachineGrant(id, grantId, signal) {
+    return parseMachineGrant(await request("POST", `/v1/machine-identities/${enc(id)}/grants/${enc(grantId)}/revoke`, withSignal({}, signal)));
+  }
+  async function issueMachineCredential(id, grantIds, expiresAt, signal) {
+    return parseIssuedCredential(await request("POST", `/v1/machine-identities/${enc(id)}/credentials`, withSignal({ body: bodies.credentialIssue(grantIds, expiresAt) }, signal)));
+  }
+  async function revokeMachineCredential(id, credentialId, signal) {
+    return parseMachineCredential(await request("POST", `/v1/machine-identities/${enc(id)}/credentials/${enc(credentialId)}/revoke`, withSignal({}, signal)));
+  }
+  async function rotateMachineCredential(id, credentialId, expiresAt, signal) {
+    return parseIssuedCredential(await request("POST", `/v1/machine-identities/${enc(id)}/credentials/${enc(credentialId)}/rotate`, withSignal({ body: bodies.credentialRotate(expiresAt) }, signal)));
+  }
+  function withSignal(options, signal) {
+    return signal ? { ...options, signal } : options;
+  }
+
   // src/pages/platform/shared.ts
   var destinationsHash = (query) => buildHash(["destinations"], query);
   var destinationHash = (id) => buildHash(["destinations", id]);
@@ -2846,13 +3090,13 @@
         if (disposed) return;
         const connections = binding.executionConnectionId ? await bestEffort(() => listProviderConnections(controller.signal)) : null;
         if (disposed) return;
-        render(binding, connections?.find((connection) => connection.id === binding.executionConnectionId)?.name);
+        render2(binding, connections?.find((connection) => connection.id === binding.executionConnectionId)?.name);
       } catch (error) {
         if (disposed || isAbort(error)) return;
         mount(root, back, errorBlock(error, () => void load()));
       }
     }
-    function render(binding, connectionName) {
+    function render2(binding, connectionName) {
       const { directory } = context;
       const historyHost = h("div", { class: "section-host" });
       const deploymentsHost = h("div", { class: "section-host" });
@@ -2860,7 +3104,8 @@
       mount(
         root,
         back,
-        h("div", { class: "detail-header" }, h("div", null, h("p", { class: "eyebrow", text: "Registered destination" }), h("h2", { text: `${serviceName} \xB7 ${directory.environmentName(binding.environmentId)}` }))),
+        flashBanner(),
+        h("div", { class: "detail-header" }, h("div", null, h("p", { class: "eyebrow", text: "Registered destination" }), h("h2", { text: `${serviceName} \xB7 ${directory.environmentName(binding.environmentId)}` })), adminActions(binding, context)),
         registeredBanner("destination"),
         section("Registered settings", "settings", null, settingsFacts(binding, connectionName, context)),
         section("Revision history", "history", "Every change appends a revision. Revisions are immutable and are never edited or deleted, so this is the full record of what was registered and when. The \u201Cchanges\u201D column is computed here from consecutive revisions.", historyHost),
@@ -2946,6 +3191,412 @@
     );
     void fetchPage(null);
   }
+  function adminActions(binding, context) {
+    if (context.role !== "admin") return null;
+    const problem = h("div", { class: "form-error", attrs: { tabindex: "-1" } });
+    problem.hidden = true;
+    const actions2 = h("div", { class: "detail-actions" }, h("a", { class: "button button-secondary", attrs: { href: `#/destinations/${encodeURIComponent(binding.id)}/edit` }, text: "Revise settings" }));
+    if (binding.enabled) {
+      const disable = h("button", {
+        class: "button button-danger-quiet",
+        attrs: { type: "button" },
+        text: "Disable",
+        on: {
+          click: () => {
+            void (async () => {
+              const confirmed = await confirmAction({
+                title: "Disable this destination?",
+                summary: `The destination for ${context.directory.serviceName(binding.serviceId)} in ${context.directory.environmentName(binding.environmentId)} will be recorded as disabled.`,
+                consequences: [
+                  "It stops being acceptable for new work. A disabled destination is flagged as such when a deployment report refers to it.",
+                  "A new revision is added to its history, with your name and the time. Nothing is deleted.",
+                  "Nothing running anywhere changes: Launchpad does not deploy to or manage the infrastructure it names."
+                ],
+                note: "You can enable it again later by revising its settings.",
+                confirmLabel: "Disable destination",
+                danger: true
+              });
+              if (!confirmed) return;
+              disable.disabled = true;
+              try {
+                await disableDestinationBinding(binding.id, binding.revision);
+                setFlash(`Destination disabled. It is now revision ${binding.revision + 1}.`);
+                context.navigate(destinationHash(binding.id));
+              } catch (error) {
+                disable.disabled = false;
+                problem.hidden = false;
+                problem.replaceChildren(describedErrorBlock(describeWriteError(error, { conflict: `This destination changed after you opened it, so nothing was disabled. Reload to see revision ${binding.revision}'s successor, then try again.` })));
+                problem.focus();
+              }
+            })();
+          }
+        }
+      });
+      actions2.append(disable);
+    }
+    return h("div", { class: "detail-admin" }, actions2, problem);
+  }
+
+  // src/lib/validation.ts
+  var slugPattern = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
+  function checkSlug(value, label = "Slug") {
+    if (value === "") return `${label} is required.`;
+    if (value.length > 63) return `${label} can be at most 63 characters.`;
+    if (!slugPattern.test(value)) return `${label} can use lowercase letters, digits and hyphens, and cannot start or end with a hyphen.`;
+    return null;
+  }
+  function suggestSlug(name) {
+    return name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 63).replace(/-+$/g, "");
+  }
+  function checkRequired(value, label) {
+    return value.trim() === "" ? `${label} is required.` : null;
+  }
+  function checkMachineName(value) {
+    if (value === "") return "Name is required.";
+    if (value.length > 120) return "Name can be at most 120 characters.";
+    if (value.trim() !== value) return "Name cannot start or end with a space.";
+    if (/[\u0000-\u001f\u007f-\u009f]/.test(value)) return "Name cannot contain control characters.";
+    return null;
+  }
+  var sourcePart = /^[a-z0-9][a-z0-9._-]{0,127}$/;
+  function checkSourcePart(value, label) {
+    if (value === "") return `${label} is required.`;
+    if (!sourcePart.test(value)) return `${label} can use lowercase letters, digits, ".", "_" and "-", must start with a letter or digit, and can be at most 128 characters.`;
+    return null;
+  }
+  function checkAccountId(value) {
+    if (value === "") return "Account ID is required.";
+    return /^[0-9]{12}$/.test(value) ? null : "Account ID must be exactly 12 digits.";
+  }
+  function checkResourceName(value, label) {
+    if (value === "") return `${label} is required.`;
+    if (/\s/.test(value)) return `${label} cannot contain spaces.`;
+    if (/^arn:/i.test(value) || value.includes("://")) return `${label} must be a resource name, not an ARN or URL.`;
+    return null;
+  }
+  function checkGithubAppId(value) {
+    if (value === "") return "App ID is required.";
+    if (!/^[1-9][0-9]*$/.test(value)) return "App ID must be a positive whole number without leading zeros.";
+    if (value.length > 19 || value.length === 19 && value > "9223372036854775807") return "App ID is too large.";
+    return null;
+  }
+  var environmentReference = /^env:[A-Z_][A-Z0-9_]{0,127}$/;
+  var filePathCharacters = /^[A-Za-z0-9_./-]+$/;
+  function checkCredentialReference(value) {
+    if (value === "") return "A credential reference is required.";
+    if (/-----BEGIN|\s/.test(value)) return "This looks like the secret itself or contains spaces. Enter a reference such as env:NAME or file:/path, never the key.";
+    if (value.length > 1024) return "A reference can be at most 1024 characters.";
+    if (value.startsWith("env:")) return environmentReference.test(value) ? null : "An env: reference needs an uppercase variable name, such as env:GITHUB_APP_KEY.";
+    if (value.startsWith("file:")) {
+      const path = value.slice("file:".length);
+      if (!path.startsWith("/") || path === "/" || path.endsWith("/") || path.includes("//") || path.split("/").some((part) => part === "." || part === "..") || !filePathCharacters.test(path)) {
+        return "A file: reference needs a clean absolute path with letters, digits and _ . / - only, such as file:/run/secrets/key.";
+      }
+      return null;
+    }
+    return "Use an env: or file: reference. Other kinds are not supported yet.";
+  }
+  function checkLifetimeDays(value, max = 89) {
+    if (value === "") return "Enter how many days the credential should be valid.";
+    if (!/^[0-9]+$/.test(value)) return "Enter a whole number of days.";
+    const days = Number(value);
+    if (days < 1 || days > max) return `Enter between 1 and ${max} days.`;
+    return null;
+  }
+  function expiryFromDays(days, now = /* @__PURE__ */ new Date()) {
+    return new Date(now.getTime() + days * 24 * 60 * 60 * 1e3).toISOString().replace(/\.\d{3}Z$/, "Z");
+  }
+
+  // src/ui/forms.ts
+  var counter3 = 0;
+  var nextId = (prefix) => `${prefix}-${counter3 += 1}`;
+  function wire(root, control, hint, check, required) {
+    const hintId = nextId("hint");
+    const errorId = nextId("error");
+    const hintElement = hint ? h("div", { class: "field-hint", attrs: { id: hintId } }, hint) : null;
+    const errorElement = h("div", { class: "field-error", attrs: { id: errorId, role: "alert" } });
+    errorElement.hidden = true;
+    const describedBy = [hintElement ? hintId : null, errorId].filter(Boolean).join(" ");
+    control.setAttribute("aria-describedby", describedBy);
+    if (required) control.setAttribute("aria-required", "true");
+    if (hintElement) root.append(hintElement);
+    root.append(errorElement);
+    const setError = (message) => {
+      errorElement.textContent = message ?? "";
+      errorElement.hidden = message === null;
+      if (message === null) control.removeAttribute("aria-invalid");
+      else control.setAttribute("aria-invalid", "true");
+    };
+    control.addEventListener("input", () => {
+      if (!errorElement.hidden) setError(null);
+    });
+    return { root, control, setError, check: () => check(control.value) };
+  }
+  function textField2(options) {
+    const id = nextId(`field-${options.name}`);
+    const attrs = { id, name: options.name, type: options.type ?? "text", autocomplete: options.autocomplete ?? "off", spellcheck: "false" };
+    if (options.maxlength) attrs.maxlength = String(options.maxlength);
+    if (options.placeholder) attrs.placeholder = options.placeholder;
+    if (options.required) attrs.required = "";
+    if (options.min !== void 0) attrs.min = String(options.min);
+    if (options.max !== void 0) attrs.max = String(options.max);
+    if (options.readOnly) attrs.readonly = "";
+    const control = h("input", { attrs, class: options.monospace ? "mono-input" : "" });
+    control.value = options.value ?? "";
+    const root = h("div", { class: "field" }, h("label", { attrs: { for: id }, text: options.required ? `${options.label} (required)` : options.label }), control);
+    return wire(root, control, options.hint, (value) => options.check?.(value.trim()) ?? null, options.required === true);
+  }
+  function selectField(options) {
+    const id = nextId(`field-${options.name}`);
+    const attrs = { id, name: options.name };
+    if (options.required) attrs.required = "";
+    if (options.disabled) attrs.disabled = "";
+    const control = h("select", { attrs });
+    for (const [value, label] of options.options) control.append(h("option", { attrs: { value }, text: label }));
+    control.value = options.value ?? options.options[0]?.[0] ?? "";
+    const root = h("div", { class: "field" }, h("label", { attrs: { for: id }, text: options.required ? `${options.label} (required)` : options.label }), control);
+    return wire(root, control, options.hint, (value) => options.check?.(value) ?? null, options.required === true);
+  }
+  function checkboxField(options) {
+    const id = nextId(`field-${options.name}`);
+    const attrs = { id, name: options.name, type: "checkbox" };
+    if (options.disabled) attrs.disabled = "";
+    const control = h("input", { attrs });
+    control.checked = options.checked === true;
+    const hintId = nextId("hint");
+    if (options.hint) control.setAttribute("aria-describedby", hintId);
+    const root = h("div", { class: "field field-check" }, h("label", { class: "check-label", attrs: { for: id } }, control, h("span", { text: options.label })), options.hint ? h("div", { class: "field-hint", attrs: { id: hintId } }, options.hint) : null);
+    return { root, control };
+  }
+  function checkboxGroup(options) {
+    const hintId = nextId("hint");
+    const boxes = [];
+    const list2 = h("div", { class: "check-group" });
+    for (const [value, label] of options.options) {
+      const id = nextId("option");
+      const box = h("input", { attrs: { id, type: "checkbox", value } });
+      box.checked = options.selected?.includes(value) === true;
+      boxes.push(box);
+      list2.append(h("label", { class: "check-label", attrs: { for: id } }, box, h("span", { text: label })));
+    }
+    if (boxes.length === 0 && options.empty) list2.append(h("p", { class: "muted-text" }, options.empty));
+    const root = h("fieldset", { class: "field field-group", attrs: options.hint ? { "aria-describedby": hintId } : {} }, h("legend", { text: options.legend }), list2, options.hint ? h("div", { class: "field-hint", attrs: { id: hintId } }, options.hint) : null);
+    return { root, boxes, values: () => boxes.filter((box) => box.checked).map((box) => box.value) };
+  }
+  function validateFields(fields) {
+    let first = null;
+    for (const field of fields) {
+      const message = field.check();
+      field.setError(message);
+      if (message !== null && first === null) first = field.control;
+    }
+    first?.focus();
+    return first === null;
+  }
+  function formBlock(options) {
+    const errorHost = h("div", { class: "form-error", attrs: { tabindex: "-1" } });
+    errorHost.hidden = true;
+    const submit = h("button", { class: "button button-primary", attrs: { type: "submit" }, text: options.submitLabel });
+    const actions2 = h("div", { class: "form-actions" }, submit, options.cancel ? h("button", { class: "button button-secondary", attrs: { type: "button" }, text: options.cancel.label, on: { click: options.cancel.onClick } }) : null);
+    const form = h("form", { class: "admin-form", attrs: { novalidate: "" } }, ...options.children, errorHost, actions2);
+    const clearError = () => {
+      errorHost.hidden = true;
+      errorHost.replaceChildren();
+    };
+    const showError = (error) => {
+      const described = typeof error === "string" ? { title: error, detail: "" } : describeWriteError(error, options.context);
+      errorHost.hidden = false;
+      errorHost.replaceChildren(h("div", { class: "state-block state-error", attrs: { role: "alert" } }, h("p", { class: "state-title", text: described.title }), described.detail ? h("p", { class: "state-detail", text: described.detail }) : null));
+      errorHost.focus();
+    };
+    let busy = false;
+    form.addEventListener("submit", (event) => {
+      event.preventDefault();
+      if (busy) return;
+      clearError();
+      if (options.fields && !validateFields(options.fields)) return;
+      const blocked = options.validate?.();
+      if (blocked) {
+        showError(blocked);
+        return;
+      }
+      busy = true;
+      submit.disabled = true;
+      submit.setAttribute("aria-busy", "true");
+      submit.textContent = options.busyLabel ?? "Working\u2026";
+      void options.onSubmit().catch((error) => showError(error)).finally(() => {
+        busy = false;
+        submit.disabled = false;
+        submit.removeAttribute("aria-busy");
+        submit.textContent = options.submitLabel;
+      });
+    });
+    return { form, showError, clearError };
+  }
+  function statusLine() {
+    const element2 = h("div", { class: "status-line", attrs: { role: "status", "aria-live": "polite" } });
+    element2.hidden = true;
+    return {
+      element: element2,
+      success(message) {
+        element2.hidden = false;
+        element2.className = "status-line status-success";
+        element2.textContent = message;
+      },
+      clear() {
+        element2.hidden = true;
+        element2.textContent = "";
+      }
+    };
+  }
+
+  // src/pages/destinations/form.ts
+  var executionCapability = "deployment-execution";
+  function locatorFields2(initial) {
+    const accountId = textField2({ name: "account_id", label: "AWS account ID", required: true, maxlength: 12, monospace: true, value: initial.account_id ?? "", hint: "Exactly 12 digits.", check: checkAccountId });
+    const region = textField2({ name: "region", label: "Region", required: true, monospace: true, value: initial.region ?? "", hint: "For example us-east-1.", check: (value) => checkResourceName(value, "Region") });
+    const cluster = textField2({ name: "cluster", label: "ECS cluster name", required: true, monospace: true, value: initial.cluster ?? "", hint: "The name, not an ARN or URL.", check: (value) => checkResourceName(value, "Cluster") });
+    const service = textField2({ name: "ecs_service", label: "ECS service name", required: true, monospace: true, value: initial.service ?? "", hint: "The name, not an ARN or URL.", check: (value) => checkResourceName(value, "Service name") });
+    return {
+      fields: [accountId, region, cluster, service],
+      read: () => ({ account_id: accountId.control.value.trim(), region: region.control.value.trim(), cluster: cluster.control.value.trim(), service: service.control.value.trim() })
+    };
+  }
+  function executionOptions(connections) {
+    const usable = (connections ?? []).filter((connection) => connection.enabled && connection.capabilities.includes(executionCapability));
+    return { options: [["", "None"], ...usable.map((connection) => [connection.id, connection.name])], available: usable.length > 0 };
+  }
+  var explanation = h("div", { class: "section-intro" }, "A destination records where a deployment for this service and environment is expected to go. ", h("strong", { text: "Saving it checks the form of the values only." }), " Launchpad does not look at the account, cluster or service, and nothing is deployed.");
+  function renderDestinationCreate(root, context, query) {
+    const controller = new AbortController();
+    let disposed = false;
+    const back = h("a", { class: "back-link", attrs: { href: destinationsHash() }, text: "\u2190 All destinations" });
+    async function load() {
+      mount(root, back, loadingBlock("Loading\u2026"));
+      try {
+        const [bindings, connections] = await Promise.all([listDestinationBindings({}, controller.signal), bestEffort(() => listProviderConnections(controller.signal))]);
+        if (disposed) return;
+        render2(bindings, connections);
+      } catch (error) {
+        if (disposed || isAbort(error)) return;
+        mount(root, back, errorBlock(error, () => void load()));
+      }
+    }
+    function render2(bindings, connections) {
+      const { directory } = context;
+      const services = directory.serviceList();
+      if (services.length === 0) {
+        mount(root, back, h("h2", { class: "form-heading", text: "Register a destination" }), emptyBlock("No services exist yet", h("span", null, "Register a service first. Destinations belong to a service and one of its environments. ", h("a", { attrs: { href: "#/services/new" }, text: "Register a service" }))));
+        return;
+      }
+      const bound = new Set(bindings.map((binding) => `${binding.serviceId}\0${binding.environmentId}`));
+      const freeEnvironments = (serviceId) => {
+        const service2 = directory.service(serviceId);
+        return (service2?.environmentIds ?? []).filter((id) => !bound.has(`${serviceId}\0${id}`)).map((id) => [id, directory.environmentName(id)]);
+      };
+      const initialService = directory.service(query.get("service_id") ?? "") ? query.get("service_id") : "";
+      const service = selectField({ name: "service_id", label: "Service", required: true, value: initialService, options: [["", "Choose a service"], ...services.map((s) => [s.id, s.name])], check: (value) => value === "" ? "Choose a service." : null });
+      const environment = selectField({ name: "environment_id", label: "Environment", required: true, options: [["", "Choose a service first"]], hint: "Only environments the service is associated with, and that have no destination yet.", check: (value) => value === "" ? "Choose an environment." : null });
+      const environmentHint = h("p", { class: "field-hint" });
+      const fillEnvironments = (preferred) => {
+        const options = freeEnvironments(service.control.value);
+        environment.control.replaceChildren(h("option", { attrs: { value: "" }, text: service.control.value === "" ? "Choose a service first" : options.length === 0 ? "No environment available" : "Choose an environment" }), ...options.map(([value, label]) => h("option", { attrs: { value }, text: label })));
+        environment.control.value = preferred && options.some(([value]) => value === preferred) ? preferred : "";
+        environmentHint.textContent = service.control.value !== "" && options.length === 0 ? "Every environment of this service already has a destination, or the service has none. An environment cannot be added to a service after it is registered." : "";
+        environmentHint.hidden = environmentHint.textContent === "";
+      };
+      service.control.addEventListener("change", () => fillEnvironments());
+      fillEnvironments(query.get("environment_id") ?? void 0);
+      const type = selectField({ name: "destination_type", label: "Destination type", required: true, options: [["aws-ecs", "AWS ECS service"]], hint: "The only type Launchpad supports today." });
+      const locator = locatorFields2({});
+      const execution = executionOptions(connections);
+      const connection = selectField({
+        name: "execution_connection_id",
+        label: "Execution connection",
+        options: execution.options,
+        disabled: !execution.available,
+        hint: execution.available ? "A provider connection that could run deployments to this destination." : "No provider connection can run deployments yet, so this stays None. Launchpad does not execute deployments today."
+      });
+      const enabled = checkboxField({ name: "enabled", label: "Enabled", checked: true, hint: "Enabled means acceptable for new work. A disabled destination stays on record." });
+      const handle = formBlock({
+        children: [service.root, environment.root, environmentHint, type.root, h("fieldset", { class: "field field-group" }, h("legend", { text: "Locator" }), ...locator.fields.map((field) => field.root)), connection.root, enabled.root],
+        fields: [service, environment, ...locator.fields],
+        submitLabel: "Register destination",
+        busyLabel: "Registering\u2026",
+        cancel: { label: "Cancel", onClick: () => context.navigate(destinationsHash()) },
+        context: { conflict: "This service and environment already have a destination, or the chosen connection is disabled. Reload to see what exists.", notFound: "The service or environment is not associated, or no longer exists. Reload and choose again.", codes: { invalid_destination_binding: "A value was not accepted. Check the account ID and names." } },
+        onSubmit: async () => {
+          const settings = { destinationType: type.control.value, locator: locator.read(), executionConnectionId: connection.control.value || null, enabled: enabled.control.checked };
+          const created = await createDestinationBinding(service.control.value, environment.control.value, settings, controller.signal);
+          setFlash("Destination registered as revision 1. Nothing was deployed or checked.");
+          context.navigate(destinationHash(created.id));
+        }
+      });
+      mount(root, back, h("div", { class: "detail-header" }, h("div", null, h("p", { class: "eyebrow", text: "Administration" }), h("h2", { text: "Register a destination" }))), registeredBanner("destination"), explanation, handle.form);
+      (initialService ? environment.control : service.control).focus();
+    }
+    void load();
+    return () => {
+      disposed = true;
+      controller.abort();
+    };
+  }
+  function renderDestinationRevise(root, context, bindingId) {
+    const controller = new AbortController();
+    let disposed = false;
+    const back = h("a", { class: "back-link", attrs: { href: destinationHash(bindingId) }, text: "\u2190 Back to destination" });
+    async function load() {
+      mount(root, back, loadingBlock("Loading destination\u2026"));
+      try {
+        const [binding, connections] = await Promise.all([getDestinationBinding(bindingId, controller.signal), bestEffort(() => listProviderConnections(controller.signal))]);
+        if (disposed) return;
+        render2(binding, connections);
+      } catch (error) {
+        if (disposed || isAbort(error)) return;
+        mount(root, back, errorBlock(error, () => void load()));
+      }
+    }
+    function render2(binding, connections) {
+      const { directory } = context;
+      const locator = locatorFields2(binding.locator);
+      const execution = executionOptions(connections);
+      const options = execution.options.some(([value]) => value === binding.executionConnectionId) || binding.executionConnectionId === null ? execution.options : [...execution.options, [binding.executionConnectionId, binding.executionConnectionId]];
+      const connection = selectField({ name: "execution_connection_id", label: "Execution connection", options, value: binding.executionConnectionId ?? "", disabled: options.length === 1, hint: "Changing this appends a revision." });
+      const enabled = checkboxField({ name: "enabled", label: "Enabled", checked: binding.enabled, hint: binding.enabled ? "Untick to disable. You can also use Disable on the destination page." : "This destination is disabled. Tick Enabled and save to make it acceptable for new work again." });
+      const handle = formBlock({
+        children: [
+          h("dl", { class: "facts" }, h("dt", { text: "Service" }), h("dd", { text: directory.serviceName(binding.serviceId) }), h("dt", { text: "Environment" }), h("dd", { text: directory.environmentName(binding.environmentId) }), h("dt", { text: "Destination type" }), h("dd", null, h("code", { text: binding.destinationType }))),
+          h("p", { class: "field-hint", text: "The service, environment and type cannot be changed. To point a service at a different environment, register a different destination." }),
+          h("fieldset", { class: "field field-group" }, h("legend", { text: "Locator" }), ...locator.fields.map((field) => field.root)),
+          connection.root,
+          enabled.root
+        ],
+        fields: locator.fields,
+        submitLabel: `Save as revision ${binding.revision + 1}`,
+        busyLabel: "Saving\u2026",
+        cancel: { label: "Cancel", onClick: () => context.navigate(destinationHash(binding.id)) },
+        context: { conflict: `This destination changed after you opened it (it was revision ${binding.revision}), or its connection was disabled. Reload to see the current revision, then apply your change again. Nothing was saved.`, codes: { invalid_destination_binding: "A value was not accepted. Check the account ID and names." } },
+        validate: () => {
+          const next = { ...locator.read(), destination_type: binding.destinationType };
+          const same = Object.entries(binding.locator).every(([key, value]) => next[key] === value) && connection.control.value === (binding.executionConnectionId ?? "") && enabled.control.checked === binding.enabled;
+          return same ? "Nothing changed. Edit a value, or cancel." : null;
+        },
+        onSubmit: async () => {
+          const settings = { destinationType: binding.destinationType, locator: locator.read(), executionConnectionId: connection.control.value || null, enabled: enabled.control.checked };
+          const saved = await reviseDestinationBinding(binding.id, binding.revision, settings, controller.signal);
+          setFlash(`Saved as revision ${saved.revision}. Earlier revisions are kept. Nothing was deployed or checked.`);
+          context.navigate(destinationHash(saved.id));
+        }
+      });
+      mount(root, back, h("div", { class: "detail-header" }, h("div", null, h("p", { class: "eyebrow", text: "Administration" }), h("h2", { text: `Revise destination for ${directory.serviceName(binding.serviceId)} \xB7 ${directory.environmentName(binding.environmentId)}` }))), registeredBanner("destination"), explanation, handle.form);
+      locator.fields[0].control.focus();
+    }
+    void load();
+    return () => {
+      disposed = true;
+      controller.abort();
+    };
+  }
 
   // src/pages/destinations/list.ts
   function renderDestinationList(root, context, query) {
@@ -2956,7 +3607,7 @@
       try {
         const bindings = await listDestinationBindings({}, controller.signal);
         if (disposed) return;
-        mount(root, pageIntro("Where an administrator has registered that a service's deployments to an environment are expected to go."), registeredBanner("destination"), body(bindings, context, query));
+        mount(root, pageIntro("Where an administrator has registered that a service's deployments to an environment are expected to go."), registeredBanner("destination"), h("p", { class: "page-actions" }, h("a", { class: "button button-primary", attrs: { href: "#/destinations/new" }, text: "Register a destination" })), body(bindings, context, query));
       } catch (error) {
         if (disposed || isAbort(error)) return;
         mount(root, errorBlock(error, () => void load()));
@@ -2972,7 +3623,7 @@
     const { directory } = context;
     const wrap = h("div", { class: "platform-body" });
     if (bindings.length === 0) {
-      wrap.append(emptyBlock("No destinations are registered", h("span", null, "Register one for a service and environment in ", h("a", { attrs: { href: "#/delivery" }, text: "Delivery" }), ". Until then, deployment reports for it cannot be compared with a registered destination.")));
+      wrap.append(emptyBlock("No destinations are registered", "Until one is registered, deployment reports for a service and environment cannot be compared with a registered destination."));
     } else {
       wrap.append(section("Registered destinations", "bindings", null, bindingsTable(bindings, context, query.get("q")?.trim() ?? "")));
     }
@@ -2990,8 +3641,8 @@
             "table",
             { class: "data-table unbound-table" },
             h("caption", { class: "visually-hidden", text: "Service and environment pairs with no registered destination" }),
-            h("thead", null, h("tr", null, h("th", { text: "Service", attrs: { scope: "col" } }), h("th", { text: "Environment", attrs: { scope: "col" } }))),
-            h("tbody", null, ...unbound.map((pair) => h("tr", null, h("td", null, serviceLink(directory, pair.serviceId)), h("td", null, environmentLabel(directory, pair.environmentId)))))
+            h("thead", null, h("tr", null, h("th", { text: "Service", attrs: { scope: "col" } }), h("th", { text: "Environment", attrs: { scope: "col" } }), h("th", { text: "Action", attrs: { scope: "col" } }))),
+            h("tbody", null, ...unbound.map((pair) => h("tr", null, h("td", null, serviceLink(directory, pair.serviceId)), h("td", null, environmentLabel(directory, pair.environmentId)), h("td", null, h("a", { attrs: { href: buildHash(["destinations", "new"], { service_id: pair.serviceId, environment_id: pair.environmentId }), "aria-label": `Register a destination for ${directory.serviceName(pair.serviceId)} in ${directory.environmentName(pair.environmentId)}` }, text: "Register destination" })))))
           )
         )
       )
@@ -3052,8 +3703,356 @@
 
   // src/pages/destinations/index.ts
   function renderDestinations(root, context, route) {
-    const [, bindingId] = route.segments;
+    const [, bindingId, action] = route.segments;
+    if (bindingId === "new") return renderDestinationCreate(root, context, route.query);
+    if (bindingId && action === "edit") return renderDestinationRevise(root, context, bindingId);
     return bindingId ? renderDestinationDetail(root, context, bindingId) : renderDestinationList(root, context, route.query);
+  }
+
+  // src/pages/machines/create.ts
+  function renderMachineCreate(root, context) {
+    const controller = new AbortController();
+    const back = h("a", { class: "back-link", attrs: { href: machinesHash() }, text: "\u2190 All machine identities" });
+    if (context.role !== "admin") {
+      mount(root, back, emptyBlock("Only administrators can create machine identities", "Ask an organization administrator."));
+      return () => void 0;
+    }
+    const name = textField2({ name: "name", label: "Name", required: true, maxlength: 120, hint: "What this automation is, for example \u201CGitHub Actions: checkout deploys\u201D. Names are for people and can be changed later.", check: checkMachineName });
+    const handle = formBlock({
+      children: [name.root],
+      fields: [name],
+      submitLabel: "Create machine identity",
+      busyLabel: "Creating\u2026",
+      cancel: { label: "Cancel", onClick: () => context.navigate(machinesHash()) },
+      context: { codes: { invalid_machine_identity: "That name was not accepted. Use 1 to 120 characters without leading or trailing spaces." } },
+      onSubmit: async () => {
+        const created = await createMachineIdentity(name.control.value.trim(), controller.signal);
+        setFlash("Machine identity created. It cannot do anything yet: register its source, add grants, then issue a credential.");
+        context.navigate(machineHash(created.id));
+      }
+    });
+    mount(
+      root,
+      back,
+      h("div", { class: "detail-header" }, h("div", null, h("p", { class: "eyebrow", text: "Administration" }), h("h2", { text: "Create a machine identity" }))),
+      registeredBanner("machine"),
+      h("p", { class: "page-intro", text: "A machine identity is what a CI/CD pipeline authenticates as to register releases and report deployments. Creating one does not give it a credential." }),
+      handle.form
+    );
+    name.control.focus();
+    return () => controller.abort();
+  }
+
+  // src/ui/secret.ts
+  function secretPanel(options) {
+    let secret = options.secret;
+    const code = h("code", { class: "secret-value", attrs: { id: "issued-secret", tabindex: "-1" } });
+    code.textContent = secret;
+    const copyStatus = h("span", { class: "muted-text", attrs: { role: "status", "aria-live": "polite" } });
+    const copy = h("button", {
+      class: "button button-secondary",
+      attrs: { type: "button" },
+      text: "Copy secret",
+      on: {
+        click: () => {
+          if (secret === null || !navigator.clipboard) {
+            copyStatus.textContent = "Copying is not available here. Select the secret and copy it.";
+            return;
+          }
+          navigator.clipboard.writeText(secret).then(
+            () => {
+              copyStatus.textContent = "Copied to the clipboard.";
+            },
+            () => {
+              copyStatus.textContent = "Could not copy. Select the secret and copy it.";
+            }
+          );
+        }
+      }
+    });
+    const dismiss = h("button", { class: "button button-primary", attrs: { type: "button" }, text: "I have stored it. Hide the secret" });
+    const element2 = h(
+      "section",
+      { class: "secret-panel", attrs: { role: "alert", "aria-labelledby": "secret-heading", "data-secret-panel": "" } },
+      h("h3", { text: options.heading, attrs: { id: "secret-heading" } }),
+      h("p", null, h("strong", { text: "This is the only time the secret is shown." }), " Launchpad stores only a verifier, so it cannot show it again. Copy it into your secret store now."),
+      code,
+      h("div", { class: "form-actions" }, copy, dismiss, copyStatus),
+      h("p", { class: "muted-text", text: "If you lose it, revoke this credential and issue a new one. Do not paste it into tickets, chat or source control." })
+    );
+    const dispose = () => {
+      secret = null;
+      code.textContent = "";
+      element2.remove();
+      window.removeEventListener("hashchange", dispose);
+      window.removeEventListener("pagehide", dispose);
+    };
+    dismiss.addEventListener("click", () => {
+      dispose();
+      options.onDismiss?.();
+    });
+    window.addEventListener("hashchange", dispose);
+    window.addEventListener("pagehide", dispose);
+    return { element: element2, dispose };
+  }
+
+  // src/pages/machines/actions.ts
+  var capabilityLabels = {
+    "deployment.observation.report": "Report deployments for a service and environment",
+    "release.register": "Register releases for a service"
+  };
+  var capabilityNotes = {
+    "release.register": "Lets a pipeline record that a release exists. It does not let it deploy anything.",
+    "deployment.observation.report": "Lets a pipeline tell Launchpad about a deployment it ran. Launchpad records the report; it does not run or approve the deployment."
+  };
+  function guarded(button, problem, action, context = {}) {
+    button.disabled = true;
+    problem.hidden = true;
+    void action().catch((error) => {
+      problem.hidden = false;
+      problem.replaceChildren(describedErrorBlock(describeWriteError(error, context)));
+      problem.focus();
+    }).finally(() => {
+      button.disabled = false;
+    });
+  }
+  function problemHost() {
+    const problem = h("div", { class: "form-error", attrs: { tabindex: "-1" } });
+    problem.hidden = true;
+    return problem;
+  }
+  function renameForm(deps) {
+    const name = textField2({ name: "rename", label: "Name", required: true, maxlength: 120, value: deps.identity.name, check: checkMachineName });
+    const handle = formBlock({
+      children: [name.root],
+      fields: [name],
+      submitLabel: "Rename",
+      busyLabel: "Renaming\u2026",
+      validate: () => name.control.value.trim() === deps.identity.name ? "That is already its name." : null,
+      onSubmit: async () => {
+        await renameMachineIdentity(deps.identity.id, name.control.value.trim(), deps.signal);
+        deps.status.success("Renamed. Its ID and credentials are unchanged.");
+        deps.reload();
+      }
+    });
+    return handle.form;
+  }
+  function disableIdentityButton(deps) {
+    const problem = problemHost();
+    const button = h("button", {
+      class: "button button-danger-quiet",
+      attrs: { type: "button" },
+      text: "Disable identity",
+      on: {
+        click: () => {
+          void (async () => {
+            const confirmed = await confirmAction({
+              title: `Disable \u201C${deps.identity.name}\u201D?`,
+              summary: "This identity will be permanently disabled.",
+              consequences: [
+                "Every credential issued to it stops authenticating at once. Pipelines using them can no longer register releases or report deployments, and their requests are refused.",
+                "It cannot be enabled again. To restore the automation you would create a new identity, register its source and issue new credentials.",
+                "Its name, grants, credentials and the deployments it reported stay on record."
+              ],
+              confirmLabel: "Disable identity permanently",
+              danger: true,
+              requireText: { label: "the identity's name", value: deps.identity.name }
+            });
+            if (!confirmed) return;
+            guarded(button, problem, async () => {
+              await disableMachineIdentity(deps.identity.id, deps.signal);
+              deps.status.success("Identity disabled. All of its credentials have stopped working.");
+              deps.reload();
+            });
+          })();
+        }
+      }
+    });
+    return h("div", { class: "detail-admin" }, h("div", { class: "detail-actions" }, button), problem);
+  }
+  function sourceForm(deps) {
+    const system = textField2({ name: "system", label: "System", required: true, monospace: true, maxlength: 128, placeholder: "github-actions", hint: "The CI/CD system that will report, for example github-actions or gitlab-ci.", check: (value) => checkSourcePart(value, "System") });
+    const instance = textField2({ name: "instance", label: "Instance", required: true, monospace: true, maxlength: 128, placeholder: "github.com", hint: "Which installation of it, for example github.com or your own host name.", check: (value) => checkSourcePart(value, "Instance") });
+    const handle = formBlock({
+      children: [system.root, instance.root],
+      fields: [system, instance],
+      submitLabel: "Register source",
+      busyLabel: "Registering\u2026",
+      context: { conflict: "A source is already registered for this identity. A source cannot be changed.", codes: { invalid_machine_identity: "The system or instance was not accepted." } },
+      onSubmit: async () => {
+        const confirmed = await confirmAction({
+          title: "Register this source permanently?",
+          summary: `Reports from this identity will be recorded as coming from ${system.control.value.trim()} at ${instance.control.value.trim()}.`,
+          consequences: ["The source can never be changed or removed. If it is wrong, you would have to create a new identity.", "Launchpad shows the source with every deployment this identity reports. It does not verify that a report really came from that system."],
+          confirmLabel: "Register source"
+        });
+        if (!confirmed) return;
+        await registerMachineSource(deps.identity.id, system.control.value.trim(), instance.control.value.trim(), deps.signal);
+        deps.status.success("Source registered. This identity can now be issued credentials.");
+        deps.reload();
+      }
+    });
+    return handle.form;
+  }
+  function addGrantForm(deps) {
+    const { directory } = deps.context;
+    const services = directory.serviceList();
+    const capability = selectField({ name: "capability", label: "What it may do", required: true, options: Object.keys(capabilityLabels).map((value) => [value, capabilityLabels[value]]), hint: capabilityNotes["deployment.observation.report"] });
+    const service = selectField({ name: "service_id", label: "Service", required: true, options: [["", "Choose a service"], ...services.map((s) => [s.id, s.name])], check: (value) => value === "" ? "Choose a service." : null });
+    const environment = selectField({ name: "environment_id", label: "Environment", required: true, options: [["", "Choose a service first"]], hint: "Reporting is allowed for exactly one service and environment pair. Grants are never wildcards.", check: (value) => capability.control.value === "release.register" || value !== "" ? null : "Choose an environment." });
+    const sync = () => {
+      const reports = capability.control.value === "deployment.observation.report";
+      environment.root.hidden = !reports;
+      const hint = capability.root.querySelector(".field-hint");
+      if (hint) hint.textContent = capabilityNotes[capability.control.value];
+      const options = (directory.service(service.control.value)?.environmentIds ?? []).map((id) => [id, directory.environmentName(id)]);
+      environment.control.replaceChildren(h("option", { attrs: { value: "" }, text: service.control.value === "" ? "Choose a service first" : options.length === 0 ? "This service has no environments" : "Choose an environment" }), ...options.map(([value, label]) => h("option", { attrs: { value }, text: label })));
+    };
+    capability.control.addEventListener("change", sync);
+    service.control.addEventListener("change", sync);
+    sync();
+    const handle = formBlock({
+      children: [capability.root, service.root, environment.root],
+      fields: [capability, service, environment],
+      submitLabel: "Add grant",
+      busyLabel: "Adding\u2026",
+      context: { conflict: "This identity already has that grant, or it is disabled.", notFound: "The service or environment is not associated, or no longer exists.", codes: { invalid_machine_grant: "That combination is not allowed. A report grant needs an environment the service is associated with." } },
+      onSubmit: async () => {
+        const reports = capability.control.value === "deployment.observation.report";
+        await createMachineGrant(deps.identity.id, capability.control.value, service.control.value, reports ? environment.control.value : null, deps.signal);
+        deps.status.success("Grant added. Existing credentials do not gain it: issue a new credential to use it.");
+        deps.refreshGrants();
+        deps.refreshCredentials();
+      }
+    });
+    return handle.form;
+  }
+  function revokeGrantButton(deps, grant) {
+    const problem = problemHost();
+    const { directory } = deps.context;
+    const where = `${directory.serviceName(grant.serviceId)}${grant.environmentId ? ` in ${directory.environmentName(grant.environmentId)}` : ""}`;
+    const button = h("button", {
+      class: "button button-danger-quiet",
+      attrs: { type: "button", "aria-label": `Revoke grant: ${capabilityLabels[grant.capability] ?? grant.capability}, ${where}` },
+      text: "Revoke",
+      on: {
+        click: () => {
+          void (async () => {
+            const confirmed = await confirmAction({
+              title: "Revoke this grant?",
+              summary: `${deps.identity.name} will no longer be allowed to ${(capabilityLabels[grant.capability] ?? grant.capability).toLowerCase()}: ${where}.`,
+              consequences: ["Credentials that include this grant stop being able to use it, immediately. A credential that also holds other grants keeps working for those.", "A revoked grant cannot be restored. Granting again creates a new grant with a new ID, and credentials issued before it do not gain it.", "The grant stays in the list as history."],
+              confirmLabel: "Revoke grant",
+              danger: true
+            });
+            if (!confirmed) return;
+            guarded(button, problem, async () => {
+              await revokeMachineGrant(deps.identity.id, grant.id, deps.signal);
+              deps.status.success("Grant revoked.");
+              deps.refreshGrants();
+              deps.refreshCredentials();
+            });
+          })();
+        }
+      }
+    });
+    return h("div", null, button, problem);
+  }
+  function showSecret(deps, heading, secret) {
+    const panel = secretPanel({ heading, secret });
+    deps.secretHost.replaceChildren(panel.element);
+    panel.element.querySelector("code")?.focus();
+    return panel;
+  }
+  function issueCredentialForm(deps, grants, onPanel) {
+    const { directory } = deps.context;
+    const active = grants.filter((grant) => grant.revokedAt === null);
+    if (deps.identity.source === null) return h("p", { class: "muted-text", text: "Register a source for this identity before issuing a credential." });
+    if (active.length === 0) return h("p", { class: "muted-text", text: "This identity has no active grants. Add a grant first: a credential only carries grants that already exist." });
+    const chosen = checkboxGroup({
+      legend: "Grants this credential carries",
+      hint: "A credential can use only the grants chosen here. It never gains grants added later.",
+      options: active.map((grant) => [grant.id, `${capabilityLabels[grant.capability] ?? grant.capability}: ${directory.serviceName(grant.serviceId)}${grant.environmentId ? ` in ${directory.environmentName(grant.environmentId)}` : ""}`]),
+      selected: active.length === 1 ? [active[0].id] : []
+    });
+    const days = textField2({ name: "days", label: "Valid for (days)", required: true, type: "number", min: 1, max: 89, value: "30", hint: "Between 1 and 89. Launchpad allows at most 90 days; the form leaves a margin for clock differences.", check: (value) => checkLifetimeDays(value) });
+    const handle = formBlock({
+      children: [chosen.root, days.root],
+      fields: [days],
+      submitLabel: "Issue credential",
+      busyLabel: "Issuing\u2026",
+      validate: () => chosen.values().length === 0 ? "Choose at least one grant for the credential to carry." : null,
+      context: { conflict: "This identity cannot be issued a credential right now: it may be disabled, or a chosen grant was revoked. Reload and try again.", codes: { invalid_machine_credential: "The grants or the lifetime were not accepted." } },
+      onSubmit: async () => {
+        const issued = await issueMachineCredential(deps.identity.id, chosen.values(), expiryFromDays(Number(days.control.value)), deps.signal);
+        onPanel(showSecret(deps, "Credential issued: copy its secret now", issued.secret));
+        deps.status.success("Credential issued.");
+        deps.refreshCredentials();
+      }
+    });
+    return handle.form;
+  }
+  function credentialActions(deps, credential, state, onPanel) {
+    if (state !== "active") return h("span", { class: "muted-text", text: "\u2014" });
+    const problem = problemHost();
+    const revoke = h("button", {
+      class: "button button-danger-quiet",
+      attrs: { type: "button", "aria-label": `Revoke credential ${credential.id}` },
+      text: "Revoke",
+      on: {
+        click: () => {
+          void (async () => {
+            const confirmed = await confirmAction({
+              title: "Revoke this credential?",
+              summary: `Credential ${credential.id} will stop working.`,
+              consequences: ["Any pipeline still using it is refused from this moment: its release registrations and deployment reports fail until it is given a new credential.", "It cannot be restored, and its secret cannot be recovered.", "Other credentials of this identity are not affected. The grants stay."],
+              confirmLabel: "Revoke credential",
+              danger: true
+            });
+            if (!confirmed) return;
+            guarded(revoke, problem, async () => {
+              await revokeMachineCredential(deps.identity.id, credential.id, deps.signal);
+              deps.status.success("Credential revoked.");
+              deps.refreshCredentials();
+            });
+          })();
+        }
+      }
+    });
+    const rotate = h("button", {
+      class: "button button-secondary",
+      attrs: { type: "button", "aria-label": `Rotate credential ${credential.id}` },
+      text: "Rotate",
+      on: {
+        click: () => {
+          void (async () => {
+            const days = textField2({ name: "rotate_days", label: "New credential valid for (days)", required: true, type: "number", min: 1, max: 89, value: "30", check: (value) => checkLifetimeDays(value) });
+            const confirmed = await confirmAction({
+              title: "Rotate this credential?",
+              summary: `Credential ${credential.id} will be revoked and replaced by a new one with the same grants.`,
+              consequences: ["The old credential stops working immediately. Pipelines keep failing until you give them the new secret, so have the place to store it ready.", "The new secret is shown once, on the next screen. Launchpad cannot show it again.", "If rotation fails, the old credential is not revoked and nothing is lost."],
+              confirmLabel: "Rotate credential",
+              danger: true,
+              extra: days.root,
+              beforeConfirm: () => {
+                const message = days.check();
+                days.setError(message);
+                if (message) days.control.focus();
+                return message === null;
+              }
+            });
+            if (!confirmed) return;
+            guarded(rotate, problem, async () => {
+              const issued = await rotateMachineCredential(deps.identity.id, credential.id, expiryFromDays(Number(days.control.value)), deps.signal);
+              onPanel(showSecret(deps, "Credential rotated: copy the new secret now", issued.secret));
+              deps.status.success("Credential rotated. The old one no longer works.");
+              deps.refreshCredentials();
+            });
+          })();
+        }
+      }
+    });
+    return h("div", { class: "row-actions" }, rotate, revoke, problem);
   }
 
   // src/pages/machines/status.ts
@@ -3082,6 +4081,7 @@
   function renderMachineDetail(root, context, machineId) {
     const controller = new AbortController();
     let disposed = false;
+    let panel = null;
     const back = h("a", { class: "back-link", attrs: { href: machinesHash() }, text: "\u2190 All machine identities" });
     async function load() {
       mount(root, back, loadingBlock("Loading machine identity\u2026"));
@@ -3092,44 +4092,90 @@
           mount(root, back, emptyBlock("Machine identity not found", "It does not exist in this organization."));
           return;
         }
-        render(identity);
+        render2(identity);
       } catch (error) {
         if (disposed || isAbort(error)) return;
         mount(root, back, errorBlock(error, () => void load()));
       }
     }
-    function render(identity) {
+    function render2(identity) {
+      const admin = context.role === "admin";
+      const active = identity.status === "active";
       const grantsHost = h("div", { class: "section-host" });
+      const secretHost = h("div", { class: "secret-host" });
       const credentialsHost = h("div", { class: "section-host" });
+      const status = statusLine();
+      const reload = () => {
+        setFlash(status.element.textContent || "Saved.");
+        context.navigate(buildHash(["machines", identity.id]));
+      };
+      const deps = {
+        context,
+        identity,
+        signal: controller.signal,
+        reload,
+        refreshGrants: () => loadGrants(),
+        refreshCredentials: () => loadCredentials(),
+        secretHost,
+        status: {
+          success: (message) => {
+            status.success(message);
+          }
+        }
+      };
+      const onPanel = (next) => {
+        panel?.dispose();
+        panel = next;
+      };
       mount(
         root,
         back,
-        h("div", { class: "detail-header" }, h("div", null, h("p", { class: "eyebrow", text: "Machine identity" }), h("h2", { text: identity.name }))),
+        flashBanner(),
+        status.element,
+        h("div", { class: "detail-header" }, h("div", null, h("p", { class: "eyebrow", text: "Machine identity" }), h("h2", { text: identity.name })), admin && active ? disableIdentityButton(deps) : null),
         registeredBanner("machine"),
+        !active ? h("p", { class: "muted-text", text: "This identity is disabled. That cannot be undone, and none of its credentials work." }) : null,
         section("Reporting", "reporting", null, identityFacts(identity)),
+        admin && active && identity.source === null ? section("Register a source", "source", "An identity needs a source before it can be issued a credential. The source says which CI/CD system its reports come from, and it can never be changed.", sourceForm(deps)) : null,
         section("Allowed to report for", "grants", "Grants say what this identity may do. A grant is permission, not a record that anything happened.", grantsHost),
-        section("Credentials", "credentials", "Metadata only. A credential\u2019s secret is shown once, when it is issued, and cannot be retrieved afterwards.", credentialsHost)
+        section("Credentials", "credentials", "Metadata only. A credential\u2019s secret is shown once, when it is issued, and cannot be retrieved afterwards.", h("div", null, secretHost, credentialsHost)),
+        admin && active ? section("Rename", "rename", null, renameForm(deps)) : null
       );
-      asyncSection(
-        grantsHost,
-        "Loading grants\u2026",
-        () => listMachineGrants(identity.id, controller.signal),
-        (grants) => grants.length === 0 ? emptyBlock("No grants", "This identity is not allowed to register releases or report deployments.") : grantsTable(grants, context),
-        controller.signal
-      );
-      asyncSection(
-        credentialsHost,
-        "Loading credentials\u2026",
-        () => listMachineCredentials(identity.id, controller.signal),
-        (credentials) => credentials.length === 0 ? emptyBlock("No credentials issued", "Nothing can authenticate as this identity yet.") : credentialsTable(credentials),
-        controller.signal
-      );
+      function loadGrants() {
+        asyncSection(
+          grantsHost,
+          "Loading grants\u2026",
+          () => listMachineGrants(identity.id, controller.signal),
+          (grants) => h("div", null, grants.length === 0 ? emptyBlock("No grants", "This identity is not allowed to register releases or report deployments.") : grantsTable(grants, context, admin && active ? deps : null), admin && active ? addGrantBlock(deps) : null),
+          controller.signal
+        );
+      }
+      function loadCredentials() {
+        asyncSection(
+          credentialsHost,
+          "Loading credentials\u2026",
+          // Only the issue form needs the grants (a credential can carry only grants that exist), so a failure
+          // to read them must not hide the credential list. It is read only for an administrator who can issue.
+          () => Promise.all([listMachineCredentials(identity.id, controller.signal), admin && active ? bestEffort(() => listMachineGrants(identity.id, controller.signal)) : Promise.resolve(null)]),
+          ([credentials, grants]) => h("div", null, credentials.length === 0 ? emptyBlock("No credentials issued", "Nothing can authenticate as this identity yet.") : credentialsTable(credentials, admin && active ? deps : null, onPanel), admin && active ? issueBlock(deps, grants, onPanel) : null),
+          controller.signal
+        );
+      }
+      loadGrants();
+      loadCredentials();
     }
     void load();
     return () => {
       disposed = true;
+      panel?.dispose();
       controller.abort();
     };
+  }
+  function addGrantBlock(deps) {
+    return h("div", { class: "form-panel" }, h("h4", { text: "Add a grant" }), h("p", { class: "section-intro", text: "Grants are exact: one capability, one service, and for reporting one environment. Existing credentials do not gain a new grant." }), addGrantForm(deps));
+  }
+  function issueBlock(deps, grants, onPanel) {
+    return h("div", { class: "form-panel" }, h("h4", { text: "Issue a credential" }), h("p", { class: "section-intro", text: "Issuing creates a secret that a pipeline uses to authenticate as this identity. You will see it once." }), grants === null ? h("p", { class: "muted-text", text: "The grants could not be loaded, so a credential cannot be issued right now. Reload the page to try again." }) : issueCredentialForm(deps, grants, onPanel));
   }
   function identityFacts(identity) {
     return facts([
@@ -3145,9 +4191,9 @@
       ["Created", h("span", null, time(identity.createdAt, { relative: true }), h("span", { class: "muted-text", text: ` by ${identity.createdBy || "unknown"}` }))]
     ]);
   }
-  function grantsTable(grants, context) {
+  function grantsTable(grants, context, deps) {
     const { directory } = context;
-    const columns = ["Capability", "Service", "Environment", "Granted", "State"];
+    const columns = ["Capability", "Service", "Environment", "Granted", "State", ...deps ? ["Action"] : []];
     return h(
       "div",
       { class: "table-wrap" },
@@ -3167,15 +4213,16 @@
               h("td", null, serviceLink(directory, grant.serviceId)),
               h("td", null, grant.environmentId ? environmentLabel(directory, grant.environmentId) : h("span", { class: "muted-text", text: "Not environment-specific" })),
               h("td", null, time(grant.grantedAt, { relative: true })),
-              h("td", null, grant.revokedAt ? h("span", null, h("span", { class: "pill pill-revoked", text: "Revoked" }), h("span", { class: "muted-text" }, " ", time(grant.revokedAt))) : h("span", { class: "pill pill-active", text: "Active" }))
+              h("td", null, grant.revokedAt ? h("span", null, h("span", { class: "pill pill-revoked", text: "Revoked" }), h("span", { class: "muted-text" }, " ", time(grant.revokedAt))) : h("span", { class: "pill pill-active", text: "Active" })),
+              deps ? h("td", null, grant.revokedAt ? h("span", { class: "muted-text", text: "\u2014" }) : revokeGrantButton(deps, grant)) : null
             )
           )
         )
       )
     );
   }
-  function credentialsTable(credentials) {
-    const columns = ["Credential", "State", "Issued", "Expires", "Last used"];
+  function credentialsTable(credentials, deps, onPanel) {
+    const columns = ["Credential", "State", "Issued", "Expires", "Last used", ...deps ? ["Action"] : []];
     return h(
       "div",
       { class: "table-wrap" },
@@ -3196,7 +4243,8 @@
               h("td", null, h("span", { class: `pill ${state === "active" ? "pill-active" : "pill-revoked"}`, text: state })),
               h("td", null, time(credential.createdAt, { relative: true })),
               h("td", null, time(credential.expiresAt)),
-              h("td", null, time(credential.lastUsedAt, { relative: true }))
+              h("td", null, time(credential.lastUsedAt, { relative: true })),
+              deps ? h("td", null, credentialActions(deps, credential, state, onPanel)) : null
             );
           })
         )
@@ -3205,7 +4253,7 @@
   }
 
   // src/pages/machines/list.ts
-  function renderMachineList(root) {
+  function renderMachineList(root, context) {
     const controller = new AbortController();
     let disposed = false;
     async function load() {
@@ -3213,7 +4261,7 @@
       try {
         const identities = await listMachineIdentities(controller.signal);
         if (disposed) return;
-        mount(root, pageIntro("Identities your CI/CD systems use to report deployments and register releases. Credentials are issued and revoked outside this view."), registeredBanner("machine"), identities.length === 0 ? empty() : table(identities));
+        mount(root, flashBanner(), pageIntro("Identities your CI/CD systems use to report deployments and register releases. Open one to manage its source, grants and credentials."), registeredBanner("machine"), context.role === "admin" ? h("p", { class: "page-actions" }, h("a", { class: "button button-primary", attrs: { href: "#/machines/new" }, text: "Create a machine identity" })) : null, identities.length === 0 ? empty() : table(identities));
       } catch (error) {
         if (disposed || isAbort(error)) return;
         mount(root, errorBlock(error, () => void load()));
@@ -3259,11 +4307,97 @@
   // src/pages/machines/index.ts
   function renderMachines(root, context, route) {
     const [, machineId] = route.segments;
-    return machineId ? renderMachineDetail(root, context, machineId) : renderMachineList(root);
+    if (machineId === "new") return renderMachineCreate(root, context);
+    return machineId ? renderMachineDetail(root, context, machineId) : renderMachineList(root, context);
   }
 
-  // src/pages/providers/index.ts
-  function renderProviders(root, context) {
+  // src/pages/providers/form.ts
+  var github = { type: "github", endpoint: "https://api.github.com", slot: "private_key" };
+  var intro = h(
+    "div",
+    { class: "section-intro" },
+    "A provider connection is settings Launchpad uses to talk to an outside system: here, GitHub, to check release commits against source control. ",
+    h("strong", { text: "Saving checks the form of the values only." }),
+    " Launchpad does not contact GitHub, read the credential, or test the connection."
+  );
+  function render(root, context, signal, existing) {
+    const back = h("a", { class: "back-link", attrs: { href: providersHash() }, text: "\u2190 All provider connections" });
+    const name = textField2({ name: "name", label: "Name", required: true, maxlength: 120, value: existing?.name ?? "", hint: "A label for people, for example \u201CCorporate GitHub\u201D. Not unique.", check: (value) => checkRequired(value, "Name") });
+    const appId = textField2({ name: "app_id", label: "GitHub App ID", required: true, monospace: true, value: existing?.configuration.app_id ?? "", hint: "The numeric App ID from the GitHub App's settings page.", check: checkGithubAppId });
+    const endpoint = textField2({ name: "endpoint", label: "API endpoint", readOnly: true, monospace: true, value: github.endpoint, hint: "Fixed. Launchpad supports only GitHub.com today." });
+    const reference = textField2({
+      name: "private_key_reference",
+      label: "Private key reference",
+      required: true,
+      monospace: true,
+      placeholder: "file:/run/secrets/github-app.pem",
+      hint: h(
+        "span",
+        null,
+        h("strong", { text: "A reference, not the key." }),
+        " Say where the server reads the GitHub App's private key from: ",
+        h("code", { text: "env:NAME" }),
+        " or ",
+        h("code", { text: "file:/absolute/path" }),
+        ". The key itself is never entered here, and the server never shows a saved reference back.",
+        existing ? " Saving replaces every setting, so enter the reference again." : null
+      ),
+      check: checkCredentialReference
+    });
+    const enabled = checkboxField({ name: "enabled", label: "Enabled", checked: existing?.enabled ?? true, hint: "A disabled connection is kept but not used." });
+    const handle = formBlock({
+      children: [name.root, appId.root, endpoint.root, reference.root, enabled.root],
+      fields: [name, appId, reference],
+      submitLabel: existing ? "Save changes" : "Register connection",
+      busyLabel: "Saving\u2026",
+      cancel: { label: "Cancel", onClick: () => context.navigate(providersHash()) },
+      context: { conflict: "The connection was changed at the same moment. Reload and try again.", notFound: "This connection no longer exists. Go back to the list.", codes: { invalid_provider_connection: "A value was not accepted. Check the App ID and the reference format.", invalid_request_body: "The request was not accepted. Reload and try again." } },
+      onSubmit: async () => {
+        const settings = {
+          name: name.control.value.trim(),
+          providerType: github.type,
+          enabled: enabled.control.checked,
+          configuration: { app_id: appId.control.value.trim(), endpoint: github.endpoint },
+          credentialReferences: { [github.slot]: reference.control.value.trim() }
+        };
+        const saved = existing ? await updateProviderConnection(existing.id, settings, signal) : await createProviderConnection(settings, signal);
+        reference.control.value = "";
+        setFlash(existing ? `\u201C${saved.name}\u201D saved.` : `\u201C${saved.name}\u201D registered. Launchpad has not contacted GitHub.`);
+        context.navigate(providersHash());
+      }
+    });
+    mount(root, back, h("div", { class: "detail-header" }, h("div", null, h("p", { class: "eyebrow", text: "Administration" }), h("h2", { text: existing ? `Edit ${existing.name}` : "Register a provider connection" }))), registeredBanner("provider"), intro, handle.form);
+    name.control.focus();
+  }
+  function renderProviderCreate(root, context) {
+    const controller = new AbortController();
+    render(root, context, controller.signal, null);
+    return () => controller.abort();
+  }
+  function renderProviderEdit(root, context, connectionId) {
+    const controller = new AbortController();
+    let disposed = false;
+    const back = h("a", { class: "back-link", attrs: { href: providersHash() }, text: "\u2190 All provider connections" });
+    async function load() {
+      mount(root, back, loadingBlock("Loading connection\u2026"));
+      try {
+        const connection = await getProviderConnection(connectionId, controller.signal);
+        if (disposed) return;
+        render(root, context, controller.signal, connection);
+      } catch (error) {
+        if (disposed || isAbort(error)) return;
+        mount(root, back, errorBlock(error, () => void load()));
+      }
+    }
+    void load();
+    return () => {
+      disposed = true;
+      controller.abort();
+    };
+  }
+
+  // src/pages/providers/list.ts
+  function renderProviderList(root, context) {
     const controller = new AbortController();
     let disposed = false;
     async function load() {
@@ -3273,7 +4407,7 @@
         if (disposed) return;
         const bindings = connections.length > 0 ? await bestEffort(() => listDestinationBindings({}, controller.signal)) : null;
         if (disposed) return;
-        mount(root, pageIntro("External providers an administrator has registered with Launchpad, such as the source-control provider used to verify release commits."), registeredBanner("provider"), connections.length === 0 ? empty2() : list(connections, bindings, context));
+        mount(root, flashBanner(), pageIntro("External providers an administrator has registered with Launchpad, such as the source-control provider used to verify release commits."), registeredBanner("provider"), h("p", { class: "page-actions" }, h("a", { class: "button button-primary", attrs: { href: "#/providers/new" }, text: "Register a provider connection" })), connections.length === 0 ? empty2() : list(connections, bindings, context));
       } catch (error) {
         if (disposed || isAbort(error)) return;
         mount(root, errorBlock(error, () => void load()));
@@ -3327,13 +4461,132 @@
         h("dd", null, usedBy(used, bindings === null, context)),
         h("dt", { text: "Last changed" }),
         h("dd", null, time(connection.updatedAt, { relative: true }), h("span", { class: "muted-text", text: ` by ${connection.updatedBy || "unknown"}` }))
-      )
+      ),
+      actions(connection, used, context)
     );
+  }
+  function actions(connection, used, context) {
+    const problem = h("div", { class: "form-error", attrs: { tabindex: "-1" } });
+    problem.hidden = true;
+    const bar = h("div", { class: "detail-actions" }, h("a", { class: "button button-secondary", attrs: { href: `#/providers/${encodeURIComponent(connection.id)}/edit`, "aria-label": `Edit ${connection.name}` }, text: "Edit" }));
+    if (connection.enabled) {
+      const disable = h("button", {
+        class: "button button-danger-quiet",
+        attrs: { type: "button", "aria-label": `Disable ${connection.name}` },
+        text: "Disable",
+        on: {
+          click: () => {
+            void (async () => {
+              const confirmed = await confirmAction({
+                title: `Disable \u201C${connection.name}\u201D?`,
+                summary: "The connection stays on record but is no longer used.",
+                consequences: [
+                  `Anything that relies on this connection's capabilities (${connection.capabilities.join(", ") || "none listed"}) stops working until it is enabled again. For source verification, that means new releases cannot have their commits checked.`,
+                  used.length > 0 ? `${used.length} destination${used.length === 1 ? " names" : "s name"} this connection for execution, and the server will refuse changes that depend on a disabled connection.` : "No registered destination names this connection.",
+                  "The saved settings are kept. To enable it again, edit it and tick Enabled (you will re-enter the credential reference)."
+                ],
+                confirmLabel: "Disable connection",
+                danger: true
+              });
+              if (!confirmed) return;
+              disable.disabled = true;
+              try {
+                await disableProviderConnection(connection.id);
+                setFlash(`\u201C${connection.name}\u201D disabled.`);
+                context.navigate("#/providers");
+              } catch (error) {
+                disable.disabled = false;
+                problem.hidden = false;
+                problem.replaceChildren(describedErrorBlock(describeWriteError(error)));
+                problem.focus();
+              }
+            })();
+          }
+        }
+      });
+      bar.append(disable);
+    }
+    return h("div", { class: "detail-admin" }, bar, problem);
   }
   function usedBy(used, unknown, context) {
     if (unknown) return h("span", { class: "muted-text", text: "Could not be loaded." });
     if (used.length === 0) return h("span", { class: "muted-text", text: "No destination references this connection." });
     return h("ul", { class: "plain-list" }, ...used.map((binding) => h("li", null, h("a", { attrs: { href: destinationHash(binding.id) }, text: `${context.directory.serviceName(binding.serviceId)} \xB7 ${context.directory.environmentName(binding.environmentId)}` }))));
+  }
+
+  // src/pages/providers/index.ts
+  function renderProviders(root, context, route) {
+    const [, id, action] = route.segments;
+    if (id === "new") return renderProviderCreate(root, context);
+    if (id && action === "edit") return renderProviderEdit(root, context, id);
+    return renderProviderList(root, context);
+  }
+
+  // src/pages/services/create.ts
+  function renderServiceCreate(root, context) {
+    const controller = new AbortController();
+    let disposed = false;
+    const back = h("a", { class: "back-link", attrs: { href: servicesHash() }, text: "\u2190 All services" });
+    if (context.role !== "admin") {
+      mount(root, back, emptyBlock("Only administrators can register services", "Ask an organization administrator to register the service, or to make you one."));
+      return () => void 0;
+    }
+    async function load() {
+      mount(root, back, loadingBlock("Loading teams and projects\u2026"));
+      try {
+        const [teams, projects] = await Promise.all([listTeams(controller.signal), listProjects(controller.signal)]);
+        if (disposed) return;
+        render2(teams, projects);
+      } catch (error) {
+        if (disposed || isAbort(error)) return;
+        mount(root, back, errorBlock(error, () => void load()));
+      }
+    }
+    function render2(teams, projects) {
+      const { directory } = context;
+      if (teams.length === 0) {
+        mount(root, back, h("h2", { class: "form-heading", text: "Register a service" }), emptyBlock("No teams exist yet", h("span", null, "A service belongs to a team. Create one in ", h("a", { attrs: { href: "#/organization" }, text: "Organization & access" }), " first.")));
+        return;
+      }
+      const name = textField2({ name: "name", label: "Name", required: true, maxlength: 120, hint: "What people call it, for example \u201CCheckout API\u201D.", check: (value) => checkRequired(value, "Name") });
+      const slug = textField2({ name: "slug", label: "Slug", required: true, maxlength: 63, monospace: true, hint: "A short, permanent identifier: lowercase letters, digits and hyphens. CI systems refer to the service by this.", check: (value) => checkSlug(value) });
+      let slugEdited = false;
+      slug.control.addEventListener("input", () => {
+        slugEdited = true;
+      });
+      name.control.addEventListener("input", () => {
+        if (!slugEdited) slug.control.value = suggestSlug(name.control.value);
+      });
+      const team = selectField({ name: "owning_team_id", label: "Owning team", required: true, options: [["", "Choose a team"], ...teams.map((t) => [t.id, t.name])], check: (value) => value === "" ? "Choose the team that owns this service." : null });
+      const project = selectField({ name: "project_id", label: "Project", options: [["", "No project"], ...projects.map((p) => [p.id, p.name])], hint: "Optional. Projects only group related services." });
+      const environments = checkboxGroup({
+        legend: "Environments",
+        hint: h("span", null, h("strong", { text: "Choose them now." }), " Launchpad has no way to change a service's environments after it is registered. Associating an environment does not say where anything deploys: that is a destination, registered separately."),
+        options: directory.environmentList().map((environment) => [environment.id, environment.name]),
+        empty: h("span", null, "No environments exist yet. Create them in ", h("a", { attrs: { href: "#/delivery" }, text: "Delivery" }), ". You can still register the service without any.")
+      });
+      const handle = formBlock({
+        children: [name.root, slug.root, team.root, project.root, environments.root],
+        fields: [name, slug, team],
+        submitLabel: "Register service",
+        busyLabel: "Registering\u2026",
+        cancel: { label: "Cancel", onClick: () => context.navigate(servicesHash()) },
+        context: { conflict: "A service with this slug already exists, or one of the chosen environments is no longer available. Change the slug or reload and try again.", codes: { invalid_service: "The name, slug or team was not accepted.", invalid_service_environments: "One of the chosen environments is not valid. Reload and choose again." } },
+        onSubmit: async () => {
+          const created = await createService2({ slug: slug.control.value.trim(), name: name.control.value.trim(), owningTeamId: team.control.value, projectId: project.control.value || void 0, environmentIds: environments.values() }, controller.signal);
+          await context.refreshDirectory().catch(() => void 0);
+          setFlash(`Service \u201C${created.name}\u201D registered. Nothing was deployed.`);
+          context.navigate(serviceHash(created.id));
+        }
+      });
+      mount(root, back, h("div", { class: "detail-header" }, h("div", null, h("p", { class: "eyebrow", text: "Administration" }), h("h2", { text: "Register a service" }))), h("p", { class: "page-intro", text: "Add a service to Launchpad's catalog so releases and deployment reports can be attached to it. This records the service. It does not build, release or deploy anything." }), handle.form);
+      name.control.focus();
+    }
+    void load();
+    return () => {
+      disposed = true;
+      controller.abort();
+    };
   }
 
   // src/pages/destinations/service-section.ts
@@ -3362,7 +4615,7 @@
               h(
                 "td",
                 null,
-                binding ? h("span", null, h("a", { class: "row-link", attrs: { href: destinationHash(binding.id) }, text: binding.destinationType }), " ", locatorText(binding.locator)) : h("span", { class: "muted-text", text: "No destination registered" })
+                binding ? h("span", null, h("a", { class: "row-link", attrs: { href: destinationHash(binding.id) }, text: binding.destinationType }), " ", locatorText(binding.locator)) : h("span", null, h("span", { class: "muted-text", text: "No destination registered. " }), h("a", { attrs: { href: `#/destinations/new?service_id=${encodeURIComponent(service.id)}&environment_id=${encodeURIComponent(environmentId)}`, "aria-label": `Register a destination for ${directory.environmentName(environmentId)}` }, text: "Register one" }))
               ),
               h("td", null, binding ? statePill2(binding.enabled, "Enabled", "Disabled") : h("span", { class: "muted-text", text: "\u2014" }))
             );
@@ -3381,19 +4634,19 @@
     async function load() {
       mount(root, back, loadingBlock("Loading service\u2026"));
       try {
-        const service = (await listServices(controller.signal)).find((item) => item.id === serviceId);
+        const service = await getService(serviceId, controller.signal);
         if (disposed) return;
-        if (!service) {
+        render2(service);
+      } catch (error) {
+        if (disposed || isAbort(error)) return;
+        if (error instanceof ApiError && error.status === 404) {
           mount(root, back, emptyBlock("Service not found", "It does not exist, or you do not have access to it."));
           return;
         }
-        render(service);
-      } catch (error) {
-        if (disposed || isAbort(error)) return;
         mount(root, back, errorBlock(error, () => void load()));
       }
     }
-    function render(service) {
+    function render2(service) {
       const { directory, role } = context;
       const releasesHost = h("div", { class: "section-host" });
       const deploymentsHost = h("div", { class: "section-host" });
@@ -3401,6 +4654,7 @@
       mount(
         root,
         back,
+        flashBanner(),
         h("div", { class: "detail-header" }, h("div", null, h("p", { class: "eyebrow", text: "Service" }), h("h2", { text: service.name }))),
         section("Details", "details", null, serviceFacts(service, context)),
         section(
@@ -3413,13 +4667,7 @@
         role === "admin" ? section("Registered destinations", "destinations", "Where an administrator registered that this service's deployments to each environment are expected to go. This is registered configuration: Launchpad has not inspected the infrastructure it names.", destinationsHost) : null,
         role === "admin" ? adminNote() : null
       );
-      asyncSection(
-        releasesHost,
-        "Loading releases\u2026",
-        () => listReleases(service.id, controller.signal),
-        (releases) => releases.length === 0 ? emptyBlock("No releases registered for this service", "Releases are registered by your CI/CD systems using a machine credential, or by an administrator in Delivery.") : releaseTable(releases, service.id),
-        controller.signal
-      );
+      releasesHost.append(releaseHistory(service.id, controller.signal));
       asyncSection(
         deploymentsHost,
         "Loading deployments\u2026",
@@ -3482,10 +4730,10 @@
         const services = await listServices(controller.signal);
         if (disposed) return;
         if (services.length === 0) {
-          mount(root, emptyServices(context));
+          mount(root, registerAction(context), emptyServices(context));
           return;
         }
-        mount(root, intro(), searchAndTable(services, context, query.get("q")?.trim() ?? ""));
+        mount(root, intro2(), registerAction(context), searchAndTable(services, context, query.get("q")?.trim() ?? ""));
       } catch (error) {
         if (disposed || isAbort(error)) return;
         mount(root, errorBlock(error, () => void load()));
@@ -3497,7 +4745,10 @@
       controller.abort();
     };
   }
-  function intro() {
+  function registerAction(context) {
+    return context.role === "admin" ? h("p", { class: "page-actions" }, h("a", { class: "button button-primary", attrs: { href: "#/services/new" }, text: "Register a service" })) : null;
+  }
+  function intro2() {
     return h("p", { class: "page-intro", text: "Services registered in Launchpad. Each service's page shows its ownership, the releases registered for it, and the deployments your CI/CD systems have reported." });
   }
   function emptyServices(context) {
@@ -3572,29 +4823,19 @@
     async function load() {
       mount(root, back, loadingBlock("Loading release\u2026"));
       try {
-        const service = (await listServices(controller.signal)).find((item) => item.id === serviceId);
+        const [service, release] = await Promise.all([getService(serviceId, controller.signal), getRelease(serviceId, releaseId, controller.signal)]);
         if (disposed) return;
-        if (!service) {
-          mount(root, h("a", { class: "back-link", attrs: { href: servicesHash() }, text: "\u2190 All services" }), emptyBlock("Service not found", "It does not exist, or you do not have access to it."));
-          return;
-        }
-        const release = (await listReleases(serviceId, controller.signal)).find((item) => item.id === releaseId);
-        if (disposed) return;
-        if (!release) {
-          mount(root, back, emptyBlock("Release not found", "No release with this ID is registered for this service, or you do not have access to it."));
-          return;
-        }
-        render(service, release);
+        render2(service, release);
       } catch (error) {
         if (disposed || isAbort(error)) return;
         if (error instanceof ApiError && error.status === 404) {
-          mount(root, back, emptyBlock("Release not found", "The service does not exist, or you do not have access to it."));
+          mount(root, back, emptyBlock("Release not found", "The release or its service does not exist, or you do not have access to it."));
           return;
         }
         mount(root, back, errorBlock(error, () => void load()));
       }
     }
-    function render(service, release) {
+    function render2(service, release) {
       const deploymentsHost = h("div", { class: "section-host" });
       mount(
         root,
@@ -3651,6 +4892,7 @@
   function renderServices2(root, context, route) {
     const [, serviceId, third, releaseId] = route.segments;
     if (serviceId && third === "releases" && releaseId) return renderReleaseDetail(root, context, serviceId, releaseId);
+    if (serviceId === "new") return renderServiceCreate(root, context);
     if (serviceId) return renderServiceDetail(root, context, serviceId);
     return renderServiceList(root, context, route.query);
   }
@@ -3739,7 +4981,7 @@
     badge.title = "Your organization role, as reported by Launchpad. The server still enforces access on every request.";
     brandContext().textContent = session.me.organization.name;
     for (const button of document.querySelectorAll("[data-legacy-page], [data-admin-page]")) button.hidden = role !== "admin";
-    const directoryPromise = loadDirectory(role, session.services, session.environments);
+    const directoryPromise = loadDirectory(session.services, session.environments);
     if (role === "admin") {
       await loadAdminView();
     } else {
@@ -3747,6 +4989,7 @@
       element("console-navigation").hidden = false;
     }
     const directory = await directoryPromise;
+    const refreshDirectory = () => reloadDirectory(directory);
     const deploymentsHost = element("deployments-root");
     const servicesHost = element("services-root");
     const destinationsHost = element("destinations-root");
@@ -3774,13 +5017,13 @@
         const deploymentsRoute = requested.segments[0] === "deployments" ? requested : parseHash(buildHash(["deployments"]));
         dispose = renderDeployments(deploymentsHost, { directory, role, navigate }, deploymentsRoute);
       } else if (page === "services") {
-        dispose = renderServices2(servicesHost, { directory, role, navigate }, requested);
+        dispose = renderServices2(servicesHost, { directory, role, navigate, refreshDirectory }, requested);
       } else if (page === "destinations") {
-        dispose = renderDestinations(destinationsHost, { directory, role, navigate }, requested);
+        dispose = renderDestinations(destinationsHost, { directory, role, navigate, refreshDirectory }, requested);
       } else if (page === "providers") {
-        dispose = renderProviders(providersHost, { directory, role, navigate });
+        dispose = renderProviders(providersHost, { directory, role, navigate, refreshDirectory }, requested);
       } else if (page === "machines") {
-        dispose = renderMachines(machinesHost, { directory, role, navigate }, requested);
+        dispose = renderMachines(machinesHost, { directory, role, navigate, refreshDirectory }, requested);
       }
     }
     const onPage = (event) => {

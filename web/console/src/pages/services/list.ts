@@ -20,10 +20,10 @@ export function renderServiceList(root: HTMLElement, context: ServicesContext, q
       const services = await listServices(controller.signal);
       if (disposed) return;
       if (services.length === 0) {
-        mount(root, emptyServices(context));
+        mount(root, registerAction(context), emptyServices(context));
         return;
       }
-      mount(root, intro(), searchAndTable(services, context, query.get("q")?.trim() ?? ""));
+      mount(root, intro(), registerAction(context), searchAndTable(services, context, query.get("q")?.trim() ?? ""));
     } catch (error) {
       if (disposed || isAbort(error)) return;
       mount(root, errorBlock(error, () => void load()));
@@ -35,6 +35,11 @@ export function renderServiceList(root: HTMLElement, context: ServicesContext, q
     disposed = true;
     controller.abort();
   };
+}
+
+/** The one administrator action on the catalog. Members never see it, and the server refuses it for them anyway. */
+function registerAction(context: ServicesContext): HTMLElement | null {
+  return context.role === "admin" ? h("p", { class: "page-actions" }, h("a", { class: "button button-primary", attrs: { href: "#/services/new" }, text: "Register a service" })) : null;
 }
 
 function intro(): HTMLElement {

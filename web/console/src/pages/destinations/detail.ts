@@ -3,11 +3,15 @@ import { bestEffort, getDestinationBinding, listBindingRevisions, listObservatio
 import { h, mount } from "../../lib/dom";
 import { buildHash } from "../../lib/router";
 import { identifier, time } from "../../ui/components";
+import { confirmAction } from "../../ui/dialog";
+import { flashBanner } from "../../ui/flash";
+import { disableDestinationBinding } from "../../api/writes";
 import { facts } from "../../ui/evidence";
-import { describeError } from "../../api/errors";
+import { describeError, describeWriteError } from "../../api/errors";
+import { setFlash } from "../../ui/flash";
 import { describedErrorBlock, emptyBlock, errorBlock, loadingBlock } from "../../ui/states";
 import { asyncSection, deploymentsTable, isAbort, observedNote, section } from "../services/shared";
-import { destinationsHash, environmentLabel, locatorText, providersHash, registeredBanner, serviceLink, statePill, type PlatformContext } from "../platform/shared";
+import { destinationHash, destinationsHash, environmentLabel, locatorText, providersHash, registeredBanner, serviceLink, statePill, type PlatformContext } from "../platform/shared";
 import { changedFields } from "./history";
 
 const revisionPage = 50;
@@ -47,7 +51,8 @@ export function renderDestinationDetail(root: HTMLElement, context: PlatformCont
     mount(
       root,
       back,
-      h("div", { class: "detail-header" }, h("div", null, h("p", { class: "eyebrow", text: "Registered destination" }), h("h2", { text: `${serviceName} · ${directory.environmentName(binding.environmentId)}` }))),
+      flashBanner(),
+      h("div", { class: "detail-header" }, h("div", null, h("p", { class: "eyebrow", text: "Registered destination" }), h("h2", { text: `${serviceName} · ${directory.environmentName(binding.environmentId)}` })), adminActions(binding, context)),
       registeredBanner("destination"),
       section("Registered settings", "settings", null, settingsFacts(binding, connectionName, context)),
       section("Revision history", "history", "Every change appends a revision. Revisions are immutable and are never edited or deleted, so this is the full record of what was registered and when. The “changes” column is computed here from consecutive revisions.", historyHost),
@@ -146,3 +151,50 @@ function revisionHistory(host: HTMLElement, binding: DestinationBinding, signal:
   void fetchPage(null);
 }
 
+
+/** Revise and disable. Both write to the server, which enforces who may do it. */
+function adminActions(binding: DestinationBinding, context: PlatformContext): HTMLElement | null {
+  if (context.role !== "admin") return null;
+  const problem = h("div", { class: "form-error", attrs: { tabindex: "-1" } });
+  problem.hidden = true;
+  const actions = h("div", { class: "detail-actions" }, h("a", { class: "button button-secondary", attrs: { href: `#/destinations/${encodeURIComponent(binding.id)}/edit` }, text: "Revise settings" }));
+  if (binding.enabled) {
+    const disable = h("button", {
+      class: "button button-danger-quiet",
+      attrs: { type: "button" },
+      text: "Disable",
+      on: {
+        click: () => {
+          void (async () => {
+            const confirmed = await confirmAction({
+              title: "Disable this destination?",
+              summary: `The destination for ${context.directory.serviceName(binding.serviceId)} in ${context.directory.environmentName(binding.environmentId)} will be recorded as disabled.`,
+              consequences: [
+                "It stops being acceptable for new work. A disabled destination is flagged as such when a deployment report refers to it.",
+                "A new revision is added to its history, with your name and the time. Nothing is deleted.",
+                "Nothing running anywhere changes: Launchpad does not deploy to or manage the infrastructure it names.",
+              ],
+              note: "You can enable it again later by revising its settings.",
+              confirmLabel: "Disable destination",
+              danger: true,
+            });
+            if (!confirmed) return;
+            disable.disabled = true;
+            try {
+              await disableDestinationBinding(binding.id, binding.revision);
+              setFlash(`Destination disabled. It is now revision ${binding.revision + 1}.`);
+              context.navigate(destinationHash(binding.id));
+            } catch (error) {
+              disable.disabled = false;
+              problem.hidden = false;
+              problem.replaceChildren(describedErrorBlock(describeWriteError(error, { conflict: `This destination changed after you opened it, so nothing was disabled. Reload to see revision ${binding.revision}'s successor, then try again.` })));
+              problem.focus();
+            }
+          })();
+        },
+      },
+    });
+    actions.append(disable);
+  }
+  return h("div", { class: "detail-admin" }, actions, problem);
+}

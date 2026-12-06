@@ -15,7 +15,7 @@ function context(role: "admin" | "member" = "admin", memberTeams = true): Servic
     role === "admin"
       ? new Directory(parseServices(services), parseEnvironmentMetadata(environments), { teams: parseTeams(teams), projects: parseProjects(projects) })
       : new Directory(parseServices(services), null, { teams: memberTeams ? parseTeams(teams) : [], projects: null });
-  return { directory, role, navigate };
+  return { directory, role, navigate, refreshDirectory: async () => undefined };
 }
 
 function open(hash: string, role: "admin" | "member" = "admin", memberTeams = true): void {
@@ -26,7 +26,11 @@ const text = () => root.textContent ?? "";
 const servicesRoute = "GET /v1/services";
 const releasesRoute = "GET /v1/services/svc_catalog/releases";
 const observationsRoute = "GET /v1/deployment-observations";
+const serviceRoute = "GET /v1/services/svc_catalog";
+const releaseRoute = "GET /v1/services/svc_catalog/releases/rel_example";
 const api = { [servicesRoute]: () => services };
+/** The paginated release history shape: `items` plus an opaque `next_after` cursor. */
+const paged = (items: unknown[], next: string | null = null) => ({ items, next_after: next });
 
 beforeEach(() => {
   resetDom();
@@ -160,9 +164,10 @@ describe("service catalog list", () => {
 });
 
 describe("service detail", () => {
-  const routes = (extra: Record<string, () => unknown> = {}) => ({
+  const routes = (extra: Record<string, (request: Recorded) => unknown> = {}) => ({
     ...api,
-    [releasesRoute]: () => [releaseJson(), releaseJson({ id: "rel_older", created_at: "2026-11-01T09:00:00Z", source_commit: "f".repeat(40) })],
+    [serviceRoute]: () => services[0],
+    [releasesRoute]: () => paged([releaseJson(), releaseJson({ id: "rel_older", created_at: "2026-11-01T09:00:00Z", source_commit: "f".repeat(40) })]),
     [observationsRoute]: () => page([runJson()]),
     ...extra,
   });
@@ -190,11 +195,23 @@ describe("service detail", () => {
     expect(observation.url.searchParams.get("limit")).toBe("5");
   });
 
-  it("orders releases newest first regardless of server order", async () => {
-    stubFetch(routes({ [releasesRoute]: () => [releaseJson({ id: "rel_old", created_at: "2026-01-01T00:00:00Z" }), releaseJson({ id: "rel_new", created_at: "2026-06-01T00:00:00Z" })] }));
+  it("shows releases in the order the server returns them and does not re-sort", async () => {
+    stubFetch(routes({ [releasesRoute]: () => paged([releaseJson({ id: "rel_first", created_at: "2026-01-01T00:00:00Z" }), releaseJson({ id: "rel_second", created_at: "2026-06-01T00:00:00Z" })]) }));
     open("#/services/svc_catalog");
     await settle();
-    expect([...root.querySelectorAll(".releases-table tbody tr")].map((row) => row.querySelector("a")!.textContent)).toEqual(["rel_new", "rel_old"]);
+    expect([...root.querySelectorAll(".releases-table tbody tr")].map((row) => row.querySelector("a")!.textContent)).toEqual(["rel_first", "rel_second"]);
+  });
+
+  it("asks only for the one service and the first page of its releases, not for whole lists", async () => {
+    const calls = stubFetch(routes());
+    open("#/services/svc_catalog");
+    await settle();
+    const paths = calls.map((call) => `${call.method} ${call.url.pathname}`);
+    expect(paths).toContain("GET /v1/services/svc_catalog");
+    expect(paths).not.toContain("GET /v1/services");
+    const history = calls.find((call) => call.url.pathname === "/v1/services/svc_catalog/releases")!;
+    expect(history.url.searchParams.get("limit")).toBe("25");
+    expect(history.url.searchParams.has("after")).toBe(false);
   });
 
   it("links each release, each environment and the full deployment list", async () => {
@@ -207,23 +224,52 @@ describe("service detail", () => {
     expect(root.querySelector('a[href="#/deployments?service_id=svc_catalog"]')!.textContent).toContain("Deployments");
   });
 
-  it("pages a long release history instead of rendering everything at once", async () => {
-    const many = Array.from({ length: 23 }, (_, i) => releaseJson({ id: `rel_${String(i).padStart(2, "0")}`, created_at: `2026-11-${String(i + 1).padStart(2, "0")}T00:00:00Z` }));
-    stubFetch(routes({ [releasesRoute]: () => many }));
+  it("follows the server's cursor for more history, and only while there is one", async () => {
+    const pageOne = Array.from({ length: 25 }, (_, i) => releaseJson({ id: `rel_a${String(i).padStart(2, "0")}` }));
+    const pageTwo = Array.from({ length: 3 }, (_, i) => releaseJson({ id: `rel_b${i}` }));
+    const calls = stubFetch(routes({ [releasesRoute]: (request) => (request.url.searchParams.get("after") === "rel_a24" ? paged(pageTwo) : paged(pageOne, "rel_a24")) }));
     open("#/services/svc_catalog");
     await settle();
-    expect(root.querySelectorAll(".releases-table tbody tr")).toHaveLength(10);
-    expect(text()).toContain("10 of 23 releases shown, newest first");
-    const more = [...root.querySelectorAll("button")].find((b) => b.textContent === "Show more")!;
-    more.click();
-    expect(root.querySelectorAll(".releases-table tbody tr")).toHaveLength(20);
+    expect(root.querySelectorAll(".releases-table tbody tr")).toHaveLength(25);
+    expect(text()).toContain("25 releases shown, newest first");
     [...root.querySelectorAll("button")].find((b) => b.textContent === "Show more")!.click();
-    expect(root.querySelectorAll(".releases-table tbody tr")).toHaveLength(23);
+    await settle();
+    expect(root.querySelectorAll(".releases-table tbody tr")).toHaveLength(28);
+    expect(text()).toContain("That is all of them");
     expect([...root.querySelectorAll("button")].some((b) => b.textContent === "Show more")).toBe(false);
+    const requests = calls.filter((call) => call.url.pathname === "/v1/services/svc_catalog/releases");
+    expect(requests.map((call) => call.url.searchParams.get("after"))).toEqual([null, "rel_a24"]);
+    expect(requests.every((call) => call.url.searchParams.get("limit") === "25")).toBe(true);
+  });
+
+  it("retries a failed continuation without losing the releases already shown", async () => {
+    let fail = true;
+    stubFetch(routes({ [releasesRoute]: (request) => (request.url.searchParams.has("after") ? (fail ? apiError(500, "internal_error") : paged([releaseJson({ id: "rel_next" })])) : paged([releaseJson()], "rel_example")) }));
+    open("#/services/svc_catalog");
+    await settle();
+    [...root.querySelectorAll("button")].find((b) => b.textContent === "Show more")!.click();
+    await settle();
+    expect(root.querySelectorAll(".releases-table tbody tr")).toHaveLength(1);
+    expect(root.querySelector(".release-history [role=alert]")).not.toBeNull();
+    fail = false;
+    [...root.querySelectorAll<HTMLButtonElement>(".release-history button")].find((b) => b.textContent === "Try again")!.click();
+    await settle();
+    expect(root.querySelectorAll(".releases-table tbody tr")).toHaveLength(2);
+  });
+
+  it("starts again from the first page when the service changes", async () => {
+    const calls = stubFetch(routes({ [releasesRoute]: () => paged([releaseJson()], "rel_example") }));
+    open("#/services/svc_catalog");
+    await settle();
+    dispose();
+    open("#/services/svc_catalog");
+    await settle();
+    const requests = calls.filter((call) => call.url.pathname === "/v1/services/svc_catalog/releases");
+    expect(requests.map((call) => call.url.searchParams.get("after"))).toEqual([null, null]);
   });
 
   it("labels machine-registered releases as such and never as a deployer", async () => {
-    stubFetch(routes({ [releasesRoute]: () => [releaseJson({ created_by: "", created_by_machine_id: "machine_ci", created_by_credential_id: "mcred_1" })] }));
+    stubFetch(routes({ [releasesRoute]: () => paged([releaseJson({ created_by: "", created_by_machine_id: "machine_ci", created_by_credential_id: "mcred_1" })]) }));
     open("#/services/svc_catalog");
     await settle();
     const row = root.querySelector(".releases-table tbody tr")!.textContent!;
@@ -243,7 +289,7 @@ describe("service detail", () => {
 
   it("retries a failed section on its own", async () => {
     let fail = true;
-    stubFetch(routes({ [releasesRoute]: () => (fail ? apiError(500, "internal_error") : [releaseJson()]) }));
+    stubFetch(routes({ [releasesRoute]: () => (fail ? apiError(500, "internal_error") : paged([releaseJson()])) }));
     open("#/services/svc_catalog");
     await settle();
     const section = root.querySelector('section[aria-labelledby="section-releases"]')!;
@@ -255,7 +301,7 @@ describe("service detail", () => {
   });
 
   it("shows empty states for no releases and no reported deployments", async () => {
-    stubFetch(routes({ [releasesRoute]: () => [], [observationsRoute]: () => page([]) }));
+    stubFetch(routes({ [releasesRoute]: () => paged([]), [observationsRoute]: () => page([]) }));
     open("#/services/svc_catalog");
     await settle();
     expect(text()).toContain("No releases registered for this service");
@@ -294,7 +340,7 @@ describe("service detail", () => {
 
   it("shows the project name to administrators and an ID plus explanation otherwise", async () => {
     const withProject = [{ ...services[0], project_id: "proj_a" }];
-    stubFetch(routes({ [servicesRoute]: () => withProject }));
+    stubFetch(routes({ [serviceRoute]: () => withProject[0] }));
     open("#/services/svc_catalog", "admin");
     await settle();
     expect(text()).toContain("Storefront");
@@ -318,7 +364,8 @@ describe("release detail", () => {
   const rel = "#/services/svc_catalog/releases/rel_example";
   const releaseRoutes = (release: Record<string, any> = releaseJson(), extra: Record<string, () => unknown> = {}) => ({
     ...api,
-    [releasesRoute]: () => [release, releaseJson({ id: "rel_other" })],
+    [serviceRoute]: () => services[0],
+    [releaseRoute]: () => release,
     [observationsRoute]: () => page([runJson()]),
     ...extra,
   });
@@ -480,27 +527,37 @@ describe("release detail", () => {
     expect(root.querySelector('section[aria-labelledby="section-deployments"] [role="alert"]')).not.toBeNull();
   });
 
-  it("reports an unknown release, an unknown service and a missing service distinctly from errors", async () => {
+  it("reports an unknown release or service as not found, the same way as one the viewer may not see", async () => {
     stubFetch(releaseRoutes());
     open("#/services/svc_catalog/releases/rel_missing");
     await settle();
     expect(text()).toContain("Release not found");
+    expect(text()).toContain("do not have access");
     dispose();
     open("#/services/svc_hidden/releases/rel_example");
     await settle();
-    expect(text()).toContain("Service not found");
+    expect(text()).toContain("Release not found");
+    expect(root.querySelector('a[href="#/services/svc_hidden"]')).not.toBeNull();
     dispose();
-    stubFetch(releaseRoutes(releaseJson(), { [releasesRoute]: () => apiError(404, "not_found") }));
+    stubFetch(releaseRoutes(releaseJson(), { [releaseRoute]: () => apiError(404, "not_found") }));
     open(rel);
     await settle();
     expect(text()).toContain("Release not found");
   });
 
-  it("shows an unauthorized state when the release list is forbidden", async () => {
-    stubFetch(releaseRoutes(releaseJson(), { [releasesRoute]: () => apiError(403, "access_denied") }));
+  it("shows an unauthorized state when the release read is forbidden", async () => {
+    stubFetch(releaseRoutes(releaseJson(), { [releaseRoute]: () => apiError(403, "access_denied") }));
     open(rel);
     await settle();
     expect(root.querySelector(".state-forbidden")).not.toBeNull();
+  });
+
+  it("does not retry through a broader route when the release is not found", async () => {
+    const calls = stubFetch(releaseRoutes(releaseJson(), { [releaseRoute]: () => apiError(404, "not_found") }));
+    open(rel);
+    await settle();
+    expect(calls.map((call) => call.url.pathname)).not.toContain("/v1/services/svc_catalog/releases");
+    expect(calls.map((call) => call.url.pathname)).not.toContain("/v1/services");
   });
 
   it("shows a loading state first", async () => {
@@ -521,11 +578,11 @@ describe("release detail", () => {
     }
   });
 
-  it("never asks the API for anything but the existing list endpoints", async () => {
+  it("reads exactly the service, the release and its matched deployments", async () => {
     const calls = stubFetch(releaseRoutes());
     open(rel);
     await settle();
     const requested = new Set(calls.map((call) => `${call.method} ${call.url.pathname}`));
-    expect([...requested].sort()).toEqual(["GET /v1/deployment-observations", "GET /v1/services", "GET /v1/services/svc_catalog/releases"].sort());
+    expect([...requested].sort()).toEqual(["GET /v1/deployment-observations", "GET /v1/services/svc_catalog", "GET /v1/services/svc_catalog/releases/rel_example"].sort());
   });
 });

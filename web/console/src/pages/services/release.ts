@@ -1,5 +1,5 @@
 import type { RegisteredRelease, ServiceSummary } from "../../api/contract";
-import { listObservations, listReleases, listServices } from "../../api/data";
+import { getRelease, getService, listObservations } from "../../api/data";
 import { ApiError } from "../../api/errors";
 import { h, mount } from "../../lib/dom";
 import { buildHash } from "../../lib/router";
@@ -7,15 +7,14 @@ import { identifier, time } from "../../ui/components";
 import { facts } from "../../ui/evidence";
 import { emptyBlock, errorBlock, loadingBlock } from "../../ui/states";
 import { artifactCard } from "./artifacts";
-import { asyncSection, deploymentsTable, isAbort, observedNote, registeredBy, section, serviceHash, servicesHash, type ServicesContext } from "./shared";
+import { asyncSection, deploymentsTable, isAbort, observedNote, registeredBy, section, serviceHash, type ServicesContext } from "./shared";
 
 const reportedLimit = 10;
 
 /**
- * One registered release. The API has no single-release endpoint
- * (platform/api/releases.md: "list and filter client-side"), so it is found in
- * the service's release list. Everything shown is what was recorded at
- * registration; the server never checks that an artifact exists.
+ * One registered release, from the scoped service and release reads. Everything
+ * shown is what was recorded at registration; the server never checks that an
+ * artifact exists.
  */
 export function renderReleaseDetail(root: HTMLElement, context: ServicesContext, serviceId: string, releaseId: string): () => void {
   const controller = new AbortController();
@@ -25,23 +24,14 @@ export function renderReleaseDetail(root: HTMLElement, context: ServicesContext,
   async function load(): Promise<void> {
     mount(root, back, loadingBlock("Loading release…"));
     try {
-      const service = (await listServices(controller.signal)).find((item) => item.id === serviceId);
+      // Two scoped reads, not a download of the whole catalog or history.
+      const [service, release] = await Promise.all([getService(serviceId, controller.signal), getRelease(serviceId, releaseId, controller.signal)]);
       if (disposed) return;
-      if (!service) {
-        mount(root, h("a", { class: "back-link", attrs: { href: servicesHash() }, text: "← All services" }), emptyBlock("Service not found", "It does not exist, or you do not have access to it."));
-        return;
-      }
-      const release = (await listReleases(serviceId, controller.signal)).find((item) => item.id === releaseId);
-      if (disposed) return;
-      if (!release) {
-        mount(root, back, emptyBlock("Release not found", "No release with this ID is registered for this service, or you do not have access to it."));
-        return;
-      }
       render(service, release);
     } catch (error) {
       if (disposed || isAbort(error)) return;
       if (error instanceof ApiError && error.status === 404) {
-        mount(root, back, emptyBlock("Release not found", "The service does not exist, or you do not have access to it."));
+        mount(root, back, emptyBlock("Release not found", "The release or its service does not exist, or you do not have access to it."));
         return;
       }
       mount(root, back, errorBlock(error, () => void load()));

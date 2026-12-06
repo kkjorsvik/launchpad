@@ -1,12 +1,14 @@
 import type { ServiceSummary } from "../../api/contract";
-import { listDestinationBindings, listObservations, listReleases, listServices } from "../../api/data";
+import { getService, listDestinationBindings, listObservations } from "../../api/data";
+import { ApiError } from "../../api/errors";
 import { h, mount } from "../../lib/dom";
 import { buildHash } from "../../lib/router";
 import { identifier } from "../../ui/components";
+import { flashBanner } from "../../ui/flash";
 import { facts } from "../../ui/evidence";
 import { emptyBlock, errorBlock, loadingBlock } from "../../ui/states";
 import { serviceDestinations } from "../destinations/service-section";
-import { asyncSection, deploymentsTable, isAbort, observedNote, releaseTable, section, servicesHash, type ServicesContext } from "./shared";
+import { asyncSection, deploymentsTable, isAbort, observedNote, releaseHistory, section, servicesHash, type ServicesContext } from "./shared";
 
 const recentDeployments = 5;
 
@@ -28,15 +30,16 @@ export function renderServiceDetail(root: HTMLElement, context: ServicesContext,
   async function load(): Promise<void> {
     mount(root, back, loadingBlock("Loading service…"));
     try {
-      const service = (await listServices(controller.signal)).find((item) => item.id === serviceId);
+      const service = await getService(serviceId, controller.signal);
       if (disposed) return;
-      if (!service) {
-        mount(root, back, emptyBlock("Service not found", "It does not exist, or you do not have access to it."));
-        return;
-      }
       render(service);
     } catch (error) {
       if (disposed || isAbort(error)) return;
+      // The same answer for a missing and a hidden service; there is no broader route to try.
+      if (error instanceof ApiError && error.status === 404) {
+        mount(root, back, emptyBlock("Service not found", "It does not exist, or you do not have access to it."));
+        return;
+      }
       mount(root, back, errorBlock(error, () => void load()));
     }
   }
@@ -50,6 +53,7 @@ export function renderServiceDetail(root: HTMLElement, context: ServicesContext,
     mount(
       root,
       back,
+      flashBanner(),
       h("div", { class: "detail-header" }, h("div", null, h("p", { class: "eyebrow", text: "Service" }), h("h2", { text: service.name }))),
       section("Details", "details", null, serviceFacts(service, context)),
       section(
@@ -65,13 +69,7 @@ export function renderServiceDetail(root: HTMLElement, context: ServicesContext,
       role === "admin" ? adminNote() : null,
     );
 
-    asyncSection(
-      releasesHost,
-      "Loading releases…",
-      () => listReleases(service.id, controller.signal),
-      (releases) => (releases.length === 0 ? emptyBlock("No releases registered for this service", "Releases are registered by your CI/CD systems using a machine credential, or by an administrator in Delivery.") : releaseTable(releases, service.id)),
-      controller.signal,
-    );
+    releasesHost.append(releaseHistory(service.id, controller.signal));
     asyncSection(
       deploymentsHost,
       "Loading deployments…",

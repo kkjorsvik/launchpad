@@ -4,11 +4,12 @@ import { h, mount } from "../../lib/dom";
 import { time } from "../../ui/components";
 import { emptyBlock, errorBlock, loadingBlock } from "../../ui/states";
 import { isAbort } from "../services/shared";
-import { machineHash, pageIntro, registeredBanner } from "../platform/shared";
+import { flashBanner } from "../../ui/flash";
+import { machineHash, pageIntro, registeredBanner, type PlatformContext } from "../platform/shared";
 import { reportingStatus } from "./status";
 
 /** Machine identity inventory (administrators): who may report deployments, and whether they have. */
-export function renderMachineList(root: HTMLElement): () => void {
+export function renderMachineList(root: HTMLElement, context: PlatformContext): () => void {
   const controller = new AbortController();
   let disposed = false;
 
@@ -17,7 +18,7 @@ export function renderMachineList(root: HTMLElement): () => void {
     try {
       const identities = await listMachineIdentities(controller.signal);
       if (disposed) return;
-      mount(root, pageIntro("Identities your CI/CD systems use to report deployments and register releases. Credentials are issued and revoked outside this view."), registeredBanner("machine"), identities.length === 0 ? empty() : table(identities));
+      mount(root, flashBanner(), pageIntro("Identities your CI/CD systems use to report deployments and register releases. Open one to manage its source, grants and credentials."), registeredBanner("machine"), context.role === "admin" ? h("p", { class: "page-actions" }, h("a", { class: "button button-primary", attrs: { href: "#/machines/new" }, text: "Create a machine identity" })) : null, identities.length === 0 ? empty() : table(identities));
     } catch (error) {
       if (disposed || isAbort(error)) return;
       mount(root, errorBlock(error, () => void load()));
