@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { parseEnvironments, parseProjects, parseServices, parseTeams } from "../src/api/contract";
+import { parseEnvironmentMetadata, parseProjects, parseServices, parseTeams } from "../src/api/contract";
 import { Directory } from "../src/api/directory";
 import { parseHash } from "../src/lib/router";
 import { renderServices, type ServicesContext } from "../src/pages/services";
@@ -13,7 +13,7 @@ let dispose: () => void = () => undefined;
 function context(role: "admin" | "member" = "admin", memberTeams = true): ServicesContext {
   const directory =
     role === "admin"
-      ? new Directory(parseServices(services), parseEnvironments(environments), { teams: parseTeams(teams), projects: parseProjects(projects) })
+      ? new Directory(parseServices(services), parseEnvironmentMetadata(environments), { teams: parseTeams(teams), projects: parseProjects(projects) })
       : new Directory(parseServices(services), null, { teams: memberTeams ? parseTeams(teams) : [], projects: null });
   return { directory, role, navigate };
 }
@@ -289,7 +289,7 @@ describe("service detail", () => {
     const details = root.querySelector('section[aria-labelledby="section-details"]')!.textContent!;
     expect(details).toContain("Team names are shown for teams you belong to.");
     expect(details).toContain("env_dev");
-    expect(details).toContain("Environment names are visible to administrators");
+    expect(details).toContain("Environment names could not be loaded");
   });
 
   it("shows the project name to administrators and an ID plus explanation otherwise", async () => {

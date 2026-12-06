@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseEnvironments, parseObservationEvent, parseObservationRun, parsePage, parseProjects, parseRegisteredReleases, parseServices, parseTeams } from "../src/api/contract";
+import { parseEnvironmentMetadata, parseObservationEvent, parseObservationRun, parsePage, parseProjects, parseRegisteredReleases, parseServices, parseTeams } from "../src/api/contract";
 import { ContractError } from "../src/api/errors";
 import { environments, eventJson, finishEventJson, ociArtifactJson, page, releaseJson, runJson, services, staticArtifactJson } from "./fixtures";
 
@@ -102,7 +102,8 @@ describe("parsePage", () => {
 describe("catalog lookups", () => {
   it("reads services and environments", () => {
     expect(parseServices(services)[0]).toEqual({ id: "svc_catalog", slug: "catalog", name: "Catalog API", owningTeamId: "team_a", environmentIds: ["env_dev", "env_prod"] });
-    expect(parseEnvironments(environments)[1]?.approvalPolicy).toBe("required");
+    // Display metadata only: the approval policy in an administrator listing is deliberately not carried over.
+    expect(parseEnvironmentMetadata(environments)[1]).toEqual({ id: "env_prod", slug: "prod", name: "Production" });
   });
   it("accepts an organization with no services", () => {
     expect(parseServices([])).toEqual([]);

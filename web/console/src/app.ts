@@ -5,10 +5,13 @@
 // pages for organization administrators.
 import { detectSession, type SessionState } from "./api/data";
 import { loadDirectory } from "./api/directory";
-import { describeError } from "./api/errors";
+import { describeError, type DescribedError } from "./api/errors";
 import * as legacy from "./legacy/console.js";
 import { buildHash, parseHash, type Route } from "./lib/router";
 import { renderDeployments } from "./pages/deployments";
+import { renderDestinations } from "./pages/destinations";
+import { renderMachines } from "./pages/machines";
+import { renderProviders } from "./pages/providers";
 import { renderServices } from "./pages/services";
 
 type Ready = Extract<SessionState, { kind: "ready" }>;
@@ -16,6 +19,10 @@ type Ready = Extract<SessionState, { kind: "ready" }>;
 const legacyPages = new Set(["overview", "catalog", "delivery", "organization"]);
 // Pages every signed-in user can open: the server decides what each of them contains.
 const sharedPages = new Set(["deployments", "services"]);
+// Platform engineering pages. Their endpoints are administrator-only on the server; hiding them for
+// members only avoids offering a page that would answer 403.
+const adminPages = new Set(["destinations", "providers", "machines"]);
+const defaultBrandContext = "Platform";
 
 function element(id: string): HTMLElement {
   const found = document.getElementById(id);
@@ -42,10 +49,13 @@ export async function start(): Promise<() => void> {
       stopCurrent = stop;
     });
   };
+  const onRetry = (): void => onSessionChanged(new CustomEvent("launchpad:session-changed"));
   document.addEventListener("launchpad:session-changed", onSessionChanged);
+  element("problem-retry").addEventListener("click", onRetry);
   stopCurrent = await boot();
   return () => {
     document.removeEventListener("launchpad:session-changed", onSessionChanged);
+    element("problem-retry").removeEventListener("click", onRetry);
     stopCurrent();
   };
 }
@@ -53,13 +63,16 @@ export async function start(): Promise<() => void> {
 async function boot(successNotice?: string): Promise<() => void> {
   legacy.showView(null);
   element("account-actions").hidden = true;
+  element("role-badge").hidden = true;
+  brandContext().textContent = defaultBrandContext;
   legacy.showNotice("Checking your sign-in…");
   let session: SessionState;
   try {
     session = await detectSession();
   } catch (error) {
-    const described = describeError(error);
-    legacy.showNotice(`${described.title}. ${described.detail}`, "error");
+    // Neither "signed out" nor "no access": the server could not answer. Offer a retry.
+    legacy.showNotice("");
+    showProblem(describeError(error), true);
     return noop;
   }
   legacy.showNotice(successNotice ?? "", successNotice ? "success" : "");
@@ -69,13 +82,31 @@ async function boot(successNotice?: string): Promise<() => void> {
     return noop;
   }
   element("account-actions").hidden = false;
-  if (session.kind === "unlinked") {
-    // Authenticated at the identity provider but not (yet) a Launchpad user:
-    // the existing flow asks for an invitation token.
+  if (session.kind === "no_membership") {
+    // Authenticated at the identity provider, but /v1/me found no active membership. The server does
+    // not say why, so the page offers the invitation flow without claiming that is the cause.
     show("access-view");
     return noop;
   }
+  if (session.kind === "denied") {
+    showProblem({ kind: "forbidden", title: "Access to this organization is denied", detail: "Your sign-in is valid, but Launchpad refused access for this account. Ask an organization administrator." }, false);
+    return noop;
+  }
   return enter(session);
+}
+
+function brandContext(): HTMLElement {
+  const found = document.querySelector<HTMLElement>(".brand-context");
+  if (!found) throw new Error("Missing .brand-context in index.html");
+  return found;
+}
+
+function showProblem(problem: DescribedError, retryable: boolean): void {
+  element("problem-title").textContent = problem.title;
+  element("problem-detail").textContent = problem.detail;
+  element("problem-retry").hidden = !retryable;
+  show("problem-view");
+  element("problem-title").focus();
 }
 
 const noop = (): void => undefined;
@@ -85,11 +116,12 @@ async function enter(session: Ready): Promise<() => void> {
   const badge = element("role-badge");
   badge.hidden = false;
   badge.textContent = role === "admin" ? "Administrator" : "Member";
-  badge.title = "Inferred from which API calls Launchpad allows you to make. The server enforces access on every request.";
+  badge.title = "Your organization role, as reported by Launchpad. The server still enforces access on every request.";
+  brandContext().textContent = session.me.organization.name;
 
-  for (const button of document.querySelectorAll<HTMLElement>("[data-legacy-page]")) button.hidden = role !== "admin";
+  for (const button of document.querySelectorAll<HTMLElement>("[data-legacy-page], [data-admin-page]")) button.hidden = role !== "admin";
 
-  const directoryPromise = loadDirectory(role, session.services);
+  const directoryPromise = loadDirectory(role, session.services, session.environments);
   if (role === "admin") {
     // Existing administrator experience: people, teams, catalog, delivery.
     await legacy.loadAdminView();
@@ -101,6 +133,9 @@ async function enter(session: Ready): Promise<() => void> {
 
   const deploymentsHost = element("deployments-root");
   const servicesHost = element("services-root");
+  const destinationsHost = element("destinations-root");
+  const providersHost = element("providers-root");
+  const machinesHost = element("machines-root");
   let dispose: () => void = () => undefined;
   let suppressNavigationEvent = false;
 
@@ -114,7 +149,7 @@ async function enter(session: Ready): Promise<() => void> {
     dispose = () => undefined;
     const requested = parseHash(window.location.hash);
     let page = requested.segments[0] ?? (role === "admin" ? "overview" : "deployments");
-    if (!sharedPages.has(page) && !(role === "admin" && legacyPages.has(page))) page = role === "admin" ? "overview" : "deployments";
+    if (!sharedPages.has(page) && !(role === "admin" && (legacyPages.has(page) || adminPages.has(page)))) page = role === "admin" ? "overview" : "deployments";
 
     suppressNavigationEvent = true;
     try {
@@ -127,6 +162,12 @@ async function enter(session: Ready): Promise<() => void> {
       dispose = renderDeployments(deploymentsHost, { directory, role, navigate }, deploymentsRoute);
     } else if (page === "services") {
       dispose = renderServices(servicesHost, { directory, role, navigate }, requested);
+    } else if (page === "destinations") {
+      dispose = renderDestinations(destinationsHost, { directory, role, navigate }, requested);
+    } else if (page === "providers") {
+      dispose = renderProviders(providersHost, { directory, role, navigate });
+    } else if (page === "machines") {
+      dispose = renderMachines(machinesHost, { directory, role, navigate }, requested);
     }
   }
 

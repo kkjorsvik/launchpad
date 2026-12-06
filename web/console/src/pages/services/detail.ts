@@ -1,10 +1,11 @@
 import type { ServiceSummary } from "../../api/contract";
-import { listObservations, listReleases, listServices } from "../../api/data";
+import { listDestinationBindings, listObservations, listReleases, listServices } from "../../api/data";
 import { h, mount } from "../../lib/dom";
 import { buildHash } from "../../lib/router";
 import { identifier } from "../../ui/components";
 import { facts } from "../../ui/evidence";
 import { emptyBlock, errorBlock, loadingBlock } from "../../ui/states";
+import { serviceDestinations } from "../destinations/service-section";
 import { asyncSection, deploymentsTable, isAbort, observedNote, releaseTable, section, servicesHash, type ServicesContext } from "./shared";
 
 const recentDeployments = 5;
@@ -44,6 +45,7 @@ export function renderServiceDetail(root: HTMLElement, context: ServicesContext,
     const { directory, role } = context;
     const releasesHost = h("div", { class: "section-host" });
     const deploymentsHost = h("div", { class: "section-host" });
+    const destinationsHost = h("div", { class: "section-host" });
 
     mount(
       root,
@@ -57,6 +59,9 @@ export function renderServiceDetail(root: HTMLElement, context: ServicesContext,
         releasesHost,
       ),
       section("Recent reported deployments", "deployments", observedNote(), deploymentsHost),
+      role === "admin"
+        ? section("Registered destinations", "destinations", "Where an administrator registered that this service's deployments to each environment are expected to go. This is registered configuration: Launchpad has not inspected the infrastructure it names.", destinationsHost)
+        : null,
       role === "admin" ? adminNote() : null,
     );
 
@@ -77,6 +82,9 @@ export function renderServiceDetail(root: HTMLElement, context: ServicesContext,
           : h("div", null, deploymentsTable(page.items, directory), h("p", { class: "section-link" }, h("a", { attrs: { href: buildHash(["deployments"], { service_id: service.id }) }, text: page.nextAfter ? "View all reported deployments for this service →" : "Open in Deployments →" }))),
       controller.signal,
     );
+    if (role === "admin") {
+      asyncSection(destinationsHost, "Loading destinations…", () => listDestinationBindings({ service_id: service.id }, controller.signal), (bindings) => serviceDestinations(service, bindings, directory), controller.signal);
+    }
   }
 
   void load();
@@ -114,7 +122,7 @@ function environmentList(service: ServiceSummary, context: ServicesContext): HTM
     const known = directory.hasEnvironmentName(id);
     list.append(h("li", null, h("a", { attrs: { href: buildHash(["deployments"], { service_id: service.id, environment_id: id }), title: "Reported deployments to this environment" }, text: known ? directory.environmentName(id) : id }), known ? h("span", { class: "muted-text", text: ` · ${id}` }) : null));
   }
-  return h("div", null, list, directory.environmentNamesAvailable ? null : h("p", { class: "field-hint", text: "Environment names are visible to administrators; IDs are shown." }));
+  return h("div", null, list, directory.environmentNamesAvailable ? null : h("p", { class: "field-hint", text: "Environment names could not be loaded; IDs are shown." }));
 }
 
 function adminNote(): HTMLElement {

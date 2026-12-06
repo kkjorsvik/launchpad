@@ -1,6 +1,6 @@
 const byId = (id) => document.getElementById(id);
 
-const views = ["login-view", "access-view", "member-view", "admin-view"];
+const views = ["login-view", "access-view", "member-view", "problem-view", "admin-view"];
 const notice = byId("notice");
 let organizationUsers = [];
 let organizationTeams = [];
@@ -23,6 +23,9 @@ const consolePages = {
   deployments: ["Deployments", "What your CI/CD systems have reported deploying. Launchpad records and correlates these reports; it did not run the deployments."],
   catalog: ["Catalog", "Browse services and group related work into projects."],
   delivery: ["Delivery", "Manage releases, deployment requests, environments, and capabilities."],
+  destinations: ["Destinations", "Registered deployment destinations and how services and environments are associated with them. This is configuration Launchpad holds, not an inspection of the infrastructure."],
+  providers: ["Providers", "External providers registered with Launchpad and whether their configuration is complete. Registration is not a connection test."],
+  machines: ["Machine identities", "Automation identities that report deployments to Launchpad, and when they last reported."],
   organization: ["Organization & access", "Manage teams, people, roles, and invitations."],
 };
 

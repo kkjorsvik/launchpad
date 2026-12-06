@@ -38,3 +38,23 @@
 .locator-value { padding: 2px 6px; background: #f2f4f7; border-radius: 6px; overflow-wrap: anywhere; }
 
 .filter-note { margin: 0 0 12px; padding: 8px 12px; color: #1d2939; background: #f8fafc; border: 1px solid var(--line); border-radius: 8px; font-size: 13px; }
+
+/* Platform engineering views: destinations, providers and machine identities. */
+.platform-body { display: block; }
+.locator-list { display: flex; flex-wrap: wrap; gap: 2px 12px; font-size: 12px; }
+.locator-entry { white-space: normal; overflow-wrap: anywhere; }
+.destinations-table td, .destinations-table th, .revisions-table td, .revisions-table th, .machines-table td, .grants-table td, .credentials-table td, .service-destinations-table td { vertical-align: top; }
+.destinations-table th:last-child, .destinations-table td:last-child, .revisions-table th:last-child, .revisions-table td:last-child,
+.machines-table th:last-child, .machines-table td:last-child, .grants-table th:last-child, .grants-table td:last-child,
+.credentials-table th:last-child, .credentials-table td:last-child, .service-destinations-table th:last-child, .service-destinations-table td:last-child,
+.unbound-table th:last-child, .unbound-table td:last-child { text-align: left; }
+/* Row headers are read as row headers by assistive technology but must not look like column headers. */
+.destinations-table tbody th[scope="row"], .revisions-table tbody th[scope="row"], .machines-table tbody th[scope="row"], .credentials-table tbody th[scope="row"], .service-destinations-table tbody th[scope="row"] { padding: 14px 12px; color: #101828; border-bottom: 1px solid #f0f2f5; font-size: 14px; font-weight: 650; letter-spacing: 0; text-align: left; text-transform: none; white-space: normal; vertical-align: top; }
+.destinations-table th[scope="row"] .row-link, .machines-table th[scope="row"] .row-link { color: var(--blue); text-decoration: none; }
+.destinations-table th[scope="row"] .row-link:hover, .machines-table th[scope="row"] .row-link:hover { text-decoration: underline; }
+.change-list { list-style: none; padding-left: 0; display: grid; gap: 2px; font-size: 12px; }
+.status-list { padding-left: 18px; font-size: 13px; display: grid; gap: 2px; }
+.provider-list { list-style: none; padding-left: 0; display: grid; gap: 12px; }
+.tag-row { display: inline-flex; flex-wrap: wrap; gap: 6px; }
+.pill-sentence { text-transform: none; }
+.section-host .state-block { margin: 0; }

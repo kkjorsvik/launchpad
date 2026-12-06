@@ -310,10 +310,132 @@
       };
     });
   }
-  function parseEnvironments(value) {
-    return arr(value, "environments").map((item, i) => {
-      const e = rec(item, `environments[${i}]`);
-      return { id: str(e.id, `environments[${i}].id`), slug: str(e.slug, `environments[${i}].slug`), name: str(e.name, `environments[${i}].name`), approvalPolicy: str(e.approval_policy, `environments[${i}].approval_policy`) };
+  function parseMe(value) {
+    const m = rec(value, "me");
+    const organization = rec(m.organization, "me.organization");
+    const role = str(m.organization_role, "me.organization_role");
+    if (role !== "admin" && role !== "member") throw new ContractError("me.organization_role", 'one of "admin" or "member"');
+    return {
+      userId: str(m.user_id, "me.user_id"),
+      organization: { id: str(organization.id, "me.organization.id"), slug: str(organization.slug, "me.organization.slug"), name: str(organization.name, "me.organization.name") },
+      role
+    };
+  }
+  function parseEnvironmentMetadata(value) {
+    return arr(value, "environment-metadata").map((item, i) => {
+      const e = rec(item, `environment-metadata[${i}]`);
+      return { id: str(e.id, `environment-metadata[${i}].id`), slug: str(e.slug, `environment-metadata[${i}].slug`), name: str(e.name, `environment-metadata[${i}].name`) };
+    });
+  }
+  function parseLocator(value, path) {
+    const locator = value === void 0 || value === null ? {} : rec(value, path);
+    const out = {};
+    for (const [key, item] of Object.entries(locator)) {
+      if (typeof item === "string") out[key] = item;
+      else if (typeof item === "number" || typeof item === "boolean") out[key] = String(item);
+      else throw new ContractError(`${path}.${key}`, "a string");
+    }
+    return out;
+  }
+  function parseSettings(r, path) {
+    const connection = optStr(r.execution_connection_id, `${path}.execution_connection_id`);
+    return {
+      destinationType: str(r.destination_type, `${path}.destination_type`),
+      locator: parseLocator(r.locator, `${path}.locator`),
+      executionConnectionId: connection ? connection : null,
+      enabled: bool(r.enabled, `${path}.enabled`)
+    };
+  }
+  function parseDestinationBinding(value, path = "destination-binding") {
+    const r = rec(value, path);
+    return {
+      ...parseSettings(r, path),
+      id: str(r.id, `${path}.id`),
+      serviceId: str(r.service_id, `${path}.service_id`),
+      environmentId: str(r.environment_id, `${path}.environment_id`),
+      revision: num(r.revision, `${path}.revision`),
+      createdBy: optStr(r.created_by, `${path}.created_by`) ?? "",
+      createdAt: str(r.created_at, `${path}.created_at`),
+      updatedBy: optStr(r.updated_by, `${path}.updated_by`) ?? "",
+      updatedAt: str(r.updated_at, `${path}.updated_at`)
+    };
+  }
+  function parseDestinationBindings(value) {
+    return arr(value, "destination-bindings").map((item, i) => parseDestinationBinding(item, `destination-bindings[${i}]`));
+  }
+  function parseBindingRevision(value, path) {
+    const r = rec(value, path);
+    return { ...parseSettings(r, path), bindingId: str(r.binding_id, `${path}.binding_id`), revision: num(r.revision, `${path}.revision`), createdBy: optStr(r.created_by, `${path}.created_by`) ?? "", createdAt: str(r.created_at, `${path}.created_at`) };
+  }
+  function parseRevisionPage(value) {
+    const p = rec(value, "revisions-page");
+    const next = p.next_after_revision;
+    if (next !== null && next !== void 0 && (typeof next !== "number" || !Number.isFinite(next))) throw new ContractError("revisions-page.next_after_revision", "a number or null");
+    return { revisions: arr(p.revisions, "revisions-page.revisions").map((item, i) => parseBindingRevision(item, `revisions[${i}]`)), nextAfterRevision: typeof next === "number" ? next : null };
+  }
+  function referenceKind(reference) {
+    const colon = reference.indexOf(":");
+    return colon > 0 ? reference.slice(0, colon) : "unknown";
+  }
+  function parseProviderConnections(value) {
+    return arr(value, "provider-connections").map((item, i) => {
+      const path = `provider-connections[${i}]`;
+      const r = rec(item, path);
+      const configuration = {};
+      for (const [key, v] of Object.entries(r.configuration === void 0 || r.configuration === null ? {} : rec(r.configuration, `${path}.configuration`))) configuration[key] = str(v, `${path}.configuration.${key}`);
+      const references = r.credential_references === void 0 || r.credential_references === null ? {} : rec(r.credential_references, `${path}.credential_references`);
+      return {
+        id: str(r.id, `${path}.id`),
+        name: str(r.name, `${path}.name`),
+        providerType: str(r.provider_type, `${path}.provider_type`),
+        enabled: bool(r.enabled, `${path}.enabled`),
+        capabilities: strList(optArr(r.capabilities, `${path}.capabilities`), `${path}.capabilities`),
+        configuration,
+        credentialSlots: Object.keys(references).sort().map((slot) => ({ slot, referenceKind: referenceKind(str(references[slot], `${path}.credential_references.${slot}`)) })),
+        createdBy: optStr(r.created_by, `${path}.created_by`) ?? "",
+        createdAt: str(r.created_at, `${path}.created_at`),
+        updatedBy: optStr(r.updated_by, `${path}.updated_by`) ?? "",
+        updatedAt: str(r.updated_at, `${path}.updated_at`)
+      };
+    });
+  }
+  function parseMachineIdentity(value, path = "machine-identity") {
+    const r = rec(value, path);
+    const source = r.source === void 0 || r.source === null ? null : rec(r.source, `${path}.source`);
+    return {
+      id: str(r.id, `${path}.id`),
+      name: str(r.name, `${path}.name`),
+      status: str(r.status, `${path}.status`),
+      source: source ? { system: str(source.system, `${path}.source.system`), instance: str(source.instance, `${path}.source.instance`) } : null,
+      createdBy: optStr(r.created_by, `${path}.created_by`) ?? "",
+      createdAt: str(r.created_at, `${path}.created_at`),
+      lastUsedAt: optStr(r.last_used_at, `${path}.last_used_at`) ?? null,
+      lastReportedAt: optStr(r.last_reported_at, `${path}.last_reported_at`) ?? null
+    };
+  }
+  function parseMachineIdentities(value) {
+    return arr(value, "machine-identities").map((item, i) => parseMachineIdentity(item, `machine-identities[${i}]`));
+  }
+  function parseMachineGrants(value) {
+    return arr(value, "machine-grants").map((item, i) => {
+      const path = `machine-grants[${i}]`;
+      const r = rec(item, path);
+      return { id: str(r.id, `${path}.id`), capability: str(r.capability, `${path}.capability`), serviceId: str(r.service_id, `${path}.service_id`), environmentId: optStr(r.environment_id, `${path}.environment_id`) ?? null, grantedAt: str(r.granted_at, `${path}.granted_at`), revokedAt: optStr(r.revoked_at, `${path}.revoked_at`) ?? null };
+    });
+  }
+  function parseMachineCredentials(value) {
+    return arr(value, "machine-credentials").map((item, i) => {
+      const path = `machine-credentials[${i}]`;
+      const r = rec(item, path);
+      return {
+        id: str(r.id, `${path}.id`),
+        grantIds: strList(optArr(r.grant_ids, `${path}.grant_ids`), `${path}.grant_ids`),
+        createdAt: str(r.created_at, `${path}.created_at`),
+        expiresAt: str(r.expires_at, `${path}.expires_at`),
+        lastUsedAt: optStr(r.last_used_at, `${path}.last_used_at`) ?? null,
+        revokedAt: optStr(r.revoked_at, `${path}.revoked_at`) ?? null,
+        rotatedFrom: optStr(r.rotated_from, `${path}.rotated_from`) ?? null
+      };
     });
   }
 
@@ -342,8 +464,33 @@
   async function listProjects(signal) {
     return parseProjects(await get("/v1/projects", void 0, signal));
   }
-  async function listEnvironments(signal) {
-    return parseEnvironments(await get("/v1/environments", void 0, signal));
+  async function getMe(signal) {
+    return parseMe(await get("/v1/me", void 0, signal));
+  }
+  async function listEnvironmentMetadata(signal) {
+    return parseEnvironmentMetadata(await get("/v1/environment-metadata", void 0, signal));
+  }
+  async function listDestinationBindings(filters = {}, signal) {
+    return parseDestinationBindings(await get("/v1/destination-bindings", { ...filters }, signal));
+  }
+  async function getDestinationBinding(id, signal) {
+    return parseDestinationBinding(await get(`/v1/destination-bindings/${encodeURIComponent(id)}`, void 0, signal));
+  }
+  async function listBindingRevisions(id, after, signal, limit = 50) {
+    const query = { limit, after_revision: after ?? void 0 };
+    return parseRevisionPage(await get(`/v1/destination-bindings/${encodeURIComponent(id)}/revisions`, query, signal));
+  }
+  async function listProviderConnections(signal) {
+    return parseProviderConnections(await get("/v1/provider-connections", void 0, signal));
+  }
+  async function listMachineIdentities(signal) {
+    return parseMachineIdentities(await get("/v1/machine-identities", void 0, signal));
+  }
+  async function listMachineGrants(id, signal) {
+    return parseMachineGrants(await get(`/v1/machine-identities/${encodeURIComponent(id)}/grants`, void 0, signal));
+  }
+  async function listMachineCredentials(id, signal) {
+    return parseMachineCredentials(await get(`/v1/machine-identities/${encodeURIComponent(id)}/credentials`, void 0, signal));
   }
   async function detectSession(signal) {
     try {
@@ -352,19 +499,23 @@
       if (error instanceof ApiError && error.status === 401) return { kind: "signed_out" };
       throw error;
     }
-    let services;
+    let me;
     try {
-      services = await listServices(signal);
+      me = await getMe(signal);
     } catch (error) {
-      if (error instanceof ApiError && error.status === 401) return { kind: "unlinked" };
+      if (error instanceof ApiError && error.status === 401) return { kind: "no_membership" };
+      if (error instanceof ApiError && error.status === 403) return { kind: "denied" };
       throw error;
     }
+    const [services, environments] = await Promise.all([listServices(signal), bestEffort(() => listEnvironmentMetadata(signal))]);
+    return { kind: "ready", me, role: me.role, services, environments };
+  }
+  async function bestEffort(load) {
     try {
-      await get("/v1/users", void 0, signal);
-      return { kind: "ready", role: "admin", services };
+      return await load();
     } catch (error) {
-      if (error instanceof ApiError && error.status === 403) return { kind: "ready", role: "member", services };
-      throw error;
+      if (error instanceof DOMException && error.name === "AbortError") throw error;
+      return null;
     }
   }
 
@@ -421,30 +572,14 @@
       return this.projects.has(id);
     }
   };
-  function isAbort(error) {
-    return error instanceof DOMException && error.name === "AbortError";
-  }
-  async function bestEffort(load) {
-    try {
-      return await load();
-    } catch (error) {
-      if (isAbort(error)) throw error;
-      return null;
-    }
-  }
-  async function loadDirectory(role, services, signal) {
-    const admin = role === "admin";
-    const [environments, teams, projects] = await Promise.all([
-      admin ? bestEffort(() => listEnvironments(signal)) : null,
-      bestEffort(() => listTeams(signal)),
-      admin ? bestEffort(() => listProjects(signal)) : null
-    ]);
+  async function loadDirectory(role, services, environments, signal) {
+    const [teams, projects] = await Promise.all([bestEffort(() => listTeams(signal)), role === "admin" ? bestEffort(() => listProjects(signal)) : null]);
     return new Directory(services, environments, { teams, projects });
   }
 
   // src/legacy/console.js
   var byId = (id) => document.getElementById(id);
-  var views = ["login-view", "access-view", "member-view", "admin-view"];
+  var views = ["login-view", "access-view", "member-view", "problem-view", "admin-view"];
   var notice = byId("notice");
   var organizationUsers = [];
   var organizationTeams = [];
@@ -466,6 +601,9 @@
     deployments: ["Deployments", "What your CI/CD systems have reported deploying. Launchpad records and correlates these reports; it did not run the deployments."],
     catalog: ["Catalog", "Browse services and group related work into projects."],
     delivery: ["Delivery", "Manage releases, deployment requests, environments, and capabilities."],
+    destinations: ["Destinations", "Registered deployment destinations and how services and environments are associated with them. This is configuration Launchpad holds, not an inspection of the infrastructure."],
+    providers: ["Providers", "External providers registered with Launchpad and whether their configuration is complete. Registration is not a connection test."],
+    machines: ["Machine identities", "Automation identities that report deployments to Launchpad, and when they last reported."],
     organization: ["Organization & access", "Manage teams, people, roles, and invitations."]
   };
   function showConsolePage(page) {
@@ -542,21 +680,21 @@
     return cell;
   }
   function renderPeople(users) {
-    const body = byId("people-rows");
-    body.replaceChildren();
+    const body2 = byId("people-rows");
+    body2.replaceChildren();
     byId("people-empty").hidden = users.length !== 0;
     for (const user of users) {
       const row = document.createElement("tr");
       row.append(createCell(user.email));
       row.append(createCell(user.organization_role));
       row.append(createPill(user.status));
-      body.append(row);
+      body2.append(row);
     }
     byId("people-count").textContent = String(users.length);
   }
   function renderInvitations(invitations) {
-    const body = byId("invitation-rows");
-    body.replaceChildren();
+    const body2 = byId("invitation-rows");
+    body2.replaceChildren();
     byId("invitations-empty").hidden = invitations.length !== 0;
     const pending = invitations.filter((item) => item.status === "pending");
     byId("invitation-count").textContent = String(pending.length);
@@ -576,12 +714,12 @@
         actions.append(revoke);
       }
       row.append(actions);
-      body.append(row);
+      body2.append(row);
     }
   }
   function renderTeams(teams) {
-    const body = byId("team-rows");
-    body.replaceChildren();
+    const body2 = byId("team-rows");
+    body2.replaceChildren();
     byId("teams-empty").hidden = teams.length !== 0;
     byId("team-count").textContent = String(teams.length);
     for (const team of teams) {
@@ -596,19 +734,19 @@
       manage.addEventListener("click", () => openTeam(team));
       actions.append(manage);
       row.append(actions);
-      body.append(row);
+      body2.append(row);
     }
   }
   function renderProjects(projects) {
-    const body = byId("project-rows");
-    body.replaceChildren();
+    const body2 = byId("project-rows");
+    body2.replaceChildren();
     byId("projects-empty").hidden = projects.length !== 0;
     byId("project-count").textContent = String(projects.length);
     for (const project of projects) {
       const row = document.createElement("tr");
       row.append(createCell(project.name));
       row.append(createCell(project.slug));
-      body.append(row);
+      body2.append(row);
     }
   }
   function renderServiceFormOptions(teams, projects, environments) {
@@ -662,8 +800,8 @@
     }
   }
   function renderServices(services, teams, projects, environments) {
-    const body = byId("service-rows");
-    body.replaceChildren();
+    const body2 = byId("service-rows");
+    body2.replaceChildren();
     const teamNames = new Map(teams.map((team) => [team.id, team.name]));
     const projectNames = new Map(projects.map((project) => [project.id, project.name]));
     const environmentNames = new Map(environments.map((environment) => [environment.id, environment.name]));
@@ -728,7 +866,7 @@
       repositories.addEventListener("click", () => openServiceRepositories(service));
       actions.append(repositories);
       row.append(actions);
-      body.append(row);
+      body2.append(row);
     }
   }
   function updateCatalogSortHeaders() {
@@ -754,16 +892,16 @@
     }
   }
   function renderReleases(releases) {
-    const body = byId("release-rows");
-    body.replaceChildren();
+    const body2 = byId("release-rows");
+    body2.replaceChildren();
     byId("releases-empty").hidden = releases.length !== 0;
     const usersByID = new Map(organizationUsers.map((user) => [user.id, user]));
     for (const release of releases) {
       const row = document.createElement("tr");
       const sourcesCell = document.createElement("td");
       if (Array.isArray(release.sources) && release.sources.length > 0) {
-        const list = document.createElement("ul");
-        list.className = "release-source-list";
+        const list2 = document.createElement("ul");
+        list2.className = "release-source-list";
         for (const source of release.sources) {
           const item = document.createElement("li");
           const repository = document.createElement("span");
@@ -771,9 +909,9 @@
           const commit = document.createElement("code");
           commit.textContent = source.commit;
           item.append(repository, commit);
-          list.append(item);
+          list2.append(item);
         }
-        sourcesCell.append(list);
+        sourcesCell.append(list2);
       } else {
         sourcesCell.textContent = `Unattributed \xB7 ${release.source_commit || "commit unavailable"}`;
       }
@@ -781,7 +919,7 @@
       row.append(createCell(releaseArtifactSummary(release)));
       row.append(createCell(usersByID.get(release.created_by)?.email || release.created_by));
       row.append(createCell(formatDate(release.created_at)));
-      body.append(row);
+      body2.append(row);
     }
   }
   function renderReleaseSourceFields(repositories) {
@@ -851,8 +989,8 @@
     byId("deployment-request-hint").hidden = enabled;
   }
   function renderDeploymentRequests(requests) {
-    const body = byId("deployment-request-rows");
-    body.replaceChildren();
+    const body2 = byId("deployment-request-rows");
+    body2.replaceChildren();
     byId("deployment-requests-empty").hidden = requests.length !== 0;
     const environmentsByID = new Map(organizationEnvironments.map((environment) => [environment.id, environment]));
     const releasesByID = new Map((selectedService?.releases || []).map((release) => [release.id, release]));
@@ -879,7 +1017,7 @@
         }
       }
       row.append(actions);
-      body.append(row);
+      body2.append(row);
     }
   }
   function renderDeploymentAttemptHistory(request2) {
@@ -894,8 +1032,8 @@
     const summary = document.createElement("summary");
     summary.textContent = `${attempts.length} ${attempts.length === 1 ? "attempt" : "attempts"}`;
     details.append(summary);
-    const list = document.createElement("ol");
-    list.className = "job-history-list";
+    const list2 = document.createElement("ol");
+    list2.className = "job-history-list";
     for (const attempt of attempts) {
       const item = document.createElement("li");
       item.className = "job-history-entry";
@@ -916,9 +1054,9 @@
         reason.textContent = formatOutcomeCode(attempt.outcome_code);
         item.append(reason);
       }
-      list.append(item);
+      list2.append(item);
     }
-    details.append(list);
+    details.append(list2);
     cell.append(details);
     return cell;
   }
@@ -966,8 +1104,8 @@
     }
   }
   function renderServiceRepositories(links) {
-    const body = byId("service-repository-rows");
-    body.replaceChildren();
+    const body2 = byId("service-repository-rows");
+    body2.replaceChildren();
     byId("service-repositories-empty").hidden = links.length !== 0;
     for (const link of links) {
       const row = document.createElement("tr");
@@ -999,7 +1137,7 @@
       unlink.addEventListener("click", () => unlinkServiceRepository(link, unlink));
       actionCell.append(verify, unlink);
       row.append(actionCell);
-      body.append(row);
+      body2.append(row);
     }
   }
   async function verifyServiceRepository(link, button) {
@@ -1148,8 +1286,8 @@
     }
   }
   function renderEnvironments(environments) {
-    const body = byId("environment-rows");
-    body.replaceChildren();
+    const body2 = byId("environment-rows");
+    body2.replaceChildren();
     byId("environments-empty").hidden = environments.length !== 0;
     byId("environment-count").textContent = String(environments.length);
     for (const environment of environments) {
@@ -1165,7 +1303,7 @@
       manage.addEventListener("click", () => openEnvironmentGrants(environment));
       actions.append(manage);
       row.append(actions);
-      body.append(row);
+      body2.append(row);
     }
   }
   function formatCapability(capability) {
@@ -1207,8 +1345,8 @@
     }
   }
   function renderEnvironmentGrants(environment, grants) {
-    const body = byId("environment-grant-rows");
-    body.replaceChildren();
+    const body2 = byId("environment-grant-rows");
+    body2.replaceChildren();
     byId("environment-grants-empty").hidden = grants.length !== 0;
     const usersByID = new Map(organizationUsers.map((user) => [user.id, user]));
     const teamsByID = new Map(organizationTeams.map((team) => [team.id, team]));
@@ -1236,7 +1374,7 @@
         actionCell.append(revoke);
       }
       row.append(actionCell);
-      body.append(row);
+      body2.append(row);
     }
   }
   async function openEnvironmentGrants(environment, preserveNotice = false) {
@@ -1302,8 +1440,8 @@
     return select2;
   }
   function renderTeamMembers(team, members) {
-    const body = byId("team-member-rows");
-    body.replaceChildren();
+    const body2 = byId("team-member-rows");
+    body2.replaceChildren();
     byId("team-members-empty").hidden = members.length !== 0;
     const memberIDs = new Set(members.map((member) => member.user_id));
     const available = organizationUsers.filter((user) => user.status === "active" && user.membership_status === "active" && !memberIDs.has(user.id));
@@ -1346,7 +1484,7 @@
       save.addEventListener("click", () => updateTeamMember(team, member, role.value, status.value, save));
       actionCell.append(save);
       row.append(actionCell);
-      body.append(row);
+      body2.append(row);
     }
   }
   async function openTeam(team, preserveNotice = false) {
@@ -1981,22 +2119,22 @@
     return h("span", { class: `evidence-badge evidence-badge-${kind}`, text: evidenceCopy[kind].label });
   }
   var counter = 0;
-  function evidenceSection(kind, title, ...body) {
+  function evidenceSection(kind, title, ...body2) {
     const headingId = `evidence-${kind}-${counter += 1}`;
     return h(
       "section",
       { class: `evidence evidence-${kind}`, attrs: { "aria-labelledby": headingId, "data-evidence": kind } },
       h("header", { class: "evidence-header" }, evidenceBadge(kind), h("h3", { text: title, attrs: { id: headingId } })),
       h("p", { class: "evidence-help", text: evidenceCopy[kind].help }),
-      ...body
+      ...body2
     );
   }
   function facts(rows) {
-    const list = h("dl", { class: "facts" });
+    const list2 = h("dl", { class: "facts" });
     for (const [label, value] of rows) {
-      list.append(h("dt", { text: label }), h("dd", null, value === null || value === void 0 || value === "" ? "\u2014" : value));
+      list2.append(h("dt", { text: label }), h("dd", null, value === null || value === void 0 || value === "" ? "\u2014" : value));
     }
-    return list;
+    return list2;
   }
 
   // src/pages/services/artifacts.ts
@@ -2063,7 +2201,7 @@
   var servicesHash = (query) => buildHash(["services"], query);
   var serviceHash = (serviceId) => buildHash(["services", serviceId]);
   var releaseHash = (serviceId, releaseId) => buildHash(["services", serviceId, "releases", releaseId]);
-  function isAbort2(error) {
+  function isAbort(error) {
     return error instanceof DOMException && error.name === "AbortError";
   }
   function asyncSection(host, loadingLabel, fetchData, render, signal) {
@@ -2074,15 +2212,15 @@
         if (signal.aborted) return;
         mount(host, render(data));
       } catch (error) {
-        if (signal.aborted || isAbort2(error)) return;
+        if (signal.aborted || isAbort(error)) return;
         mount(host, errorBlock(error, () => void run()));
       }
     };
     void run();
   }
-  function section(title, id, intro2, body) {
+  function section(title, id, intro2, body2) {
     const headingId = `section-${id}`;
-    return h("section", { class: "catalog-section", attrs: { "aria-labelledby": headingId } }, h("h3", { text: title, attrs: { id: headingId } }), intro2 ? h("div", { class: "section-intro" }, intro2) : null, body);
+    return h("section", { class: "catalog-section", attrs: { "aria-labelledby": headingId } }, h("h3", { text: title, attrs: { id: headingId } }), intro2 ? h("div", { class: "section-intro" }, intro2) : null, body2);
   }
   function registeredBy(release) {
     if (release.createdByMachineId) {
@@ -2192,7 +2330,7 @@
         if (disposed) return;
         const eventList = [...events.items];
         const timeline = h("div", { class: "timeline-host" });
-        mount(root, back, header(run, context.directory), banner(run), h("div", { class: "evidence-stack" }, identitySection(run), reportedSection(run), derivedSection(run, context.directory), verifiedSection(run)), h("section", { class: "panel timeline-panel", attrs: { "aria-labelledby": "timeline-title" } }, h("h3", { text: "Event timeline", attrs: { id: "timeline-title" } }), h("p", { class: "evidence-help", text: "Each event shows two clocks: when the reporter says it happened (reported) and when Launchpad received it (derived). Only the receipt time is Launchpad's own." }), timeline));
+        mount(root, back, header(run, context.directory), banner(run), h("div", { class: "evidence-stack" }, identitySection(run, context.role), reportedSection(run), derivedSection(run, context.directory, context.role), verifiedSection(run)), h("section", { class: "panel timeline-panel", attrs: { "aria-labelledby": "timeline-title" } }, h("h3", { text: "Event timeline", attrs: { id: "timeline-title" } }), h("p", { class: "evidence-help", text: "Each event shows two clocks: when the reporter says it happened (reported) and when Launchpad received it (derived). Only the receipt time is Launchpad's own." }), timeline));
         renderTimeline(timeline, eventList, events.nextAfter, async (cursor) => {
           const next = await listObservationEvents(id, cursor, controller.signal);
           eventList.push(...next.items);
@@ -2232,12 +2370,12 @@
       run.derived.stale ? h("p", { text: "No finishing report has arrived within 24 hours of the first report. The outcome is unknown; it is not recorded as a failure." }) : null
     );
   }
-  function identitySection(run) {
+  function identitySection(run, role) {
     return evidenceSection(
       "identity",
       "Who reported this",
       facts([
-        ["Machine identity", identifier(run.identity.reporterId)],
+        ["Machine identity", h("span", null, identifier(run.identity.reporterId), role === "admin" ? h("span", null, " ", h("a", { attrs: { href: buildHash(["machines", run.identity.reporterId]) }, text: "View machine identity" })) : null)],
         ["Reporting system", `${run.identity.source.system} (${run.identity.source.instance})`]
       ])
     );
@@ -2289,7 +2427,7 @@
     if (!release.id && release.artifacts.length === 0 && release.sources.length === 0) wrap.append(h("span", { class: "muted-text", text: "\u2014" }));
     return wrap;
   }
-  function derivedSection(run, directory) {
+  function derivedSection(run, directory, role) {
     const d = run.derived;
     const flags = sortFlags(d.flags);
     return evidenceSection(
@@ -2300,7 +2438,7 @@
         ["Environment", h("span", null, directory.environmentName(d.environmentId), h("span", { class: "muted-text", text: ` \xB7 ${d.environmentId}` }))],
         ["Outcome", h("span", null, statePill(d.state, d.stale), h("span", { class: "muted-text", text: ` computed from ${d.eventCount} reported event${d.eventCount === 1 ? "" : "s"}; arrival order does not change it` }))],
         ["Registered release", releaseMatch(run)],
-        ["Destination binding", bindingMatch(run)],
+        ["Destination binding", bindingMatch(run, role)],
         ["First report received", time(d.firstReceivedAt)],
         ["Latest report received", time(d.lastReceivedAt)]
       ]),
@@ -2318,13 +2456,13 @@
       release.sourceMismatch ? h("div", { class: "match-warning", text: "The reported source commit differs from the registered release." }) : null
     );
   }
-  function bindingMatch(run) {
+  function bindingMatch(run, role) {
     const binding = run.derived.binding;
     return h(
       "div",
       null,
       h("div", { text: bindingMatchLabel(binding.match) }),
-      binding.reference ? h("div", { class: "muted-text" }, `Binding ${binding.reference.id} revision ${binding.reference.revision}${binding.disabled ? " (disabled)" : ""}`) : null
+      binding.reference ? h("div", { class: "muted-text" }, `Binding ${binding.reference.id} revision ${binding.reference.revision}${binding.disabled ? " (disabled)" : ""}`, role === "admin" ? h("span", null, " ", h("a", { attrs: { href: buildHash(["destinations", binding.reference.id]) }, text: "View registered destination" })) : null) : null
     );
   }
   function verifiedSection(run) {
@@ -2350,11 +2488,11 @@
     return seconds <= 5 ? "Received about when reported" : `Received ${formatDuration(event.reported.occurredAt, event.derived.receivedAt)} after it was reported`;
   }
   function renderTimeline(host, events, nextAfter, more) {
-    const list = h("ol", { class: "timeline" });
+    const list2 = h("ol", { class: "timeline" });
     const footer = h("div", { class: "list-footer" });
-    mount(host, list, footer);
+    mount(host, list2, footer);
     const render = (items) => {
-      for (const event of items) list.append(timelineItem(event));
+      for (const event of items) list2.append(timelineItem(event));
     };
     const renderFooter = (cursor) => {
       footer.replaceChildren();
@@ -2374,7 +2512,7 @@
       footer.append(button);
     };
     if (events.length === 0) {
-      list.append(h("li", { class: "muted-text", text: "No events." }));
+      list2.append(h("li", { class: "muted-text", text: "No events." }));
       return;
     }
     render(events);
@@ -2477,7 +2615,7 @@
         appendRows(page.items);
         renderFooter(page);
       } catch (error) {
-        if (disposed || isAbort3(error)) return;
+        if (disposed || isAbort2(error)) return;
         button.disabled = false;
         button.textContent = "Load more";
         footer?.append(h("span", { class: "inline-error", text: describeError(error).title, attrs: { role: "alert" } }));
@@ -2501,7 +2639,7 @@
         appendRows(page.items);
         renderFooter(page);
       } catch (error) {
-        if (disposed || isAbort3(error)) return;
+        if (disposed || isAbort2(error)) return;
         mount(resultsHost, errorBlock(error, () => void loadFirst()));
       }
     }
@@ -2511,7 +2649,7 @@
       controller.abort();
     };
   }
-  function isAbort3(error) {
+  function isAbort2(error) {
     return error instanceof DOMException && error.name === "AbortError";
   }
   function emptyBlockNoReports() {
@@ -2533,7 +2671,7 @@
   function rowFor(run, context) {
     const { directory } = context;
     const environmentId = run.derived.environmentId;
-    const environmentCell = h("td", null, h("span", { text: directory.environmentName(environmentId), attrs: { title: directory.hasEnvironmentName(environmentId) ? environmentId : "Environment names are visible to administrators; showing the ID" } }));
+    const environmentCell = h("td", null, h("span", { text: directory.environmentName(environmentId), attrs: { title: directory.hasEnvironmentName(environmentId) ? environmentId : "Not in the environments you can see; showing the ID" } }));
     const attempt = run.reported.run.attempt && run.reported.run.attempt > 1 ? ` \xB7 attempt ${run.reported.run.attempt}` : "";
     return h(
       "tr",
@@ -2559,7 +2697,7 @@
     else for (const id of directory.visibleEnvironmentIds()) environmentOptions.push([id, id]);
     const fields = {
       service_id: select("Service", "service_id", serviceOptions, filters.service_id),
-      environment_id: select("Environment", "environment_id", environmentOptions, filters.environment_id, directory.environmentNamesAvailable ? void 0 : "Environment names are visible to administrators; IDs are shown."),
+      environment_id: select("Environment", "environment_id", environmentOptions, filters.environment_id, directory.environmentNamesAvailable ? void 0 : "Environment names could not be loaded; IDs are shown."),
       state: select("Reported outcome", "state", [["", "Any outcome"], ...observationStates.map((s) => [s, stateLabel(s)])], filters.state),
       kind: select("Kind", "kind", [["", "Deploy or rollback"], ["deploy", "Deploy"], ["rollback", "Rollback"]], filters.kind),
       stale: select("Staleness", "stale", [["", "Any"], ["true", "Stale only"], ["false", "Not stale"]], filters.stale),
@@ -2625,12 +2763,617 @@
   // src/pages/deployments/index.ts
   function renderDeployments(root, context, route) {
     const id = route.segments[1];
-    if (id) return renderDeploymentDetail(root, { directory: context.directory }, id);
+    if (id) return renderDeploymentDetail(root, { directory: context.directory, role: context.role }, id);
     return renderDeploymentList(root, context, route.query);
   }
 
-  // src/pages/services/detail.ts
+  // src/pages/platform/shared.ts
+  var destinationsHash = (query) => buildHash(["destinations"], query);
+  var destinationHash = (id) => buildHash(["destinations", id]);
+  var providersHash = () => buildHash(["providers"]);
+  var machinesHash = () => buildHash(["machines"]);
+  var machineHash = (id) => buildHash(["machines", id]);
+  var bannerCopy = {
+    destination: [
+      "Registered configuration, not discovered infrastructure.",
+      "A destination here is a record an administrator registered: where a deployment for this service and environment is expected to go. Launchpad has not looked at the account, cluster or service, does not know whether it exists or is reachable, and shows no health for it. Nothing on this page came from the infrastructure itself."
+    ],
+    provider: [
+      "Registered configuration, not a connection test.",
+      "A provider connection is settings an administrator registered. Launchpad checked their form when they were saved. It has not contacted the provider here, read the credential references, or confirmed that the connection works."
+    ],
+    machine: [
+      "What Launchpad has received, not the health of the pipeline.",
+      "A machine identity is a credential holder that reports deployments. \u201CLast reported\u201D is when Launchpad last accepted an event from it. It says nothing about whether the deployments succeeded or whether the pipeline is healthy."
+    ]
+  };
+  function registeredBanner(kind) {
+    const [lead, rest] = bannerCopy[kind];
+    return h("div", { class: "registered-banner", attrs: { role: "note" } }, h("p", null, h("strong", { text: lead }), ` ${rest}`));
+  }
+  function statePill2(on, onLabel, offLabel) {
+    return h("span", { class: `pill ${on ? "pill-active" : "pill-muted"}`, text: on ? onLabel : offLabel });
+  }
+  function locatorText(locator) {
+    const entries = Object.entries(locator).sort(([a], [b]) => a.localeCompare(b));
+    if (entries.length === 0) return h("span", { class: "muted-text", text: "No locator recorded" });
+    return h("span", { class: "locator-list" }, ...entries.map(([key, value]) => h("span", { class: "locator-entry" }, h("span", { class: "muted-text", text: `${key} ` }), h("code", { class: "locator-value", text: value }))));
+  }
+  function serviceLink(directory, serviceId) {
+    const known = directory.service(serviceId) !== void 0;
+    return h("a", { class: "row-link", attrs: { href: serviceHash(serviceId), title: serviceId }, text: known ? directory.serviceName(serviceId) : serviceId });
+  }
+  function environmentLabel(directory, environmentId) {
+    const known = directory.hasEnvironmentName(environmentId);
+    return h("span", { text: directory.environmentName(environmentId), attrs: { title: known ? environmentId : "Not in the environment names Launchpad returned; showing the ID" } });
+  }
+  function pageIntro(text) {
+    return h("p", { class: "page-intro" }, text);
+  }
+
+  // src/pages/destinations/history.ts
+  function changedFields(previous, current) {
+    if (previous === null) return [];
+    const changes = [];
+    if (previous.destinationType !== current.destinationType) changes.push(`type: ${previous.destinationType} \u2192 ${current.destinationType}`);
+    const keys = [.../* @__PURE__ */ new Set([...Object.keys(previous.locator), ...Object.keys(current.locator)])].sort();
+    for (const key of keys) {
+      const before = previous.locator[key];
+      const after = current.locator[key];
+      if (before === after) continue;
+      if (before === void 0) changes.push(`${key} added: ${after}`);
+      else if (after === void 0) changes.push(`${key} removed`);
+      else changes.push(`${key}: ${before} \u2192 ${after}`);
+    }
+    if (previous.executionConnectionId !== current.executionConnectionId) {
+      changes.push(`execution connection: ${previous.executionConnectionId ?? "none"} \u2192 ${current.executionConnectionId ?? "none"}`);
+    }
+    if (previous.enabled !== current.enabled) changes.push(current.enabled ? "enabled" : "disabled");
+    return changes;
+  }
+
+  // src/pages/destinations/detail.ts
+  var revisionPage = 50;
   var recentDeployments = 5;
+  function renderDestinationDetail(root, context, bindingId) {
+    const controller = new AbortController();
+    let disposed = false;
+    const back = h("a", { class: "back-link", attrs: { href: destinationsHash() }, text: "\u2190 All destinations" });
+    async function load() {
+      mount(root, back, loadingBlock("Loading destination\u2026"));
+      try {
+        const binding = await getDestinationBinding(bindingId, controller.signal);
+        if (disposed) return;
+        const connections = binding.executionConnectionId ? await bestEffort(() => listProviderConnections(controller.signal)) : null;
+        if (disposed) return;
+        render(binding, connections?.find((connection) => connection.id === binding.executionConnectionId)?.name);
+      } catch (error) {
+        if (disposed || isAbort(error)) return;
+        mount(root, back, errorBlock(error, () => void load()));
+      }
+    }
+    function render(binding, connectionName) {
+      const { directory } = context;
+      const historyHost = h("div", { class: "section-host" });
+      const deploymentsHost = h("div", { class: "section-host" });
+      const serviceName = directory.serviceName(binding.serviceId);
+      mount(
+        root,
+        back,
+        h("div", { class: "detail-header" }, h("div", null, h("p", { class: "eyebrow", text: "Registered destination" }), h("h2", { text: `${serviceName} \xB7 ${directory.environmentName(binding.environmentId)}` }))),
+        registeredBanner("destination"),
+        section("Registered settings", "settings", null, settingsFacts(binding, connectionName, context)),
+        section("Revision history", "history", "Every change appends a revision. Revisions are immutable and are never edited or deleted, so this is the full record of what was registered and when. The \u201Cchanges\u201D column is computed here from consecutive revisions.", historyHost),
+        section("Reported deployments for this service and environment", "deployments", observedNote(), deploymentsHost)
+      );
+      revisionHistory(historyHost, binding, controller.signal);
+      asyncSection(
+        deploymentsHost,
+        "Loading deployments\u2026",
+        () => listObservations({ service_id: binding.serviceId, environment_id: binding.environmentId }, null, controller.signal, recentDeployments),
+        (page) => page.items.length === 0 ? emptyBlock("No deployments have been reported here", "Nothing has been reported for this service and environment yet.") : h("div", null, deploymentsTable(page.items, directory), h("p", { class: "section-link" }, h("a", { attrs: { href: buildHash(["deployments"], { service_id: binding.serviceId, environment_id: binding.environmentId }) }, text: page.nextAfter ? "View all reported deployments \u2192" : "Open in Deployments \u2192" }))),
+        controller.signal
+      );
+    }
+    void load();
+    return () => {
+      disposed = true;
+      controller.abort();
+    };
+  }
+  function settingsFacts(binding, connectionName, context) {
+    const { directory } = context;
+    const connection = binding.executionConnectionId ? h("span", null, h("a", { attrs: { href: providersHash() }, text: connectionName ?? binding.executionConnectionId }), connectionName ? h("span", { class: "muted-text", text: ` \xB7 ${binding.executionConnectionId}` }) : null) : h("span", { class: "muted-text", text: "None. No provider connection is attached to this destination." });
+    return facts([
+      ["Service", h("span", null, serviceLink(directory, binding.serviceId), h("span", { class: "muted-text", text: ` \xB7 ${binding.serviceId}` }))],
+      ["Environment", h("span", null, h("a", { attrs: { href: buildHash(["deployments"], { service_id: binding.serviceId, environment_id: binding.environmentId }), title: "Reported deployments to this environment" } }, environmentLabel(directory, binding.environmentId)), h("span", { class: "muted-text", text: ` \xB7 ${binding.environmentId}` }))],
+      ["Destination type", h("code", { text: binding.destinationType })],
+      ["Locator", locatorText(binding.locator)],
+      ["State", h("span", null, statePill2(binding.enabled, "Enabled", "Disabled"), h("span", { class: "muted-text", text: binding.enabled ? " Acceptable for new work. Not checked against the real destination." : " Kept for history. Not acceptable for new work." }))],
+      ["Execution connection", connection],
+      ["Binding ID", identifier(binding.id)],
+      ["Current revision", `${binding.revision}`],
+      ["Created", h("span", null, time(binding.createdAt, { relative: true }), h("span", { class: "muted-text", text: ` by ${binding.createdBy || "unknown"}` }))],
+      ["Last changed", h("span", null, time(binding.updatedAt, { relative: true }), h("span", { class: "muted-text", text: ` by ${binding.updatedBy || "unknown"}` }))]
+    ]);
+  }
+  function revisionHistory(host, binding, signal) {
+    const tbody = h("tbody");
+    const footer = h("div", { class: "list-footer" });
+    let previous = null;
+    let shown = 0;
+    const columns = ["Revision", "Written", "By", "Settings", "State", "Changes"];
+    const fetchPage = async (after) => {
+      footer.replaceChildren(loadingBlock("Loading revisions\u2026"));
+      try {
+        const page = await listBindingRevisions(binding.id, after, signal, revisionPage);
+        if (signal.aborted) return;
+        for (const revision of page.revisions) {
+          const changes = previous === null ? ["created"] : changedFields(previous, revision);
+          tbody.append(
+            h(
+              "tr",
+              { class: "revision-row", attrs: { "data-revision": `${revision.revision}` } },
+              h("th", { attrs: { scope: "row" } }, `${revision.revision}`, revision.revision === binding.revision ? h("span", { class: "kind-tag", text: "current" }) : null),
+              h("td", null, time(revision.createdAt, { relative: true })),
+              h("td", null, revision.createdBy || "\u2014"),
+              h("td", null, h("span", { class: "destination-type", text: revision.destinationType }), locatorText(revision.locator)),
+              h("td", null, statePill2(revision.enabled, "Enabled", "Disabled")),
+              h("td", null, changes.length === 0 ? h("span", { class: "muted-text", text: "No setting changed" }) : h("ul", { class: "plain-list change-list" }, ...changes.map((change) => h("li", { text: change }))))
+            )
+          );
+          previous = revision;
+        }
+        shown += page.revisions.length;
+        footer.replaceChildren(h("span", { class: "muted-text", text: `${shown} revision${shown === 1 ? "" : "s"} shown, oldest first` }));
+        if (page.nextAfterRevision !== null) {
+          const next = page.nextAfterRevision;
+          footer.append(h("button", { class: "button button-secondary", attrs: { type: "button" }, text: "Show more", on: { click: () => void fetchPage(next) } }));
+        }
+      } catch (error) {
+        if (signal.aborted || isAbort(error)) return;
+        footer.replaceChildren(describedErrorBlock(describeError(error), () => void fetchPage(after)));
+      }
+    };
+    mount(
+      host,
+      h(
+        "div",
+        { class: "table-wrap" },
+        h("table", { class: "data-table revisions-table" }, h("caption", { class: "visually-hidden", text: "Immutable revisions of this destination, oldest first" }), h("thead", null, h("tr", null, ...columns.map((column) => h("th", { text: column, attrs: { scope: "col" } })))), tbody)
+      ),
+      footer
+    );
+    void fetchPage(null);
+  }
+
+  // src/pages/destinations/list.ts
+  function renderDestinationList(root, context, query) {
+    const controller = new AbortController();
+    let disposed = false;
+    async function load() {
+      mount(root, loadingBlock("Loading destinations\u2026"));
+      try {
+        const bindings = await listDestinationBindings({}, controller.signal);
+        if (disposed) return;
+        mount(root, pageIntro("Where an administrator has registered that a service's deployments to an environment are expected to go."), registeredBanner("destination"), body(bindings, context, query));
+      } catch (error) {
+        if (disposed || isAbort(error)) return;
+        mount(root, errorBlock(error, () => void load()));
+      }
+    }
+    void load();
+    return () => {
+      disposed = true;
+      controller.abort();
+    };
+  }
+  function body(bindings, context, query) {
+    const { directory } = context;
+    const wrap = h("div", { class: "platform-body" });
+    if (bindings.length === 0) {
+      wrap.append(emptyBlock("No destinations are registered", h("span", null, "Register one for a service and environment in ", h("a", { attrs: { href: "#/delivery" }, text: "Delivery" }), ". Until then, deployment reports for it cannot be compared with a registered destination.")));
+    } else {
+      wrap.append(section("Registered destinations", "bindings", null, bindingsTable(bindings, context, query.get("q")?.trim() ?? "")));
+    }
+    const bound = new Set(bindings.map((binding) => `${binding.serviceId}\0${binding.environmentId}`));
+    const unbound = directory.serviceList().flatMap((service) => service.environmentIds.filter((environmentId) => !bound.has(`${service.id}\0${environmentId}`)).map((environmentId) => ({ serviceId: service.id, environmentId })));
+    wrap.append(
+      section(
+        "Associated environments without a destination",
+        "unbound",
+        "A service is associated with these environments, but no destination is registered for the pair. Associating an environment does not register where it deploys.",
+        unbound.length === 0 ? emptyBlock("Every associated environment has a destination", "Each service and environment pair that is associated has a registered destination, enabled or not.") : h(
+          "div",
+          { class: "table-wrap" },
+          h(
+            "table",
+            { class: "data-table unbound-table" },
+            h("caption", { class: "visually-hidden", text: "Service and environment pairs with no registered destination" }),
+            h("thead", null, h("tr", null, h("th", { text: "Service", attrs: { scope: "col" } }), h("th", { text: "Environment", attrs: { scope: "col" } }))),
+            h("tbody", null, ...unbound.map((pair) => h("tr", null, h("td", null, serviceLink(directory, pair.serviceId)), h("td", null, environmentLabel(directory, pair.environmentId)))))
+          )
+        )
+      )
+    );
+    return wrap;
+  }
+  function searchText(binding, context) {
+    const { directory } = context;
+    return [directory.serviceName(binding.serviceId), directory.environmentName(binding.environmentId), binding.destinationType, ...Object.values(binding.locator)].join(" ").toLowerCase();
+  }
+  function bindingsTable(bindings, context, initial) {
+    const { directory } = context;
+    const sorted = [...bindings].sort((a, b) => directory.serviceName(a.serviceId).localeCompare(directory.serviceName(b.serviceId)) || directory.environmentName(a.environmentId).localeCompare(directory.environmentName(b.environmentId)));
+    const input = h("input", { attrs: { id: "destination-search", type: "search", name: "q", autocomplete: "off", maxlength: "80", placeholder: "Service, environment or locator" } });
+    input.value = initial;
+    const tbody = h("tbody");
+    const count = h("p", { class: "list-count muted-text", attrs: { role: "status", "aria-live": "polite" } });
+    const draw = () => {
+      const needle = input.value.trim().toLowerCase();
+      const rows = sorted.filter((binding) => needle === "" || searchText(binding, context).includes(needle));
+      tbody.replaceChildren(
+        ...rows.map(
+          (binding) => h(
+            "tr",
+            { class: "destination-row", attrs: { "data-binding-id": binding.id } },
+            h("th", { attrs: { scope: "row" } }, h("a", { class: "row-link", attrs: { href: destinationHash(binding.id), "aria-label": `Open destination for ${directory.serviceName(binding.serviceId)} in ${directory.environmentName(binding.environmentId)}` }, text: directory.serviceName(binding.serviceId) })),
+            h("td", null, environmentLabel(directory, binding.environmentId)),
+            h("td", null, h("span", { class: "destination-type", text: binding.destinationType }), locatorText(binding.locator)),
+            h("td", null, statePill2(binding.enabled, "Enabled", "Disabled")),
+            h("td", null, `${binding.revision}`),
+            h("td", null, time(binding.updatedAt, { relative: true }))
+          )
+        )
+      );
+      count.textContent = rows.length === sorted.length ? `${sorted.length} destination${sorted.length === 1 ? "" : "s"}` : `${rows.length} of ${sorted.length} destinations match`;
+      if (rows.length === 0) tbody.append(h("tr", null, h("td", { attrs: { colspan: "6" }, class: "muted-text", text: "No destination matches your search." })));
+    };
+    input.addEventListener("input", () => {
+      replaceHash(destinationsHash(input.value.trim() ? { q: input.value.trim() } : void 0));
+      draw();
+    });
+    draw();
+    const columns = ["Service", "Environment", "Registered destination", "State", "Revision", "Updated"];
+    return h(
+      "div",
+      null,
+      h("label", { class: "field-label", attrs: { for: "destination-search" }, text: "Search destinations" }),
+      h("div", { class: "service-search" }, input),
+      count,
+      h(
+        "div",
+        { class: "table-wrap" },
+        h("table", { class: "data-table destinations-table" }, h("caption", { class: "visually-hidden", text: "Registered destinations" }), h("thead", null, h("tr", null, ...columns.map((column) => h("th", { text: column, attrs: { scope: "col" } })))), tbody)
+      ),
+      h("p", { class: "field-hint", text: "\u201CEnabled\u201D means the registration is acceptable for new work. It does not mean the destination was checked." })
+    );
+  }
+
+  // src/pages/destinations/index.ts
+  function renderDestinations(root, context, route) {
+    const [, bindingId] = route.segments;
+    return bindingId ? renderDestinationDetail(root, context, bindingId) : renderDestinationList(root, context, route.query);
+  }
+
+  // src/pages/machines/status.ts
+  function reportingState(identity) {
+    if (identity.status !== "active") return "disabled";
+    return identity.lastReportedAt ? "reported" : "never_reported";
+  }
+  function reportingStatus(identity) {
+    switch (reportingState(identity)) {
+      case "disabled":
+        return h("span", null, h("span", { class: "pill pill-sentence pill-muted", text: "Disabled" }), identity.lastReportedAt ? h("span", { class: "muted-text" }, " Last reported ", time(identity.lastReportedAt, { relative: true })) : h("span", { class: "muted-text", text: " Never reported" }));
+      case "never_reported":
+        return h("span", null, h("span", { class: "pill pill-sentence pill-pending", text: "Has not reported" }), h("span", { class: "muted-text", text: " No deployment event has been accepted from this identity." }));
+      case "reported":
+        return h("span", null, h("span", { class: "pill pill-sentence pill-active", text: "Has reported" }), h("span", { class: "muted-text" }, " Last report received ", time(identity.lastReportedAt, { relative: true })));
+    }
+  }
+  function credentialState(credential, now = /* @__PURE__ */ new Date()) {
+    if (credential.revokedAt) return "revoked";
+    const expires = Date.parse(credential.expiresAt);
+    if (Number.isFinite(expires) && expires <= now.getTime()) return "expired";
+    return "active";
+  }
+
+  // src/pages/machines/detail.ts
+  function renderMachineDetail(root, context, machineId) {
+    const controller = new AbortController();
+    let disposed = false;
+    const back = h("a", { class: "back-link", attrs: { href: machinesHash() }, text: "\u2190 All machine identities" });
+    async function load() {
+      mount(root, back, loadingBlock("Loading machine identity\u2026"));
+      try {
+        const identity = (await listMachineIdentities(controller.signal)).find((item) => item.id === machineId);
+        if (disposed) return;
+        if (!identity) {
+          mount(root, back, emptyBlock("Machine identity not found", "It does not exist in this organization."));
+          return;
+        }
+        render(identity);
+      } catch (error) {
+        if (disposed || isAbort(error)) return;
+        mount(root, back, errorBlock(error, () => void load()));
+      }
+    }
+    function render(identity) {
+      const grantsHost = h("div", { class: "section-host" });
+      const credentialsHost = h("div", { class: "section-host" });
+      mount(
+        root,
+        back,
+        h("div", { class: "detail-header" }, h("div", null, h("p", { class: "eyebrow", text: "Machine identity" }), h("h2", { text: identity.name }))),
+        registeredBanner("machine"),
+        section("Reporting", "reporting", null, identityFacts(identity)),
+        section("Allowed to report for", "grants", "Grants say what this identity may do. A grant is permission, not a record that anything happened.", grantsHost),
+        section("Credentials", "credentials", "Metadata only. A credential\u2019s secret is shown once, when it is issued, and cannot be retrieved afterwards.", credentialsHost)
+      );
+      asyncSection(
+        grantsHost,
+        "Loading grants\u2026",
+        () => listMachineGrants(identity.id, controller.signal),
+        (grants) => grants.length === 0 ? emptyBlock("No grants", "This identity is not allowed to register releases or report deployments.") : grantsTable(grants, context),
+        controller.signal
+      );
+      asyncSection(
+        credentialsHost,
+        "Loading credentials\u2026",
+        () => listMachineCredentials(identity.id, controller.signal),
+        (credentials) => credentials.length === 0 ? emptyBlock("No credentials issued", "Nothing can authenticate as this identity yet.") : credentialsTable(credentials),
+        controller.signal
+      );
+    }
+    void load();
+    return () => {
+      disposed = true;
+      controller.abort();
+    };
+  }
+  function identityFacts(identity) {
+    return facts([
+      ["Reporting status", reportingStatus(identity)],
+      ["Last reported", h("span", null, time(identity.lastReportedAt, { relative: true }), h("span", { class: "muted-text", text: " Receipt time of the last accepted deployment event." }))],
+      ["Last authenticated", h("span", null, time(identity.lastUsedAt, { relative: true }), h("span", { class: "muted-text", text: " Any successful use of a credential. Not a report." }))],
+      ["State", h("span", { class: `pill ${identity.status === "active" ? "pill-active" : "pill-muted"}`, text: identity.status })],
+      [
+        "Source",
+        identity.source ? h("span", null, identity.source.system, h("span", { class: "muted-text", text: ` \xB7 ${identity.source.instance} ` }), h("a", { attrs: { href: buildHash(["deployments"], { source_system: identity.source.system }) }, text: "Deployments from this system \u2192" })) : h("span", { class: "muted-text", text: "Not registered. It cannot report until a source is registered." })
+      ],
+      ["Identity ID", identifier(identity.id)],
+      ["Created", h("span", null, time(identity.createdAt, { relative: true }), h("span", { class: "muted-text", text: ` by ${identity.createdBy || "unknown"}` }))]
+    ]);
+  }
+  function grantsTable(grants, context) {
+    const { directory } = context;
+    const columns = ["Capability", "Service", "Environment", "Granted", "State"];
+    return h(
+      "div",
+      { class: "table-wrap" },
+      h(
+        "table",
+        { class: "data-table grants-table" },
+        h("caption", { class: "visually-hidden", text: "Grants, including revoked ones" }),
+        h("thead", null, h("tr", null, ...columns.map((column) => h("th", { text: column, attrs: { scope: "col" } })))),
+        h(
+          "tbody",
+          null,
+          ...grants.map(
+            (grant) => h(
+              "tr",
+              { class: "grant-row" },
+              h("td", null, h("span", { text: humanize(grant.capability), attrs: { title: grant.capability } })),
+              h("td", null, serviceLink(directory, grant.serviceId)),
+              h("td", null, grant.environmentId ? environmentLabel(directory, grant.environmentId) : h("span", { class: "muted-text", text: "Not environment-specific" })),
+              h("td", null, time(grant.grantedAt, { relative: true })),
+              h("td", null, grant.revokedAt ? h("span", null, h("span", { class: "pill pill-revoked", text: "Revoked" }), h("span", { class: "muted-text" }, " ", time(grant.revokedAt))) : h("span", { class: "pill pill-active", text: "Active" }))
+            )
+          )
+        )
+      )
+    );
+  }
+  function credentialsTable(credentials) {
+    const columns = ["Credential", "State", "Issued", "Expires", "Last used"];
+    return h(
+      "div",
+      { class: "table-wrap" },
+      h(
+        "table",
+        { class: "data-table credentials-table" },
+        h("caption", { class: "visually-hidden", text: "Credential metadata. Secrets are never shown." }),
+        h("thead", null, h("tr", null, ...columns.map((column) => h("th", { text: column, attrs: { scope: "col" } })))),
+        h(
+          "tbody",
+          null,
+          ...credentials.map((credential) => {
+            const state = credentialState(credential);
+            return h(
+              "tr",
+              { class: "credential-row", attrs: { "data-credential-id": credential.id } },
+              h("th", { attrs: { scope: "row" } }, identifier(credential.id), credential.rotatedFrom ? h("div", { class: "muted-text", text: `Replaced ${credential.rotatedFrom}` }) : null),
+              h("td", null, h("span", { class: `pill ${state === "active" ? "pill-active" : "pill-revoked"}`, text: state })),
+              h("td", null, time(credential.createdAt, { relative: true })),
+              h("td", null, time(credential.expiresAt)),
+              h("td", null, time(credential.lastUsedAt, { relative: true }))
+            );
+          })
+        )
+      )
+    );
+  }
+
+  // src/pages/machines/list.ts
+  function renderMachineList(root) {
+    const controller = new AbortController();
+    let disposed = false;
+    async function load() {
+      mount(root, loadingBlock("Loading machine identities\u2026"));
+      try {
+        const identities = await listMachineIdentities(controller.signal);
+        if (disposed) return;
+        mount(root, pageIntro("Identities your CI/CD systems use to report deployments and register releases. Credentials are issued and revoked outside this view."), registeredBanner("machine"), identities.length === 0 ? empty() : table(identities));
+      } catch (error) {
+        if (disposed || isAbort(error)) return;
+        mount(root, errorBlock(error, () => void load()));
+      }
+    }
+    void load();
+    return () => {
+      disposed = true;
+      controller.abort();
+    };
+  }
+  function empty() {
+    return emptyBlock("No machine identities are registered", "Create one and issue it a credential so a pipeline can report deployments. Deployment reports are rejected without one.");
+  }
+  function table(identities) {
+    const columns = ["Identity", "Source", "Reporting status", "Last authenticated"];
+    return h(
+      "div",
+      { class: "table-wrap" },
+      h(
+        "table",
+        { class: "data-table machines-table" },
+        h("caption", { class: "visually-hidden", text: "Machine identities" }),
+        h("thead", null, h("tr", null, ...columns.map((column) => h("th", { text: column, attrs: { scope: "col" } })))),
+        h(
+          "tbody",
+          null,
+          ...[...identities].sort((a, b) => a.name.localeCompare(b.name)).map(
+            (identity) => h(
+              "tr",
+              { class: "machine-row", attrs: { "data-machine-id": identity.id } },
+              h("th", { attrs: { scope: "row" } }, h("a", { class: "row-link", attrs: { href: machineHash(identity.id) }, text: identity.name }), h("div", { class: "muted-text", text: identity.id })),
+              h("td", null, identity.source ? h("span", null, identity.source.system, h("span", { class: "muted-text", text: ` \xB7 ${identity.source.instance}` })) : h("span", { class: "muted-text", text: "Not registered" })),
+              h("td", null, reportingStatus(identity)),
+              h("td", null, time(identity.lastUsedAt, { relative: true }))
+            )
+          )
+        )
+      )
+    );
+  }
+
+  // src/pages/machines/index.ts
+  function renderMachines(root, context, route) {
+    const [, machineId] = route.segments;
+    return machineId ? renderMachineDetail(root, context, machineId) : renderMachineList(root);
+  }
+
+  // src/pages/providers/index.ts
+  function renderProviders(root, context) {
+    const controller = new AbortController();
+    let disposed = false;
+    async function load() {
+      mount(root, loadingBlock("Loading provider connections\u2026"));
+      try {
+        const connections = await listProviderConnections(controller.signal);
+        if (disposed) return;
+        const bindings = connections.length > 0 ? await bestEffort(() => listDestinationBindings({}, controller.signal)) : null;
+        if (disposed) return;
+        mount(root, pageIntro("External providers an administrator has registered with Launchpad, such as the source-control provider used to verify release commits."), registeredBanner("provider"), connections.length === 0 ? empty2() : list(connections, bindings, context));
+      } catch (error) {
+        if (disposed || isAbort(error)) return;
+        mount(root, errorBlock(error, () => void load()));
+      }
+    }
+    void load();
+    return () => {
+      disposed = true;
+      controller.abort();
+    };
+  }
+  function empty2() {
+    return emptyBlock("No provider connections are registered", "Without one, features that need a provider (for example verifying source commits at release registration) are not available.");
+  }
+  function list(connections, bindings, context) {
+    return h("ul", { class: "provider-list plain-list" }, ...[...connections].sort((a, b) => a.name.localeCompare(b.name)).map((connection) => h("li", null, card(connection, bindings, context))));
+  }
+  function configurationStatus(connection) {
+    const slots = connection.credentialSlots.length;
+    return h(
+      "ul",
+      { class: "plain-list status-list" },
+      h("li", { text: connection.enabled ? "Enabled: Launchpad may use it for the capabilities below." : "Disabled: kept for reference and not used." }),
+      h("li", { text: slots === 0 ? "No credential references are registered." : `${slots} credential reference${slots === 1 ? "" : "s"} registered. Launchpad has not read or tested ${slots === 1 ? "it" : "them"} here.` }),
+      h("li", { text: "Settings passed validation when they were saved. That is a check of form, not of connectivity or permissions." })
+    );
+  }
+  function card(connection, bindings, context) {
+    const configuration = Object.entries(connection.configuration).sort(([a], [b]) => a.localeCompare(b));
+    const used = bindings?.filter((binding) => binding.executionConnectionId === connection.id) ?? [];
+    return h(
+      "article",
+      { class: "artifact-card provider-card", attrs: { "aria-labelledby": `provider-${connection.id}`, "data-provider-id": connection.id } },
+      h("div", { class: "artifact-card-header" }, h("h3", { class: "artifact-card-title", text: connection.name, attrs: { id: `provider-${connection.id}` } }), statePill2(connection.enabled, "Enabled", "Disabled")),
+      h(
+        "dl",
+        { class: "facts" },
+        h("dt", { text: "Provider type" }),
+        h("dd", null, h("code", { text: connection.providerType })),
+        h("dt", { text: "Connection ID" }),
+        h("dd", null, identifier(connection.id)),
+        h("dt", { text: "Configuration status" }),
+        h("dd", null, configurationStatus(connection)),
+        h("dt", { text: "Capabilities" }),
+        h("dd", null, connection.capabilities.length === 0 ? h("span", { class: "muted-text", text: "None" }) : h("span", { class: "tag-row" }, ...connection.capabilities.map((capability) => h("span", { class: "artifact-type-tag", text: humanize(capability), attrs: { title: capability } }))), h("p", { class: "field-hint", text: "What this kind of provider can do. It is not a statement that it is working." })),
+        h("dt", { text: "Settings" }),
+        h("dd", null, configuration.length === 0 ? h("span", { class: "muted-text", text: "None" }) : h("ul", { class: "plain-list" }, ...configuration.map(([key, value]) => h("li", null, h("span", { class: "muted-text", text: `${key} ` }), h("code", { class: "locator-value", text: value }))))),
+        h("dt", { text: "Credential references" }),
+        h("dd", null, connection.credentialSlots.length === 0 ? h("span", { class: "muted-text", text: "None" }) : h("ul", { class: "plain-list" }, ...connection.credentialSlots.map((slot) => h("li", null, h("code", { text: slot.slot }), h("span", { class: "muted-text", text: ` ${slot.referenceKind} reference configured (not shown)` })))), h("p", { class: "field-hint", text: "Only the slot and kind are shown. Launchpad never returns secret values, and does not display where they are read from." })),
+        h("dt", { text: "Used by destinations" }),
+        h("dd", null, usedBy(used, bindings === null, context)),
+        h("dt", { text: "Last changed" }),
+        h("dd", null, time(connection.updatedAt, { relative: true }), h("span", { class: "muted-text", text: ` by ${connection.updatedBy || "unknown"}` }))
+      )
+    );
+  }
+  function usedBy(used, unknown, context) {
+    if (unknown) return h("span", { class: "muted-text", text: "Could not be loaded." });
+    if (used.length === 0) return h("span", { class: "muted-text", text: "No destination references this connection." });
+    return h("ul", { class: "plain-list" }, ...used.map((binding) => h("li", null, h("a", { attrs: { href: destinationHash(binding.id) }, text: `${context.directory.serviceName(binding.serviceId)} \xB7 ${context.directory.environmentName(binding.environmentId)}` }))));
+  }
+
+  // src/pages/destinations/service-section.ts
+  function serviceDestinations(service, bindings, directory) {
+    const byEnvironment = new Map(bindings.filter((binding) => binding.serviceId === service.id).map((binding) => [binding.environmentId, binding]));
+    const environmentIds = [.../* @__PURE__ */ new Set([...service.environmentIds, ...byEnvironment.keys()])];
+    if (environmentIds.length === 0) return emptyBlock("No environments are associated with this service", "Associate an environment in Delivery before registering a destination for it.");
+    const columns = ["Environment", "Registered destination", "State"];
+    return h(
+      "div",
+      { class: "table-wrap" },
+      h(
+        "table",
+        { class: "data-table service-destinations-table" },
+        h("caption", { class: "visually-hidden", text: "Associated environments and their registered destinations" }),
+        h("thead", null, h("tr", null, ...columns.map((column) => h("th", { text: column, attrs: { scope: "col" } })))),
+        h(
+          "tbody",
+          null,
+          ...environmentIds.map((environmentId) => {
+            const binding = byEnvironment.get(environmentId);
+            return h(
+              "tr",
+              { class: "service-destination-row", attrs: { "data-environment-id": environmentId } },
+              h("th", { attrs: { scope: "row" } }, environmentLabel(directory, environmentId), service.environmentIds.includes(environmentId) ? null : h("div", { class: "muted-text", text: "No longer associated" })),
+              h(
+                "td",
+                null,
+                binding ? h("span", null, h("a", { class: "row-link", attrs: { href: destinationHash(binding.id) }, text: binding.destinationType }), " ", locatorText(binding.locator)) : h("span", { class: "muted-text", text: "No destination registered" })
+              ),
+              h("td", null, binding ? statePill2(binding.enabled, "Enabled", "Disabled") : h("span", { class: "muted-text", text: "\u2014" }))
+            );
+          })
+        )
+      )
+    );
+  }
+
+  // src/pages/services/detail.ts
+  var recentDeployments2 = 5;
   function renderServiceDetail(root, context, serviceId) {
     const controller = new AbortController();
     let disposed = false;
@@ -2646,7 +3389,7 @@
         }
         render(service);
       } catch (error) {
-        if (disposed || isAbort2(error)) return;
+        if (disposed || isAbort(error)) return;
         mount(root, back, errorBlock(error, () => void load()));
       }
     }
@@ -2654,6 +3397,7 @@
       const { directory, role } = context;
       const releasesHost = h("div", { class: "section-host" });
       const deploymentsHost = h("div", { class: "section-host" });
+      const destinationsHost = h("div", { class: "section-host" });
       mount(
         root,
         back,
@@ -2666,6 +3410,7 @@
           releasesHost
         ),
         section("Recent reported deployments", "deployments", observedNote(), deploymentsHost),
+        role === "admin" ? section("Registered destinations", "destinations", "Where an administrator registered that this service's deployments to each environment are expected to go. This is registered configuration: Launchpad has not inspected the infrastructure it names.", destinationsHost) : null,
         role === "admin" ? adminNote() : null
       );
       asyncSection(
@@ -2678,10 +3423,13 @@
       asyncSection(
         deploymentsHost,
         "Loading deployments\u2026",
-        () => listObservations({ service_id: service.id }, null, controller.signal, recentDeployments),
+        () => listObservations({ service_id: service.id }, null, controller.signal, recentDeployments2),
         (page) => page.items.length === 0 ? emptyBlock("No deployments have been reported for this service", "Nothing has been reported by a CI/CD system for it yet.") : h("div", null, deploymentsTable(page.items, directory), h("p", { class: "section-link" }, h("a", { attrs: { href: buildHash(["deployments"], { service_id: service.id }) }, text: page.nextAfter ? "View all reported deployments for this service \u2192" : "Open in Deployments \u2192" }))),
         controller.signal
       );
+      if (role === "admin") {
+        asyncSection(destinationsHost, "Loading destinations\u2026", () => listDestinationBindings({ service_id: service.id }, controller.signal), (bindings) => serviceDestinations(service, bindings, directory), controller.signal);
+      }
     }
     void load();
     return () => {
@@ -2705,12 +3453,12 @@
   function environmentList(service, context) {
     const { directory } = context;
     if (service.environmentIds.length === 0) return h("span", { class: "muted-text", text: "None attached" });
-    const list = h("ul", { class: "plain-list environment-list" });
+    const list2 = h("ul", { class: "plain-list environment-list" });
     for (const id of service.environmentIds) {
       const known = directory.hasEnvironmentName(id);
-      list.append(h("li", null, h("a", { attrs: { href: buildHash(["deployments"], { service_id: service.id, environment_id: id }), title: "Reported deployments to this environment" }, text: known ? directory.environmentName(id) : id }), known ? h("span", { class: "muted-text", text: ` \xB7 ${id}` }) : null));
+      list2.append(h("li", null, h("a", { attrs: { href: buildHash(["deployments"], { service_id: service.id, environment_id: id }), title: "Reported deployments to this environment" }, text: known ? directory.environmentName(id) : id }), known ? h("span", { class: "muted-text", text: ` \xB7 ${id}` }) : null));
     }
-    return h("div", null, list, directory.environmentNamesAvailable ? null : h("p", { class: "field-hint", text: "Environment names are visible to administrators; IDs are shown." }));
+    return h("div", null, list2, directory.environmentNamesAvailable ? null : h("p", { class: "field-hint", text: "Environment names could not be loaded; IDs are shown." }));
   }
   function adminNote() {
     return h(
@@ -2739,7 +3487,7 @@
         }
         mount(root, intro(), searchAndTable(services, context, query.get("q")?.trim() ?? ""));
       } catch (error) {
-        if (disposed || isAbort2(error)) return;
+        if (disposed || isAbort(error)) return;
         mount(root, errorBlock(error, () => void load()));
       }
     }
@@ -2767,7 +3515,7 @@
     const tbody = h("tbody");
     const rowFor2 = (service) => {
       const teamKnown = directory.hasTeamName(service.owningTeamId);
-      const environmentCell = role === "admin" && directory.environmentNamesAvailable ? service.environmentIds.map((id) => directory.environmentName(id)).join(", ") || "None" : `${service.environmentIds.length} environment${service.environmentIds.length === 1 ? "" : "s"}`;
+      const environmentCell = directory.environmentNamesAvailable ? service.environmentIds.map((id) => directory.environmentName(id)).join(", ") || "None" : `${service.environmentIds.length} environment${service.environmentIds.length === 1 ? "" : "s"}`;
       return h(
         "tr",
         { class: "service-row", attrs: { "data-service-id": service.id } },
@@ -2811,7 +3559,7 @@
           tbody
         )
       ),
-      role === "member" ? h("p", { class: "field-hint", text: "Environment and project names are visible to administrators; this view shows counts or IDs where a name is not available to you." }) : null
+      role === "member" ? h("p", { class: "field-hint", text: "Project names are visible to administrators, and team names to the teams you belong to; this view shows IDs where a name is not available to you." }) : null
     );
   }
 
@@ -2838,7 +3586,7 @@
         }
         render(service, release);
       } catch (error) {
-        if (disposed || isAbort2(error)) return;
+        if (disposed || isAbort(error)) return;
         if (error instanceof ApiError && error.status === 404) {
           mount(root, back, emptyBlock("Release not found", "The service does not exist, or you do not have access to it."));
           return;
@@ -2910,6 +3658,8 @@
   // src/app.ts
   var legacyPages = /* @__PURE__ */ new Set(["overview", "catalog", "delivery", "organization"]);
   var sharedPages = /* @__PURE__ */ new Set(["deployments", "services"]);
+  var adminPages = /* @__PURE__ */ new Set(["destinations", "providers", "machines"]);
+  var defaultBrandContext = "Platform";
   function element(id) {
     const found = document.getElementById(id);
     if (!found) throw new Error(`Missing #${id} in index.html`);
@@ -2928,23 +3678,28 @@
         stopCurrent = stop;
       });
     };
+    const onRetry = () => onSessionChanged(new CustomEvent("launchpad:session-changed"));
     document.addEventListener("launchpad:session-changed", onSessionChanged);
+    element("problem-retry").addEventListener("click", onRetry);
     stopCurrent = await boot();
     return () => {
       document.removeEventListener("launchpad:session-changed", onSessionChanged);
+      element("problem-retry").removeEventListener("click", onRetry);
       stopCurrent();
     };
   }
   async function boot(successNotice) {
     showView(null);
     element("account-actions").hidden = true;
+    element("role-badge").hidden = true;
+    brandContext().textContent = defaultBrandContext;
     showNotice("Checking your sign-in\u2026");
     let session;
     try {
       session = await detectSession();
     } catch (error) {
-      const described = describeError(error);
-      showNotice(`${described.title}. ${described.detail}`, "error");
+      showNotice("");
+      showProblem(describeError(error), true);
       return noop;
     }
     showNotice(successNotice ?? "", successNotice ? "success" : "");
@@ -2953,11 +3708,27 @@
       return noop;
     }
     element("account-actions").hidden = false;
-    if (session.kind === "unlinked") {
+    if (session.kind === "no_membership") {
       show("access-view");
       return noop;
     }
+    if (session.kind === "denied") {
+      showProblem({ kind: "forbidden", title: "Access to this organization is denied", detail: "Your sign-in is valid, but Launchpad refused access for this account. Ask an organization administrator." }, false);
+      return noop;
+    }
     return enter(session);
+  }
+  function brandContext() {
+    const found = document.querySelector(".brand-context");
+    if (!found) throw new Error("Missing .brand-context in index.html");
+    return found;
+  }
+  function showProblem(problem, retryable) {
+    element("problem-title").textContent = problem.title;
+    element("problem-detail").textContent = problem.detail;
+    element("problem-retry").hidden = !retryable;
+    show("problem-view");
+    element("problem-title").focus();
   }
   var noop = () => void 0;
   async function enter(session) {
@@ -2965,9 +3736,10 @@
     const badge = element("role-badge");
     badge.hidden = false;
     badge.textContent = role === "admin" ? "Administrator" : "Member";
-    badge.title = "Inferred from which API calls Launchpad allows you to make. The server enforces access on every request.";
-    for (const button of document.querySelectorAll("[data-legacy-page]")) button.hidden = role !== "admin";
-    const directoryPromise = loadDirectory(role, session.services);
+    badge.title = "Your organization role, as reported by Launchpad. The server still enforces access on every request.";
+    brandContext().textContent = session.me.organization.name;
+    for (const button of document.querySelectorAll("[data-legacy-page], [data-admin-page]")) button.hidden = role !== "admin";
+    const directoryPromise = loadDirectory(role, session.services, session.environments);
     if (role === "admin") {
       await loadAdminView();
     } else {
@@ -2977,6 +3749,9 @@
     const directory = await directoryPromise;
     const deploymentsHost = element("deployments-root");
     const servicesHost = element("services-root");
+    const destinationsHost = element("destinations-root");
+    const providersHost = element("providers-root");
+    const machinesHost = element("machines-root");
     let dispose = () => void 0;
     let suppressNavigationEvent = false;
     const navigate = (hash) => {
@@ -2988,7 +3763,7 @@
       dispose = () => void 0;
       const requested = parseHash(window.location.hash);
       let page = requested.segments[0] ?? (role === "admin" ? "overview" : "deployments");
-      if (!sharedPages.has(page) && !(role === "admin" && legacyPages.has(page))) page = role === "admin" ? "overview" : "deployments";
+      if (!sharedPages.has(page) && !(role === "admin" && (legacyPages.has(page) || adminPages.has(page)))) page = role === "admin" ? "overview" : "deployments";
       suppressNavigationEvent = true;
       try {
         showConsolePage(page);
@@ -3000,6 +3775,12 @@
         dispose = renderDeployments(deploymentsHost, { directory, role, navigate }, deploymentsRoute);
       } else if (page === "services") {
         dispose = renderServices2(servicesHost, { directory, role, navigate }, requested);
+      } else if (page === "destinations") {
+        dispose = renderDestinations(destinationsHost, { directory, role, navigate }, requested);
+      } else if (page === "providers") {
+        dispose = renderProviders(providersHost, { directory, role, navigate });
+      } else if (page === "machines") {
+        dispose = renderMachines(machinesHost, { directory, role, navigate }, requested);
       }
     }
     const onPage = (event) => {

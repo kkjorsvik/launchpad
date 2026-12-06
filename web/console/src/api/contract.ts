@@ -377,16 +377,258 @@ export function parseRegisteredReleases(value: unknown): RegisteredRelease[] {
   });
 }
 
-export interface EnvironmentSummary {
+// ---- console context (GET /v1/me, GET /v1/environment-metadata) -------------------
+
+export interface CurrentUser {
+  userId: string;
+  organization: { id: string; slug: string; name: string };
+  /** Authoritative organization role. A navigation hint only: the server authorizes every request. */
+  role: "admin" | "member";
+}
+
+export function parseMe(value: unknown): CurrentUser {
+  const m = rec(value, "me");
+  const organization = rec(m.organization, "me.organization");
+  const role = str(m.organization_role, "me.organization_role");
+  // Fail closed: a role this console does not know must not be treated as either known role.
+  if (role !== "admin" && role !== "member") throw new ContractError("me.organization_role", 'one of "admin" or "member"');
+  return {
+    userId: str(m.user_id, "me.user_id"),
+    organization: { id: str(organization.id, "me.organization.id"), slug: str(organization.slug, "me.organization.slug"), name: str(organization.name, "me.organization.name") },
+    role,
+  };
+}
+
+/** Display metadata only: no approval policy, grants, destinations or credentials. */
+export interface EnvironmentLabel {
   id: string;
   slug: string;
   name: string;
-  approvalPolicy: string;
 }
 
-export function parseEnvironments(value: unknown): EnvironmentSummary[] {
-  return arr(value, "environments").map((item, i) => {
-    const e = rec(item, `environments[${i}]`);
-    return { id: str(e.id, `environments[${i}].id`), slug: str(e.slug, `environments[${i}].slug`), name: str(e.name, `environments[${i}].name`), approvalPolicy: str(e.approval_policy, `environments[${i}].approval_policy`) };
+export function parseEnvironmentMetadata(value: unknown): EnvironmentLabel[] {
+  return arr(value, "environment-metadata").map((item, i) => {
+    const e = rec(item, `environment-metadata[${i}]`);
+    return { id: str(e.id, `environment-metadata[${i}].id`), slug: str(e.slug, `environment-metadata[${i}].slug`), name: str(e.name, `environment-metadata[${i}].name`) };
+  });
+}
+
+// ---- destination bindings (administrator-only) -----------------------------------
+
+export interface DestinationSettings {
+  destinationType: string;
+  /** Identity of the registered target, e.g. account/region/cluster/service. Never a credential. */
+  locator: Record<string, string>;
+  executionConnectionId: string | null;
+  enabled: boolean;
+}
+
+export interface DestinationBinding extends DestinationSettings {
+  id: string;
+  serviceId: string;
+  environmentId: string;
+  revision: number;
+  createdBy: string;
+  createdAt: string;
+  updatedBy: string;
+  updatedAt: string;
+}
+
+export interface BindingRevision extends DestinationSettings {
+  bindingId: string;
+  revision: number;
+  createdBy: string;
+  createdAt: string;
+}
+
+function parseLocator(value: unknown, path: string): Record<string, string> {
+  const locator = value === undefined || value === null ? {} : rec(value, path);
+  const out: Record<string, string> = {};
+  for (const [key, item] of Object.entries(locator)) {
+    // Locators are open: a future destination type may add keys. Scalars are shown as text; anything nested is not a locator.
+    if (typeof item === "string") out[key] = item;
+    else if (typeof item === "number" || typeof item === "boolean") out[key] = String(item);
+    else throw new ContractError(`${path}.${key}`, "a string");
+  }
+  return out;
+}
+
+function parseSettings(r: Rec, path: string): DestinationSettings {
+  const connection = optStr(r.execution_connection_id, `${path}.execution_connection_id`);
+  return {
+    destinationType: str(r.destination_type, `${path}.destination_type`),
+    locator: parseLocator(r.locator, `${path}.locator`),
+    executionConnectionId: connection ? connection : null,
+    enabled: bool(r.enabled, `${path}.enabled`),
+  };
+}
+
+export function parseDestinationBinding(value: unknown, path = "destination-binding"): DestinationBinding {
+  const r = rec(value, path);
+  return {
+    ...parseSettings(r, path),
+    id: str(r.id, `${path}.id`),
+    serviceId: str(r.service_id, `${path}.service_id`),
+    environmentId: str(r.environment_id, `${path}.environment_id`),
+    revision: num(r.revision, `${path}.revision`),
+    createdBy: optStr(r.created_by, `${path}.created_by`) ?? "",
+    createdAt: str(r.created_at, `${path}.created_at`),
+    updatedBy: optStr(r.updated_by, `${path}.updated_by`) ?? "",
+    updatedAt: str(r.updated_at, `${path}.updated_at`),
+  };
+}
+
+export function parseDestinationBindings(value: unknown): DestinationBinding[] {
+  return arr(value, "destination-bindings").map((item, i) => parseDestinationBinding(item, `destination-bindings[${i}]`));
+}
+
+export function parseBindingRevision(value: unknown, path: string): BindingRevision {
+  const r = rec(value, path);
+  return { ...parseSettings(r, path), bindingId: str(r.binding_id, `${path}.binding_id`), revision: num(r.revision, `${path}.revision`), createdBy: optStr(r.created_by, `${path}.created_by`) ?? "", createdAt: str(r.created_at, `${path}.created_at`) };
+}
+
+export interface RevisionPage {
+  revisions: BindingRevision[];
+  /** Last revision of this page when more exist, else null. */
+  nextAfterRevision: number | null;
+}
+
+export function parseRevisionPage(value: unknown): RevisionPage {
+  const p = rec(value, "revisions-page");
+  const next = p.next_after_revision;
+  if (next !== null && next !== undefined && (typeof next !== "number" || !Number.isFinite(next))) throw new ContractError("revisions-page.next_after_revision", "a number or null");
+  return { revisions: arr(p.revisions, "revisions-page.revisions").map((item, i) => parseBindingRevision(item, `revisions[${i}]`)), nextAfterRevision: typeof next === "number" ? next : null };
+}
+
+// ---- provider connections (administrator-only) -----------------------------------
+
+/**
+ * A registered provider connection. Credential references are deliberately
+ * reduced to *which slots are configured and what kind of reference each is*:
+ * the reference text (a file path or environment-variable name) is operational
+ * detail the console has no need to show, and secret material is never in this API.
+ */
+export interface ProviderConnection {
+  id: string;
+  name: string;
+  providerType: string;
+  enabled: boolean;
+  capabilities: string[];
+  configuration: Record<string, string>;
+  credentialSlots: { slot: string; referenceKind: string }[];
+  createdBy: string;
+  createdAt: string;
+  updatedBy: string;
+  updatedAt: string;
+}
+
+function referenceKind(reference: string): string {
+  const colon = reference.indexOf(":");
+  return colon > 0 ? reference.slice(0, colon) : "unknown";
+}
+
+export function parseProviderConnections(value: unknown): ProviderConnection[] {
+  return arr(value, "provider-connections").map((item, i) => {
+    const path = `provider-connections[${i}]`;
+    const r = rec(item, path);
+    const configuration: Record<string, string> = {};
+    for (const [key, v] of Object.entries(r.configuration === undefined || r.configuration === null ? {} : rec(r.configuration, `${path}.configuration`))) configuration[key] = str(v, `${path}.configuration.${key}`);
+    const references = r.credential_references === undefined || r.credential_references === null ? {} : rec(r.credential_references, `${path}.credential_references`);
+    return {
+      id: str(r.id, `${path}.id`),
+      name: str(r.name, `${path}.name`),
+      providerType: str(r.provider_type, `${path}.provider_type`),
+      enabled: bool(r.enabled, `${path}.enabled`),
+      capabilities: strList(optArr(r.capabilities, `${path}.capabilities`), `${path}.capabilities`),
+      configuration,
+      credentialSlots: Object.keys(references)
+        .sort()
+        .map((slot) => ({ slot, referenceKind: referenceKind(str(references[slot], `${path}.credential_references.${slot}`)) })),
+      createdBy: optStr(r.created_by, `${path}.created_by`) ?? "",
+      createdAt: str(r.created_at, `${path}.created_at`),
+      updatedBy: optStr(r.updated_by, `${path}.updated_by`) ?? "",
+      updatedAt: str(r.updated_at, `${path}.updated_at`),
+    };
+  });
+}
+
+// ---- machine identities (administrator-only) -------------------------------------
+
+export interface MachineIdentity {
+  id: string;
+  name: string;
+  status: string;
+  source: { system: string; instance: string } | null;
+  createdBy: string;
+  createdAt: string;
+  /** Last successful authentication with any credential. Not a report. */
+  lastUsedAt: string | null;
+  /** Receipt time of the last accepted observation event. Null until the identity has reported. */
+  lastReportedAt: string | null;
+}
+
+export function parseMachineIdentity(value: unknown, path = "machine-identity"): MachineIdentity {
+  const r = rec(value, path);
+  const source = r.source === undefined || r.source === null ? null : rec(r.source, `${path}.source`);
+  return {
+    id: str(r.id, `${path}.id`),
+    name: str(r.name, `${path}.name`),
+    status: str(r.status, `${path}.status`),
+    source: source ? { system: str(source.system, `${path}.source.system`), instance: str(source.instance, `${path}.source.instance`) } : null,
+    createdBy: optStr(r.created_by, `${path}.created_by`) ?? "",
+    createdAt: str(r.created_at, `${path}.created_at`),
+    lastUsedAt: optStr(r.last_used_at, `${path}.last_used_at`) ?? null,
+    lastReportedAt: optStr(r.last_reported_at, `${path}.last_reported_at`) ?? null,
+  };
+}
+
+export function parseMachineIdentities(value: unknown): MachineIdentity[] {
+  return arr(value, "machine-identities").map((item, i) => parseMachineIdentity(item, `machine-identities[${i}]`));
+}
+
+export interface MachineGrant {
+  id: string;
+  capability: string;
+  serviceId: string;
+  environmentId: string | null;
+  grantedAt: string;
+  revokedAt: string | null;
+}
+
+export function parseMachineGrants(value: unknown): MachineGrant[] {
+  return arr(value, "machine-grants").map((item, i) => {
+    const path = `machine-grants[${i}]`;
+    const r = rec(item, path);
+    return { id: str(r.id, `${path}.id`), capability: str(r.capability, `${path}.capability`), serviceId: str(r.service_id, `${path}.service_id`), environmentId: optStr(r.environment_id, `${path}.environment_id`) ?? null, grantedAt: str(r.granted_at, `${path}.granted_at`), revokedAt: optStr(r.revoked_at, `${path}.revoked_at`) ?? null };
+  });
+}
+
+/**
+ * Credential *metadata*. The parser copies only the listed fields, so even if a
+ * response were ever to carry a `secret` or verifier it could not reach the page.
+ */
+export interface MachineCredential {
+  id: string;
+  grantIds: string[];
+  createdAt: string;
+  expiresAt: string;
+  lastUsedAt: string | null;
+  revokedAt: string | null;
+  rotatedFrom: string | null;
+}
+
+export function parseMachineCredentials(value: unknown): MachineCredential[] {
+  return arr(value, "machine-credentials").map((item, i) => {
+    const path = `machine-credentials[${i}]`;
+    const r = rec(item, path);
+    return {
+      id: str(r.id, `${path}.id`),
+      grantIds: strList(optArr(r.grant_ids, `${path}.grant_ids`), `${path}.grant_ids`),
+      createdAt: str(r.created_at, `${path}.created_at`),
+      expiresAt: str(r.expires_at, `${path}.expires_at`),
+      lastUsedAt: optStr(r.last_used_at, `${path}.last_used_at`) ?? null,
+      revokedAt: optStr(r.revoked_at, `${path}.revoked_at`) ?? null,
+      rotatedFrom: optStr(r.rotated_from, `${path}.rotated_from`) ?? null,
+    };
   });
 }

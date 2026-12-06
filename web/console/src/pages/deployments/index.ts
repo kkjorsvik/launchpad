@@ -15,6 +15,6 @@ export interface DeploymentsContext {
  */
 export function renderDeployments(root: HTMLElement, context: DeploymentsContext, route: Route): () => void {
   const id = route.segments[1];
-  if (id) return renderDeploymentDetail(root, { directory: context.directory }, id);
+  if (id) return renderDeploymentDetail(root, { directory: context.directory, role: context.role }, id);
   return renderDeploymentList(root, context, route.query);
 }

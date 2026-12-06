@@ -11,7 +11,25 @@
 // The server must already hold at least one reported deployment; see
 // docs/web-console.md ("Verifying against a live control plane").
 import { describe, expect, it } from "vitest";
-import { parseEnvironments, parseObservationEvent, parseObservationRun, parsePage, parseProjects, parseRegisteredReleases, parseServices, parseTeams } from "../src/api/contract";
+import {
+  parseDestinationBinding,
+  parseDestinationBindings,
+  parseEnvironmentMetadata,
+  parseMachineCredentials,
+  parseMachineGrants,
+  parseMachineIdentities,
+  parseMe,
+  parseObservationEvent,
+  parseObservationRun,
+  parsePage,
+  parseProjects,
+  parseProviderConnections,
+  parseRegisteredReleases,
+  parseRevisionPage,
+  parseServices,
+  parseTeams,
+} from "../src/api/contract";
+import { changedFields } from "../src/pages/destinations/history";
 
 const env = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env ?? {};
 const base = env.LAUNCHPAD_CONTRACT_URL;
@@ -26,7 +44,8 @@ async function get(path: string): Promise<unknown> {
 describe.skipIf(!base || !token)("live control plane contract", () => {
   it("parses real service and environment lists", async () => {
     expect(parseServices(await get("/v1/services")).length).toBeGreaterThan(0);
-    expect(parseEnvironments(await get("/v1/environments")).length).toBeGreaterThan(0);
+    expect(parseEnvironmentMetadata(await get("/v1/environment-metadata")).length).toBeGreaterThan(0);
+    expect(parseMe(await get("/v1/me")).role).toBe("admin");
   });
 
   it("parses every real observation, its detail view, and its events", async () => {
@@ -97,5 +116,48 @@ describe.skipIf(!base || !token)("live control plane contract", () => {
       expect(filtered.items.some((item) => item.id === run.id)).toBe(true);
     }
     expect(linked).toBeGreaterThan(0);
+  });
+
+  it("parses the real destination bindings, their immutable revision history, and the history's changes", async () => {
+    const bindings = parseDestinationBindings(await get("/v1/destination-bindings"));
+    expect(bindings.length).toBeGreaterThan(1);
+    const services = new Set(parseServices(await get("/v1/services")).map((service) => service.id));
+    for (const binding of bindings) {
+      expect(services.has(binding.serviceId)).toBe(true);
+      expect(parseDestinationBinding(await get(`/v1/destination-bindings/${binding.id}`)).revision).toBe(binding.revision);
+      const page = parseRevisionPage(await get(`/v1/destination-bindings/${binding.id}/revisions`));
+      expect(page.revisions.map((r) => r.revision)).toEqual(Array.from({ length: binding.revision }, (_, i) => i + 1));
+      expect(page.revisions.at(-1)!.enabled).toBe(binding.enabled);
+    }
+    const revised = bindings.find((binding) => binding.revision === 3)!;
+    expect(revised.enabled).toBe(false);
+    const history = parseRevisionPage(await get(`/v1/destination-bindings/${revised.id}/revisions`)).revisions;
+    expect(changedFields(history[0]!, history[1]!)).toEqual(["service: catalog → catalog-v2"]);
+    expect(changedFields(history[1]!, history[2]!)).toEqual(["disabled"]);
+    const paged = parseRevisionPage(await get(`/v1/destination-bindings/${revised.id}/revisions?limit=2`));
+    expect(paged.revisions).toHaveLength(2);
+    expect(paged.nextAfterRevision).toBe(2);
+    expect(parseRevisionPage(await get(`/v1/destination-bindings/${revised.id}/revisions?limit=2&after_revision=2`)).revisions.map((r) => r.revision)).toEqual([3]);
+  });
+
+  it("parses real provider connections and keeps credential reference text out of the parsed result", async () => {
+    const connections = parseProviderConnections(await get("/v1/provider-connections"));
+    expect(connections.length).toBeGreaterThan(0);
+    expect(connections[0]!.credentialSlots).toEqual([{ slot: "private_key", referenceKind: "file" }]);
+    expect(JSON.stringify(connections)).not.toContain("github-app.pem");
+    expect(connections[0]!.capabilities).toContain("source-verification");
+  });
+
+  it("parses real machine identities, grants and credential metadata without any secret", async () => {
+    const identities = parseMachineIdentities(await get("/v1/machine-identities"));
+    const reporter = identities.find((identity) => identity.lastReportedAt !== null)!;
+    expect(reporter.source).toEqual({ system: "github-actions", instance: "github.com" });
+    const grants = parseMachineGrants(await get(`/v1/machine-identities/${reporter.id}/grants`));
+    expect(grants.some((grant) => grant.capability === "deployment.observation.report")).toBe(true);
+    const raw = await get(`/v1/machine-identities/${reporter.id}/credentials`);
+    const credentials = parseMachineCredentials(raw);
+    expect(credentials.length).toBeGreaterThan(0);
+    expect(JSON.stringify(raw)).not.toContain("lpm1_");
+    expect(JSON.stringify(credentials)).not.toContain("lpm1_");
   });
 });

@@ -136,7 +136,7 @@ function resultsTable(tbody: HTMLTableSectionElement): HTMLElement {
 function rowFor(run: ObservationRun, context: ListContext): HTMLElement {
   const { directory } = context;
   const environmentId = run.derived.environmentId;
-  const environmentCell = h("td", null, h("span", { text: directory.environmentName(environmentId), attrs: { title: directory.hasEnvironmentName(environmentId) ? environmentId : "Environment names are visible to administrators; showing the ID" } }));
+  const environmentCell = h("td", null, h("span", { text: directory.environmentName(environmentId), attrs: { title: directory.hasEnvironmentName(environmentId) ? environmentId : "Not in the environments you can see; showing the ID" } }));
   const attempt = run.reported.run.attempt && run.reported.run.attempt > 1 ? ` · attempt ${run.reported.run.attempt}` : "";
   return h(
     "tr",
@@ -165,7 +165,7 @@ function filterForm(context: ListContext, filters: ObservationFilters): HTMLForm
 
   const fields = {
     service_id: select("Service", "service_id", serviceOptions, filters.service_id),
-    environment_id: select("Environment", "environment_id", environmentOptions, filters.environment_id, directory.environmentNamesAvailable ? undefined : "Environment names are visible to administrators; IDs are shown."),
+    environment_id: select("Environment", "environment_id", environmentOptions, filters.environment_id, directory.environmentNamesAvailable ? undefined : "Environment names could not be loaded; IDs are shown."),
     state: select("Reported outcome", "state", [["", "Any outcome"], ...observationStates.map((s): [string, string] => [s, stateLabel(s)])], filters.state),
     kind: select("Kind", "kind", [["", "Deploy or rollback"], ["deploy", "Deploy"], ["rollback", "Rollback"]], filters.kind),
     stale: select("Staleness", "stale", [["", "Any"], ["true", "Stale only"], ["false", "Not stale"]], filters.stale),
