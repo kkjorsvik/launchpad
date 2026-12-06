@@ -141,7 +141,29 @@ func TestObservationHTTPReportingAndReads(t *testing.T) {
 	if err := s.SetTeamMembership(ctx, f.admin.ID, org, f.team.ID, f.requester.ID, domain.TeamDeveloper, domain.MembershipActive); err != nil {
 		t.Fatal(err)
 	}
-	req(handler, "GET", base+"/"+id, "synthetic-member", "", 200)
+	observed := req(handler, "GET", base+"/"+id, "synthetic-member", "", 200)
+	var evidence struct {
+		Derived struct {
+			Binding struct {
+				Reference struct {
+					ID       string
+					Revision int64
+				}
+			}
+		}
+	}
+	if err := json.Unmarshal(observed.Body.Bytes(), &evidence); err != nil || evidence.Derived.Binding.Reference.ID != string(binding.ID) || evidence.Derived.Binding.Reference.Revision != 1 {
+		t.Fatal("historical binding reference not preserved")
+	}
+	ref := evidence.Derived.Binding.Reference
+	registered := req(handler, "GET", fmt.Sprintf("/v1/services/%s/destination-bindings/%s/revisions/%d", f.service.ID, ref.ID, ref.Revision), "synthetic-member", "", 200)
+	var projection struct {
+		Revision int64
+		Display  map[string]string
+	}
+	if err := json.Unmarshal(registered.Body.Bytes(), &projection); err != nil || projection.Revision != 1 || projection.Display["service"] != "test-service" || strings.Contains(registered.Body.String(), "test-cluster") {
+		t.Fatal("observation revision projection used current locator or disclosed cluster")
+	}
 	var page struct {
 		Items []json.RawMessage
 		Next  string `json:"next_after"`
