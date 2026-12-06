@@ -23,6 +23,19 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 repo="$(cd ../.. && pwd)"
+# Optional verified native reporter and manifest metadata from the archive
+# acceptance runner. Default remains the self-contained checkout smoke.
+archive_reporter=""
+smoke_version=v0.1.0
+smoke_revision=0123456789abcdef0123456789abcdef01234567
+if (( $# != 0 )); then
+  [[ $# == 3 && -x "$1" && "$1" == /* && "$2" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ && "$3" =~ ^[a-f0-9]{40}$ ]] || {
+    echo "usage: $0 [absolute-reporter-path version revision]" >&2; exit 64;
+  }
+  archive_reporter="$1"
+  smoke_version="$2"
+  smoke_revision="$3"
+fi
 
 project="lp-smoke-$(date +%s)-$$"
 # Compose gives an exported shell variable precedence over --env-file.
@@ -273,8 +286,6 @@ port="$(free_port)" || die "no free port found"
 base="http://127.0.0.1:$port"
 worker_token="$(openssl rand -hex 32)"
 # Version labels and linker values are synthetic, not a real release/tag.
-smoke_version=v0.1.0
-smoke_revision=0123456789abcdef0123456789abcdef01234567
 export LAUNCHPAD_VERSION="$smoke_version" LAUNCHPAD_REVISION="$smoke_revision"
 
 cat >"$work/smoke.env" <<EOF
@@ -348,7 +359,11 @@ a_version_metadata() {
 check "platform version command and image labels agree" a_version_metadata
 
 a_reporting_evaluation() {
-  (cd "$repo/platform" && CGO_ENABLED=0 go build -trimpath -buildvcs=false     -ldflags="-X github.com/kkjorsvik/launchpad/platform/version.Version=$smoke_version -X github.com/kkjorsvik/launchpad/platform/version.Revision=$smoke_revision"     -o "$work/launchpad-report" ./cmd/launchpad-report) || return 1
+  if [[ -n "$archive_reporter" ]]; then
+    cp -- "$archive_reporter" "$work/launchpad-report" || return 1
+  else
+    (cd "$repo/platform" && CGO_ENABLED=0 go build -trimpath -buildvcs=false     -ldflags="-X github.com/kkjorsvik/launchpad/platform/version.Version=$smoke_version -X github.com/kkjorsvik/launchpad/platform/version.Revision=$smoke_revision"     -o "$work/launchpad-report" ./cmd/launchpad-report) || return 1
+  fi
   "$work/launchpad-report" version | python3 -c 'import json,sys; x=json.load(sys.stdin); assert x["version"] == sys.argv[1] and x["revision"] == sys.argv[2]' "$smoke_version" "$smoke_revision" || return 1
   LAUNCHPAD_SMOKE_ADMIN_TOKEN="$admin_token" python3 scripts/reporting-evaluation.py --url "$base" --reporter "$work/launchpad-report"
 }
@@ -428,6 +443,19 @@ mkdir -m 700 "$backups"
 export LAUNCHPAD_COMPOSE="${compose[*]}"
 users_before="$(curl -s --max-time 10 -H "Authorization: Bearer $admin_token" "$base/v1/users")"
 [[ "$users_before" == *'"organization_role":"admin"'* ]] || die "could not read the administrator list before backup"
+# Compare independently persisted delivery history, not merely readiness.
+history_query='SELECT (SELECT count(*) FROM services), (SELECT count(*) FROM service_environments), (SELECT count(*) FROM destination_binding_revisions), (SELECT count(*) FROM releases), (SELECT count(*) FROM release_artifacts), (SELECT count(*) FROM deployment_observations), (SELECT count(*) FROM deployment_observation_events), (SELECT count(*) FROM audit_events), (SELECT count(*) FROM machine_credentials)'
+history_counts="$(psql_live "$history_query")" || die "could not read pre-backup history"
+[[ "$history_counts" =~ ^[1-9][0-9]*(\|[1-9][0-9]*){8}$ ]] || die "missing pre-backup delivery history"
+history_before="$(curl -fsS --max-time 10 -H "Authorization: Bearer $admin_token" "$base/v1/deployment-observations")" || die "could not read pre-backup observations"
+python3 -c 'import json,sys; assert len(json.load(sys.stdin)["items"])>=7' <<<"$history_before" || die "missing pre-backup observations"
+a_history_preserved() {
+  local counts history
+  counts="$(psql_live "$history_query")" || return 1
+  history="$(curl -fsS --max-time 10 -H "Authorization: Bearer $admin_token" "$base/v1/deployment-observations")" || return 1
+  [[ "$counts" == "$history_counts" && "$history" == "$history_before" ]]
+}
+
 
 ./scripts/backup.sh "$backups/good.dump" >>"$log" 2>&1 || die "backup failed"
 check "backup and checksum files are private (0600)" bash -c '[[ "$(stat -c %a "$1" 2>/dev/null || stat -f %Lp "$1")" == 600 && "$(stat -c %a "$2" 2>/dev/null || stat -f %Lp "$2")" == 600 ]]' _ "$backups/good.dump" "$backups/good.dump.sha256"
@@ -482,10 +510,12 @@ check "previous database was kept, not dropped" a_db_exists_like 'launchpad\_pre
 check "restore wrote a verified pre-restore backup beside the dump" bash -c 'ls "$1"/pre-restore-*.dump.sha256 >/dev/null' _ "$backups"
 check "administrator list is identical after restore" bash -c '[[ "$(curl -s --max-time 10 -H "Authorization: Bearer $1" "$2/v1/users")" == "$3" ]]' _ "$admin_token" "$base" "$users_before"
 check "migrations still current after restore" a_migrations_current
+check "restored database retains delivery, binding, credential and audit history" a_history_preserved
 
 echo "== restart persistence"
 "${compose[@]}" restart platform >>"$log" 2>&1
 "${compose[@]}" up -d --wait >>"$log" 2>&1
 check "API ready after restart with existing database" a_ready_exact
+check "restart preserves restored delivery history" a_history_preserved
 
 [[ "$fail" -eq 0 ]]

@@ -1,10 +1,13 @@
 # Go platform backend
 
 This is the authenticated platform API and local PostgreSQL store. It currently
-provides the existing read API plus user, team, membership, project, service,
-environment, environment-grant, and invitation management. It also records
-deployment requests and approvals, exposes a local validation-only worker, and
-shows deployment attempt history. Cloud deployment remains disabled.
+provides role-aware catalog reads and management, revision-checked service
+lifecycle, configured GitHub source verification, trusted destination bindings,
+immutable typed releases, scoped machine credentials and append-only external
+deployment observation history. Requests, approvals, jobs and the local
+validation-only worker remain a separate foundation. Cloud execution is
+disabled. See the [current feature status](../docs/architecture/v0.1-status.md)
+and [API index](../docs/go-api.md).
 
 ## Runtime health and observability
 
@@ -287,12 +290,15 @@ names. The team membership route accepts `{"role":"developer","status":"active"}
 Environment grant creation accepts exactly one of `user_id` or `team_id` plus a
 capability such as `deployment.request` or `logs.read`.
 
-Organization admins can provision a known OIDC subject directly or create a
-seven-day invitation from POST `/v1/invitations`; the raw acceptance token is
+For the packaged browser-authenticated platform, use a seven-day invitation
+from POST `/v1/invitations` to add a member. Direct subject provisioning
+(POST /v1/users) is an optional capability of the configured authenticator,
+not available through the current packaged browser authentication wrappers.
+The raw acceptance token is
 returned once for secure delivery to the invited person. The person signs in with
-the configured identity provider and accepts through POST
-`/v1/invitations/accept` using a valid access token with verified email available
-from the configured UserInfo endpoint. For Cognito, the app client must request
+the configured identity provider and accepts through the console or POST
+`/v1/invitations/accept` using a valid authenticated session (or a supported
+access token) with verified email from the configured provider. For Cognito, the app client must request
 `openid email` scopes. The UserInfo response's subject must match the verified
 access token and its email must be marked verified. Email is used only to match
 an invitation, never as the user identity. A newly authenticated WorkOS user

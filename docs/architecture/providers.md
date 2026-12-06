@@ -1,10 +1,14 @@
 # Provider architecture
 
-Status: **proposal awaiting owner review.** All Go and TOML below is
-*illustrative*; none of it exists. Tags: **[Verified]**, **[Proposed]**, **[Open]**
+**Implemented:** compiled GitHub source-verification registry, organization-owned connections, operator-allowlisted credential aliases and explicit per-repository routing with legacy compatibility. Trusted destination definitions are independent of provider execution. No execution or runtime-inspection adapter exists. See [runtime routing](../../platform/providers/RUNTIME_ROUTING.md) and [binding API](../../platform/api/destination-bindings.md).
+
+Original proposal: All Go and TOML below is
+*illustrative*; use the implemented contracts linked above. Tags: **[Verified]**, **[Proposed]**, **[Open]**
 as defined in [overview](overview.md).
 
 ## 1. Current state
+
+The following baseline is historical; the implementation note above supersedes outdated claims.
 
 **[Verified]** The only provider abstraction in the repository is
 `platform/sourcecontrol/provider.go`:

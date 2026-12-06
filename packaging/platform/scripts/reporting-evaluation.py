@@ -109,6 +109,19 @@ def evaluate(url, reporter):
                                                 "approval_policy": "not_required"})["id"]
     service = create("/v1/services", {"slug": "evaluation-site", "name": "Evaluation site",
                                          "owning_team_id": team, "environment_ids": [environment]})["id"]
+    service_path = "/v1/services/" + service
+    original = api("GET", service_path)
+    renamed = api("PUT", service_path, {"expected_revision": original["revision"], "name": "Renamed evaluation site"})
+    extra = create("/v1/environments", {"slug": "additional", "name": "Additional",
+                                         "approval_policy": "not_required"})["id"]
+    associated = api("POST", service_path + "/environments",
+                     {"expected_revision": renamed["revision"], "environment_id": extra})
+    if (associated["id"] != service or associated["slug"] != original["slug"]
+            or associated["name"] != "Renamed evaluation site"
+            or associated["revision"] != original["revision"] + 2
+            or set(associated["environment_ids"]) != {environment, extra}):
+        raise RuntimeError("service lifecycle projection mismatch")
+    print("service rename and environment association verified")
     locator = {"cluster_id": "evaluation-cluster", "namespace": "sites",
                "workload_kind": "deployment", "workload_name": "example"}
     binding = create("/v1/destination-bindings", {"service_id": service,
@@ -189,6 +202,15 @@ def evaluate(url, reporter):
             or observed["derived"]["binding"]["reference"]["revision"] != binding["revision"]
             or observed["authorization_assessment"] != "not_evaluated" or observed["verified"]):
         raise RuntimeError("wrong derived observation")
+    moved = dict(locator, workload_name="new-example")
+    latest = api("PUT", "/v1/destination-bindings/" + binding["id"],
+                 {"expected_revision": binding["revision"], "destination_type": "kubernetes",
+                  "locator": moved, "enabled": True})
+    prior = api("GET", "/v1/deployment-observations/" + result["observation_id"])
+    if (latest["revision"] != binding["revision"] + 1 or latest["locator"] != moved
+            or prior["derived"]["binding"] != observed["derived"]["binding"]):
+        raise RuntimeError("historical binding correlation changed")
+    print("historical destination revision preserved after binding edit")
     events = api("GET", "/v1/deployment-observations/" + result["observation_id"] + "/events")
     if len(events["items"]) != 3:
         raise RuntimeError("duplicate or missing events")
@@ -285,7 +307,18 @@ def evaluate(url, reporter):
             if len(api("GET", "/v1/deployment-observations?service_id=" + site)["items"]) != 2:
                 raise RuntimeError("unexpected observations from unavailable/revoked reporter")
     print("observed-mode Kubernetes and S3 pipeline wrappers: correlation, lost registration response, duplicate release, outage, failure, expiration and revocation verified")
-    api("POST", machine_path + "/credentials/" + issued["credential"]["id"] + "/revoke", expected=200)
+    replacement = api("POST", machine_path + "/credentials/" + issued["credential"]["id"] + "/rotate",
+                      {"expires_at": (datetime.now(timezone.utc) + timedelta(hours=1)).isoformat()}, 201)
+    report("identity", expected=77)
+    old_secret = credential
+    credential = replacement["secret"]
+    env["LAUNCHPAD_MACHINE_CREDENTIAL"] = credential
+    if credential == old_secret or report("identity")["machine_identity_id"] != machine:
+        raise RuntimeError("rotation did not preserve identity")
+    credentials = api("GET", machine_path + "/credentials")
+    if any(secret in json.dumps(credentials) for secret in (credential, old_secret)):
+        raise RuntimeError("credential exposed in list")
+    api("POST", machine_path + "/credentials/" + replacement["credential"]["id"] + "/revoke", expected=200)
     report("identity", expected=77)
     print("synthetic release, successful/failed/restored observations, replay and revocation verified")
 

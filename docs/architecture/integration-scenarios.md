@@ -1,6 +1,8 @@
 # Integration scenarios
 
-Status: **proposal awaiting owner review.** Tags: **[Verified]**, **[Proposed]**,
+**v0.1 advancement:** synthetic Kubernetes and S3 reporting templates, trusted ECS/Kubernetes/S3 destination locators, typed artifacts and machine-scoped reporting are implemented. The actual external installations described below are still unverified; managed and policy-gated phases remain proposed.
+
+Original proposal: Tags: **[Verified]**, **[Proposed]**,
 **[Open]** as in [overview](overview.md). Vocabulary: [providers](providers.md),
 modes: [deployment coordination](deployment-coordination.md).
 

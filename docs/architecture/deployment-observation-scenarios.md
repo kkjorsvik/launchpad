@@ -1,6 +1,8 @@
 # Deployment observation: integration scenarios
 
-Status: **proposal; nothing here is implemented.** Contract:
+**Implemented and locally exercised:** provider-neutral reporting CLI and synthetic examples for Kubernetes, S3, Woodpecker and Jenkins. See [tested templates](../../examples/reporting/README.md); the original design snippets below remain illustrative. No live workload integration or federated OIDC reporting has been certified.
+
+Original proposal: Contract:
 [API](deployment-observation-api.md). Model and rationale:
 [deployment observation](deployment-observation.md). Tags **[Verified]** (checked
 in this repository), **[Proposed]**, **[Open]** as in the [overview](overview.md).

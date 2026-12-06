@@ -1,19 +1,25 @@
 # Platform data model — first design
 
-Status: agreed conceptual model, with initial storage-neutral Go record types in
-`platform/domain`. Persistence and authorization enforcement are not implemented.
+Status: **historical conceptual model**. PostgreSQL persistence and
+authorization enforcement are implemented. See the [v0.1 architecture
+status](architecture/v0.1-status.md) for authoritative contracts. Notable
+additions are provider connections, revisioned destination bindings, immutable
+typed artifacts, machine identities/grants/credentials, append-only observation
+runs/events, human/machine actor attribution, and service revisions. The
+separate legacy file catalog is not the Go platform authorization source.
+The original design below retains its architectural rationale; its future
+operations are not promises of shipped functionality.
 
 ## Scope and assumptions
 
 The first complete platform serves one organization with multiple teams. Stable
-internal IDs identify records; names and slugs are renameable labels. Teams are
+internal IDs identify records; names are descriptive labels; in v0.1 service slugs are stable and not mutable. Teams are
 the single group concept for the first version. Projects may group services but
 do not grant access or add a second permission-inheritance system.
 
 This model describes product records and their relationships. It does not select
-an identity provider, database, API framework, or deployment runtime. The current
-local catalog and API remain file-backed development tools; their declared owner
-fields and filters are not authorization.
+an identity provider, database, API framework, or deployment runtime. The legacy local file catalog remains separate; declared owner
+fields and filters in repository manifests are not authorization.
 
 ## Records and relationships
 
@@ -31,7 +37,7 @@ fields and filters are not authorization.
 | Environment | Centrally managed deployment destination with its own grants and approval policy. |
 | EnvironmentGrant | Grants one environment capability to one user or one team. |
 | ServiceEnvironment | Explicit record connecting a service to an environment it may target; the connection alone is not a user grant. |
-| Release | Immutable service artifact identity, including image digest; belongs to a service and has one or more ReleaseSource records when repository-attributed. |
+| Release | Immutable service source snapshot and typed artifact metadata; belongs to a service and has one or more ReleaseSource records when repository-attributed. |
 | ReleaseSource | Snapshot of one linked repository, source directory, and commit included in a release. |
 | DeploymentRequest | User's intent to deploy a specific release to a specific service and environment. |
 | Approval | A single decision record for the exact deployment request, release, service, and environment; records approver and time. |
@@ -72,8 +78,8 @@ its repository and directory identity after that link is later removed.
 
 ## Identity and authorization requirements
 
-- Use stable internal IDs for domain records. Keep slugs and display names
-  renameable and unique only within their defined scope.
+- Use stable internal IDs for domain records. Keep stable IDs and explicitly scoped labels. In v0.1 service slugs
+  are immutable; display names can be updated with an expected revision.
 - A manifest's owner and requested environment are claims to validate, not grants
   of ownership or deployment access.
 - Deny by default. Check active user status, current team membership, service

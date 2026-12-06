@@ -1,6 +1,8 @@
 # Source-control independence
 
-Status: **proposal awaiting owner review.** Tags: **[Verified]**, **[Proposed]**,
+**Implemented:** explicit GitHub connection routing and immutable source snapshots. The model still assumes Git revisions; no Forgejo/Gitea verifier, webhook ingestion or non-Git adapter exists. See [runtime routing](../../platform/providers/RUNTIME_ROUTING.md).
+
+Original proposal: Tags: **[Verified]**, **[Proposed]**,
 **[Open]** as in [overview](overview.md). Provider vocabulary is in
 [providers](providers.md).
 
@@ -9,6 +11,8 @@ without breaking the existing Git/GitHub behavior, and without implementing ever
 system now.
 
 ## 1. Git-specific assumptions in the repository today
+
+The following baseline is historical; the implementation note above supersedes outdated claims.
 
 **[Verified]** each item cites its location.
 

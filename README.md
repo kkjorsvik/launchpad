@@ -24,10 +24,11 @@ output. Live status is explicitly not checked; ownership is not authorization.
 
 The Go control plane provides an embedded web console, PostgreSQL-backed
 organization/service catalog, WorkOS and generic OIDC authentication,
-provider connections, trusted destination bindings, immutable typed releases,
+provider connections, revisioned trusted destination bindings, immutable typed releases,
 scoped machine identities and revocable credentials, and append-only external
 deployment observation history. OCI images and static-site bundles are
-supported. Reported outcomes are not independently verified or authorized
+supported. Services support revision-checked rename and environment
+association; historical identities remain stable. Reported outcomes are not independently verified or authorized
 deployments. The validation-only worker does not execute deployments.
 
 - [First installation and onboarding](docs/first-installation.md)
@@ -37,6 +38,10 @@ deployments. The validation-only worker does not execute deployments.
 - [Reporting CLI distribution and checksums](packaging/release/README.md)
 - [CI/CD reporting examples](examples/reporting/README.md)
 - [Operational readiness and recovery](docs/operational-readiness.md)
+- [Current architecture and roadmap](docs/architecture/v0.1-status.md)
+- [Release acceptance checklist](docs/v0.1-acceptance.md)
+- [Persistent installation checklist](docs/operator-installation-checklist.md)
+- [Draft v0.1.0 release notes](docs/v0.1.0-release-notes.md)
 
 From the repository root, build the local binaries:
 
@@ -73,7 +78,9 @@ packaging run a single control-plane instance; neither enables cloud execution.
 v0.1 release-candidate validation is in progress. The platform is intended for
 single-instance observed-mode installations, not production HA or managed
 execution. The [release candidate assessment](docs/v0.1-release-candidate.md)
-records validation evidence and outstanding work.
+records historical validation evidence and outstanding work. The [current
+acceptance evidence](docs/v0.1-acceptance-results.md) and checklist identify verification gates before a persistent install
+or public release. No version tag or release is implied.
 
 The separately maintained Terraform examples remain validation-only in CI.
 

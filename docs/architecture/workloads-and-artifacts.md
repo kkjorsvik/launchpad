@@ -1,6 +1,8 @@
 # Service, workload and artifact model
 
-Status: **proposal awaiting owner review.** Tags: **[Verified]**, **[Proposed]**,
+**Implemented:** immutable releases with 1–100 named OCI-image or static-bundle artifacts, SHA-256 digests and type-specific non-secret locators; legacy image-only records backfilled without inventing locator metadata. The validation-only worker is not a generalized executor. See [artifact contract](../../platform/artifacts/README.md) and [release API](../../platform/api/releases.md).
+
+Original proposal: Tags: **[Verified]**, **[Proposed]**,
 **[Open]** as in [overview](overview.md).
 
 Launchpad must eventually coordinate workloads that are not "a containerized HTTP
@@ -9,6 +11,8 @@ a *minimal, extensible* separation of concerns — explicitly not a universal
 application spec.
 
 ## 1. Current container-specific assumptions
+
+The following baseline is historical; the implementation note above supersedes outdated claims.
 
 **[Verified]**
 
