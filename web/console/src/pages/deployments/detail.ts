@@ -14,6 +14,7 @@ import { authorizationLabel, bindingMatchLabel, effectLabel, matchLabel, provena
 
 export interface DetailContext {
   directory: Directory;
+  role: "admin" | "member";
 }
 
 export function renderDeploymentDetail(root: HTMLElement, context: DetailContext, id: string): () => void {
@@ -28,7 +29,7 @@ export function renderDeploymentDetail(root: HTMLElement, context: DetailContext
       if (disposed) return;
       const eventList = [...events.items];
       const timeline = h("div", { class: "timeline-host" });
-      mount(root, back, header(run, context.directory), banner(run), h("div", { class: "evidence-stack" }, identitySection(run), reportedSection(run), derivedSection(run, context.directory), verifiedSection(run)), h("section", { class: "panel timeline-panel", attrs: { "aria-labelledby": "timeline-title" } }, h("h3", { text: "Event timeline", attrs: { id: "timeline-title" } }), h("p", { class: "evidence-help", text: "Each event shows two clocks: when the reporter says it happened (reported) and when Launchpad received it (derived). Only the receipt time is Launchpad's own." }), timeline));
+      mount(root, back, header(run, context.directory), banner(run), h("div", { class: "evidence-stack" }, identitySection(run, context.role), reportedSection(run), derivedSection(run, context.directory, context.role), verifiedSection(run)), h("section", { class: "panel timeline-panel", attrs: { "aria-labelledby": "timeline-title" } }, h("h3", { text: "Event timeline", attrs: { id: "timeline-title" } }), h("p", { class: "evidence-help", text: "Each event shows two clocks: when the reporter says it happened (reported) and when Launchpad received it (derived). Only the receipt time is Launchpad's own." }), timeline));
       renderTimeline(timeline, eventList, events.nextAfter, async (cursor) => {
         const next = await listObservationEvents(id, cursor, controller.signal);
         eventList.push(...next.items);
@@ -74,12 +75,12 @@ function banner(run: ObservationRun): HTMLElement {
 
 // ---- evidence sections -------------------------------------------------------
 
-function identitySection(run: ObservationRun): HTMLElement {
+function identitySection(run: ObservationRun, role: "admin" | "member"): HTMLElement {
   return evidenceSection(
     "identity",
     "Who reported this",
     facts([
-      ["Machine identity", identifier(run.identity.reporterId)],
+      ["Machine identity", h("span", null, identifier(run.identity.reporterId), role === "admin" ? h("span", null, " ", h("a", { attrs: { href: buildHash(["machines", run.identity.reporterId]) }, text: "View machine identity" })) : null)],
       ["Reporting system", `${run.identity.source.system} (${run.identity.source.instance})`],
     ]),
   );
@@ -135,7 +136,7 @@ export function releaseDetail(release: ReleaseClaim): HTMLElement {
   return wrap;
 }
 
-function derivedSection(run: ObservationRun, directory: Directory): HTMLElement {
+function derivedSection(run: ObservationRun, directory: Directory, role: "admin" | "member"): HTMLElement {
   const d = run.derived;
   const flags = sortFlags(d.flags);
   return evidenceSection(
@@ -146,7 +147,7 @@ function derivedSection(run: ObservationRun, directory: Directory): HTMLElement 
       ["Environment", h("span", null, directory.environmentName(d.environmentId), h("span", { class: "muted-text", text: ` · ${d.environmentId}` }))],
       ["Outcome", h("span", null, statePill(d.state, d.stale), h("span", { class: "muted-text", text: ` computed from ${d.eventCount} reported event${d.eventCount === 1 ? "" : "s"}; arrival order does not change it` }))],
       ["Registered release", releaseMatch(run)],
-      ["Destination binding", bindingMatch(run)],
+      ["Destination binding", bindingMatch(run, role)],
       ["First report received", time(d.firstReceivedAt)],
       ["Latest report received", time(d.lastReceivedAt)],
     ]),
@@ -166,13 +167,13 @@ function releaseMatch(run: ObservationRun): HTMLElement {
   );
 }
 
-function bindingMatch(run: ObservationRun): HTMLElement {
+function bindingMatch(run: ObservationRun, role: "admin" | "member"): HTMLElement {
   const binding = run.derived.binding;
   return h(
     "div",
     null,
     h("div", { text: bindingMatchLabel(binding.match) }),
-    binding.reference ? h("div", { class: "muted-text" }, `Binding ${binding.reference.id} revision ${binding.reference.revision}${binding.disabled ? " (disabled)" : ""}`) : null,
+    binding.reference ? h("div", { class: "muted-text" }, `Binding ${binding.reference.id} revision ${binding.reference.revision}${binding.disabled ? " (disabled)" : ""}`, role === "admin" ? h("span", null, " ", h("a", { attrs: { href: buildHash(["destinations", binding.reference.id]) }, text: "View registered destination" })) : null) : null,
   );
 }
 

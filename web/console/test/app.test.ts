@@ -30,10 +30,12 @@ const navLabels = () => [...document.querySelectorAll<HTMLElement>("#console-nav
 const paths = (calls: Recorded[]) => calls.map((c) => `${c.method} ${c.url.pathname}`);
 
 const signedIn = { "GET /auth/session": () => ({ authenticated: true, provider_subject: "subject" }) };
+const meJson = (role: "admin" | "member") => ({ user_id: "usr_example", organization: { id: "org_example", slug: "acme", name: "Acme Platform" }, organization_role: role });
 const member: Record<string, Handler> = {
   ...signedIn,
+  "GET /v1/me": () => meJson("member"),
+  "GET /v1/environment-metadata": () => [{ id: "env_dev", slug: "dev", name: "Development" }],
   "GET /v1/services": () => services,
-  "GET /v1/users": () => apiError(403, "access_denied"),
   "GET /v1/teams": () => [{ id: "team_a", slug: "platform", name: "Platform" }],
   "GET /v1/deployment-observations": () => page([runJson()]),
   "GET /v1/deployment-observations/obs_example": () => runJson(),
@@ -41,6 +43,8 @@ const member: Record<string, Handler> = {
 };
 const admin: Record<string, Handler> = {
   ...member,
+  "GET /v1/me": () => meJson("admin"),
+  "GET /v1/environment-metadata": () => environments,
   "GET /v1/users": () => [],
   "GET /v1/invitations": () => [],
   "GET /v1/teams": () => [],
@@ -56,23 +60,51 @@ afterEach(() => {
 });
 
 describe("detectSession", () => {
-  it("distinguishes signed out, unlinked, member and administrator using only existing endpoints", async () => {
+  it("distinguishes signed out, no membership, denied, member and administrator", async () => {
     stubFetch({ "GET /auth/session": () => apiError(401, "authentication_required") });
     await expect(detectSession()).resolves.toEqual({ kind: "signed_out" });
 
-    stubFetch({ ...signedIn, "GET /v1/services": () => apiError(401, "authentication_required") });
-    await expect(detectSession()).resolves.toEqual({ kind: "unlinked" });
+    stubFetch({ ...signedIn, "GET /v1/me": () => apiError(401, "authentication_required") });
+    await expect(detectSession()).resolves.toEqual({ kind: "no_membership" });
+
+    stubFetch({ ...signedIn, "GET /v1/me": () => apiError(403, "access_denied") });
+    await expect(detectSession()).resolves.toEqual({ kind: "denied" });
 
     stubFetch(member);
-    await expect(detectSession()).resolves.toMatchObject({ kind: "ready", role: "member" });
+    await expect(detectSession()).resolves.toMatchObject({ kind: "ready", role: "member", me: { organization: { name: "Acme Platform" } } });
 
     stubFetch(admin);
     await expect(detectSession()).resolves.toMatchObject({ kind: "ready", role: "admin" });
   });
 
-  it("does not treat a server failure while probing the role as administrator access", async () => {
-    stubFetch({ ...member, "GET /v1/users": () => apiError(500, "internal_error") });
-    await expect(detectSession()).rejects.toMatchObject({ status: 500 });
+  it("takes the role from /v1/me and never probes administrator endpoints", async () => {
+    const calls = stubFetch({ ...admin, "GET /v1/users": () => apiError(403, "access_denied") });
+    await expect(detectSession()).resolves.toMatchObject({ role: "admin" });
+    expect(calls.map((c) => c.url.pathname).sort()).toEqual(["/auth/session", "/v1/environment-metadata", "/v1/me", "/v1/services"]);
+  });
+
+  it("treats a temporary failure at /v1/me as an error to retry, not as signed out or denied", async () => {
+    for (const status of [500, 503]) {
+      stubFetch({ ...member, "GET /v1/me": () => apiError(status, "internal_error") });
+      await expect(detectSession()).rejects.toMatchObject({ status });
+    }
+    stubFetch({
+      ...member,
+      "GET /v1/me": () => {
+        throw new TypeError("offline");
+      },
+    });
+    await expect(detectSession()).rejects.toMatchObject({ name: "NetworkError" });
+  });
+
+  it("refuses a role it does not know instead of guessing one", async () => {
+    stubFetch({ ...member, "GET /v1/me": () => ({ ...meJson("member"), organization_role: "owner" }) });
+    await expect(detectSession()).rejects.toMatchObject({ name: "ContractError" });
+  });
+
+  it("keeps working with IDs when environment metadata cannot be loaded", async () => {
+    stubFetch({ ...member, "GET /v1/environment-metadata": () => apiError(500, "internal_error") });
+    await expect(detectSession()).resolves.toMatchObject({ kind: "ready", environments: null });
   });
 });
 
@@ -87,7 +119,7 @@ describe("console shell", () => {
   });
 
   it("asks an authenticated but unlinked identity for an invitation", async () => {
-    await boot({ ...signedIn, "GET /v1/services": () => apiError(401, "authentication_required") });
+    await boot({ ...signedIn, "GET /v1/me": () => apiError(401, "authentication_required") });
     expect(visible("access-view")).toBe(true);
     expect(visible("admin-view")).toBe(false);
     expect(visible("account-actions")).toBe(true);
@@ -99,7 +131,7 @@ describe("console shell", () => {
     let linked = false;
     const calls = await boot({
       ...member,
-      "GET /v1/services": () => (linked ? services : apiError(401, "authentication_required")),
+      "GET /v1/me": () => (linked ? meJson("member") : apiError(401, "authentication_required")),
       "POST /v1/invitations/accept": () => {
         linked = true;
         return {};
@@ -122,14 +154,61 @@ describe("console shell", () => {
     expect(paths(calls)).not.toContain("GET /v1/invitations");
   });
 
-  it("reports a server failure during sign-in check instead of a blank page", async () => {
-    await boot({ "GET /auth/session": () => apiError(500, "internal_error") });
-    const notice = document.getElementById("notice")!;
-    expect(notice.hidden).toBe(false);
-    expect(notice.className).toContain("notice-error");
-    expect(notice.textContent).toContain("could not complete the request");
+  it("reports a server failure during sign-in check instead of a blank page, with a retry", async () => {
+    let healthy = false;
+    await boot({ ...member, "GET /auth/session": () => (healthy ? { authenticated: true } : apiError(500, "internal_error")) });
+    expect(visible("problem-view")).toBe(true);
+    expect(visible("login-view")).toBe(false);
+    expect(visible("access-view")).toBe(false);
+    expect(document.getElementById("problem-title")!.textContent).toContain("could not complete the request");
     // Only the fixed, validated error code is shown; never a response body.
-    expect(notice.textContent).toContain("500, internal_error");
+    expect(document.getElementById("problem-detail")!.textContent).toContain("500, internal_error");
+    expect(visible("problem-retry")).toBe(true);
+    expect(document.activeElement?.id).toBe("problem-title");
+    healthy = true;
+    document.getElementById("problem-retry")!.click();
+    await settle(20);
+    expect(visible("problem-view")).toBe(false);
+    expect(visible("admin-view")).toBe(true);
+  });
+
+  it("tells a temporary /v1/me failure apart from lost access, and offers a retry only for the former", async () => {
+    await boot({ ...member, "GET /v1/me": () => apiError(503, "authentication_unavailable") });
+    expect(visible("problem-view")).toBe(true);
+    expect(visible("access-view")).toBe(false);
+    expect(visible("problem-retry")).toBe(true);
+    expect(document.getElementById("problem-detail")!.textContent).toContain("authentication_unavailable");
+    stop();
+
+    await boot({ ...member, "GET /v1/me": () => apiError(403, "access_denied") });
+    expect(visible("problem-view")).toBe(true);
+    expect(visible("access-view")).toBe(false);
+    expect(visible("problem-retry")).toBe(false);
+    expect(document.getElementById("problem-title")!.textContent).toContain("denied");
+    expect(visible("account-actions")).toBe(true);
+  });
+
+  it("does not claim the person is definitely unlinked when /v1/me answers 401", async () => {
+    await boot({ ...signedIn, "GET /v1/me": () => apiError(401, "authentication_required") });
+    const text = document.getElementById("access-description")!.textContent!;
+    expect(text).toContain("did not find an active membership");
+    expect(text).not.toContain("not linked");
+  });
+
+  it("shows the organization name from /v1/me and clears it when the session ends", async () => {
+    await boot(member);
+    expect(document.querySelector(".brand-context")!.textContent).toBe("Acme Platform");
+    expect(document.getElementById("role-badge")!.title).toContain("as reported by Launchpad");
+    stop();
+    await boot({ "GET /auth/session": () => apiError(401, "authentication_required") });
+    expect(document.querySelector(".brand-context")!.textContent).toBe("Platform");
+  });
+
+  it("renders an organization name containing markup as text", async () => {
+    const hostile = "<img src=x onerror=alert(1)>";
+    await boot({ ...member, "GET /v1/me": () => ({ ...meJson("member"), organization: { id: "o", slug: "o", name: hostile } }) });
+    expect(document.querySelector(".brand-context")!.textContent).toBe(hostile);
+    expect(document.querySelector(".brand-context img")).toBeNull();
   });
 
   describe("member", () => {
@@ -146,13 +225,29 @@ describe("console shell", () => {
       expect(paths(calls)).toContain("GET /v1/deployment-observations");
     });
 
-    it("never calls administrator-only endpoints beyond the single role probe", async () => {
+    it("never calls administrator-only endpoints, and not even a role probe", async () => {
       const calls = await boot(member);
       // /v1/teams is not administrator-only: the server returns just the caller's own teams.
-      const adminOnly = ["/v1/invitations", "/v1/projects", "/v1/environments"];
+      const adminOnly = ["/v1/users", "/v1/invitations", "/v1/projects", "/v1/environments", "/v1/destination-bindings", "/v1/provider-connections", "/v1/machine-identities"];
       for (const path of adminOnly) expect(paths(calls)).not.toContain(`GET ${path}`);
-      expect(paths(calls).filter((p) => p === "GET /v1/users")).toHaveLength(1);
       expect(paths(calls)).toContain("GET /v1/teams");
+      expect(paths(calls)).toContain("GET /v1/environment-metadata");
+    });
+
+    it("sees environment names from the metadata endpoint", async () => {
+      window.location.hash = "#/deployments";
+      await boot(member);
+      expect(document.querySelector("#deployments-root tbody")!.textContent).toContain("Development");
+    });
+
+    it("cannot open the platform pages, which would only answer 403", async () => {
+      for (const page of ["destinations", "providers", "machines"]) {
+        window.location.hash = `#/${page}`;
+        const calls = await boot(member);
+        expect(activePage()).toBe("deployments");
+        expect(paths(calls).filter((p) => /destination-bindings|provider-connections|machine-identities/.test(p))).toEqual([]);
+        stop();
+      }
     });
 
     it("cannot reach administrator pages by editing the address", async () => {
@@ -249,10 +344,10 @@ describe("console shell", () => {
   describe("administrator", () => {
     it("keeps the existing administration pages and adds Deployments", async () => {
       const calls = await boot(admin);
-      expect(navLabels()).toEqual(["Overview", "Services", "Deployments", "Catalog", "Delivery", "Organization & access"]);
+      expect(navLabels()).toEqual(["Overview", "Services", "Deployments", "Catalog", "Delivery", "Destinations", "Providers", "Machine identities", "Organization & access"]);
       expect(activePage()).toBe("overview");
       expect(document.getElementById("role-badge")!.textContent).toBe("Administrator");
-      for (const path of ["/v1/users", "/v1/invitations", "/v1/teams", "/v1/projects", "/v1/services", "/v1/environments"]) expect(paths(calls)).toContain(`GET ${path}`);
+      for (const path of ["/v1/me", "/v1/environment-metadata", "/v1/users", "/v1/invitations", "/v1/teams", "/v1/projects", "/v1/services"]) expect(paths(calls)).toContain(`GET ${path}`);
     });
 
     it("switches pages from the navigation and reflects it in the address", async () => {
@@ -288,7 +383,7 @@ describe("console shell", () => {
 
     it("still shows deployments if environment names cannot be loaded", async () => {
       window.location.hash = "#/deployments";
-      await boot({ ...admin, "GET /v1/environments": () => apiError(500, "internal_error") });
+      await boot({ ...admin, "GET /v1/environment-metadata": () => apiError(500, "internal_error") });
       expect(document.querySelector("#deployments-root tbody")!.textContent).toContain("env_dev");
     });
   });

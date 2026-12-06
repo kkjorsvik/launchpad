@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { parseEnvironments, parseServices } from "../src/api/contract";
+import { parseEnvironmentMetadata, parseServices } from "../src/api/contract";
 import { Directory } from "../src/api/directory";
 import { renderDeploymentList, type ListContext } from "../src/pages/deployments/list";
 import { environments, page, runJson, services } from "./fixtures";
@@ -9,7 +9,7 @@ let root: HTMLElement;
 let navigate: ReturnType<typeof vi.fn<(hash: string) => void>>;
 
 function context(role: "admin" | "member" = "admin"): ListContext {
-  const directory = new Directory(parseServices(services), role === "admin" ? parseEnvironments(environments) : null);
+  const directory = new Directory(parseServices(services), role === "admin" ? parseEnvironmentMetadata(environments) : null);
   return { directory, role, navigate };
 }
 
@@ -204,14 +204,14 @@ describe("deployment list", () => {
     expect((root.querySelector('select[name="kind"]') as HTMLSelectElement).value).toBe("rollback");
   });
 
-  it("is honest that members see environment IDs rather than names", async () => {
+  it("keeps IDs and says so when environment names are not available", async () => {
     stubFetch({ [listRoute]: () => page([runJson()]) });
     mountList("", "member");
     await settle();
     const environmentCell = root.querySelectorAll("tbody td")[2]!;
     expect(environmentCell.textContent).toBe("env_dev");
-    expect(environmentCell.querySelector("span")!.getAttribute("title")).toContain("visible to administrators");
-    expect(root.querySelector(".field-hint")?.textContent).toContain("visible to administrators");
+    expect(environmentCell.querySelector("span")!.getAttribute("title")).toContain("Not in the environments you can see");
+    expect(root.querySelector(".field-hint")?.textContent).toContain("could not be loaded");
     const options = [...(root.querySelector('select[name="environment_id"]') as HTMLSelectElement).options].map((o) => o.value);
     expect(options).toEqual(["", "env_dev", "env_prod"]);
   });

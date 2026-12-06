@@ -59,7 +59,7 @@ base="http://127.0.0.1:$port"
 admin="$("${compose[@]}" exec -T idp-stub /launchpad-helper get "http://127.0.0.1:9000/mint?sub=web-admin")"
 json() { python3 -c 'import json,sys; print(json.loads(sys.argv[1])[sys.argv[2]])' "$1" "$2"; }
 call() { # call <token> <method> <path> [body]
-  curl -sS -f -X "$2" -H "Authorization: Bearer $1" -H 'Content-Type: application/json' ${4:+-d "$4"} "$base$3"
+  curl -sS -f -X "$2" -H "Authorization: Bearer $1" -H 'Content-Type: application/json' ${4:+-d "$4"} "$base$3" || { echo "live-contract: $2 $3 failed" >&2; return 1; }
 }
 
 team="$(json "$(call "$admin" POST /v1/teams '{"slug":"platform","name":"Platform"}')" id)"
@@ -124,6 +124,16 @@ report run-5 dev "$d1" "$loc" "[$started,$(ev p 2 progress '{"stage":"rollout"}'
 report run-6 dev "$d1" "$loc" "[$started,$(ev f1 2 finished '{"result":"succeeded","destination_effect":"changed"}'),$(ev f2 3 finished '{"result":"failed","destination_effect":"unknown","failure":{"code":"health"}}')]"
 # 7. a manual rollback run, reported late (no start event)
 report rb-7 prod "$d1" "$loc" "[$(ev f 2 finished '{"result":"succeeded","destination_effect":"changed"}')]"
+
+# Platform engineering data, created after the reports above so the seeded runs keep their
+# original binding comparison: a provider connection (registered, never contacted), and a
+# second destination binding with a three-revision history (create, revise, disable).
+call "$admin" POST /v1/provider-connections '{"name":"Corporate GitHub","provider_type":"github","enabled":true,"configuration":{"app_id":"12345","endpoint":"https://api.github.com"},"credential_references":{"private_key":"file:/run/secrets/github-app.pem"}}' >/dev/null
+prodloc='{"account_id":"123456789012","region":"us-east-1","cluster":"catalog-prod","service":"catalog"}'
+binding="$(json "$(call "$admin" POST /v1/destination-bindings "{\"service_id\":\"$svc\",\"environment_id\":\"$prod\",\"destination_type\":\"aws-ecs\",\"locator\":$prodloc,\"enabled\":true}")" id)"
+prodloc2='{"account_id":"123456789012","region":"us-east-1","cluster":"catalog-prod","service":"catalog-v2"}'
+call "$admin" PUT "/v1/destination-bindings/$binding" "{\"expected_revision\":1,\"destination_type\":\"aws-ecs\",\"locator\":$prodloc2,\"execution_connection_id\":null,\"enabled\":true}" >/dev/null
+call "$admin" POST "/v1/destination-bindings/$binding/disable" '{"expected_revision":2}' >/dev/null
 
 cd "$here"
 LAUNCHPAD_CONTRACT_URL="$base" LAUNCHPAD_CONTRACT_TOKEN="$admin" npx vitest run test/live-contract.test.ts

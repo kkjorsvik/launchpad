@@ -59,7 +59,7 @@ function searchAndTable(services: readonly ServiceSummary[], context: ServicesCo
   const rowFor = (service: ServiceSummary): HTMLElement => {
     const teamKnown = directory.hasTeamName(service.owningTeamId);
     const environmentCell =
-      role === "admin" && directory.environmentNamesAvailable
+      directory.environmentNamesAvailable
         ? service.environmentIds.map((id) => directory.environmentName(id)).join(", ") || "None"
         : `${service.environmentIds.length} environment${service.environmentIds.length === 1 ? "" : "s"}`;
     return h(
@@ -108,6 +108,6 @@ function searchAndTable(services: readonly ServiceSummary[], context: ServicesCo
         tbody,
       ),
     ),
-    role === "member" ? h("p", { class: "field-hint", text: "Environment and project names are visible to administrators; this view shows counts or IDs where a name is not available to you." }) : null,
+    role === "member" ? h("p", { class: "field-hint", text: "Project names are visible to administrators, and team names to the teams you belong to; this view shows IDs where a name is not available to you." }) : null,
   );
 }

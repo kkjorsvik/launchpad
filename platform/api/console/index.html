@@ -40,6 +40,9 @@
         <button class="nav-item" type="button" data-page="deployments">Deployments</button>
         <button class="nav-item" type="button" data-page="catalog" data-legacy-page>Catalog</button>
         <button class="nav-item" type="button" data-page="delivery" data-legacy-page>Delivery</button>
+        <button class="nav-item" type="button" data-page="destinations" data-admin-page>Destinations</button>
+        <button class="nav-item" type="button" data-page="providers" data-admin-page>Providers</button>
+        <button class="nav-item" type="button" data-page="machines" data-admin-page>Machine identities</button>
         <button class="nav-item" type="button" data-page="organization" data-legacy-page>Organization & access</button>
       </nav>
 
@@ -61,7 +64,7 @@
           </div>
           <span class="pill pill-muted">Signed in</span>
         </div>
-        <p id="access-description" class="muted">Your identity is verified, but it is not linked to a Launchpad organization yet. Paste the invitation token you received to join.</p>
+        <p id="access-description" class="muted">Your identity is verified, but Launchpad did not find an active membership for it. If you have an invitation, paste its token below to join. Otherwise, ask an organization administrator.</p>
         <form id="accept-form" class="stack-form">
           <label for="acceptance-token">Invitation token</label>
           <textarea id="acceptance-token" name="token" rows="3" autocomplete="off" required></textarea>
@@ -82,12 +85,34 @@
         <p class="muted">Your account is active. This first version of the console is for organization administrators; ask an administrator if you need a role change.</p>
       </section>
 
+      <section id="problem-view" class="panel access-panel" hidden>
+        <div class="panel-heading">
+          <div>
+            <p class="eyebrow">Workspace access</p>
+            <h2 id="problem-title" tabindex="-1">Something went wrong</h2>
+          </div>
+        </div>
+        <p id="problem-detail" class="muted"></p>
+        <div class="form-actions">
+          <button id="problem-retry" class="button button-primary" type="button" hidden>Try again</button>
+        </div>
+      </section>
+
       <section id="admin-view" hidden>
         <section id="services-page" class="panel section-panel" data-console-page="services">
           <div id="services-root"></div>
         </section>
         <section id="deployments-page" class="panel section-panel" data-console-page="deployments">
           <div id="deployments-root"></div>
+        </section>
+        <section id="destinations-page" class="panel section-panel" data-console-page="destinations">
+          <div id="destinations-root"></div>
+        </section>
+        <section id="providers-page" class="panel section-panel" data-console-page="providers">
+          <div id="providers-root"></div>
+        </section>
+        <section id="machines-page" class="panel section-panel" data-console-page="machines">
+          <div id="machines-root"></div>
         </section>
 
         <div class="summary-grid" data-console-page="overview">

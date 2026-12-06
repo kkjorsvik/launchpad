@@ -1,17 +1,17 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { parseEnvironments, parseServices } from "../src/api/contract";
+import { parseEnvironmentMetadata, parseServices } from "../src/api/contract";
 import { Directory } from "../src/api/directory";
 import { renderDeploymentDetail } from "../src/pages/deployments/detail";
 import { digest, environments, eventJson, finishEventJson, page, runJson, services } from "./fixtures";
 import { apiError, resetDom, settle, stubFetch } from "./helpers";
 
 let root: HTMLElement;
-const directory = () => new Directory(parseServices(services), parseEnvironments(environments));
+const directory = () => new Directory(parseServices(services), parseEnvironmentMetadata(environments));
 const runRoute = "GET /v1/deployment-observations/obs_example";
 const eventsRoute = "GET /v1/deployment-observations/obs_example/events";
 
-function mountDetail(): () => void {
-  return renderDeploymentDetail(root, { directory: directory() }, "obs_example");
+function mountDetail(role: "admin" | "member" = "member"): () => void {
+  return renderDeploymentDetail(root, { directory: directory(), role }, "obs_example");
 }
 function section(kind: string): HTMLElement {
   const found = root.querySelector<HTMLElement>(`[data-evidence="${kind}"]`);
@@ -245,7 +245,7 @@ describe("deployment detail", () => {
 
   it("falls back to IDs when names are not available to the viewer", async () => {
     stubFetch({ [runRoute]: () => runJson(), [eventsRoute]: () => page([]) });
-    renderDeploymentDetail(root, { directory: new Directory([], null) }, "obs_example");
+    renderDeploymentDetail(root, { directory: new Directory([], null), role: "member" }, "obs_example");
     await settle();
     expect(textOf(root.querySelector(".detail-header")!)).toContain("svc_catalog → env_dev");
   });

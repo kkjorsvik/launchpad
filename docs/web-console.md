@@ -49,14 +49,30 @@ Console
 │   └── detail + timeline    #/deployments/{observation_id}
 ├── Catalog                  (admin, existing)
 ├── Delivery                 (admin, existing)
+├── Destinations             (admin)                 ← increment 3
+│   ├── inventory            #/destinations?q=
+│   └── detail + revisions   #/destinations/{binding_id}
+├── Providers                (admin)                 #/providers
+├── Machine identities       (admin)                 #/machines
+│   └── detail               #/machines/{machine_id}
 └── Organization & access    (admin, existing)
 ```
 
-Roles are **inferred**, because the API has no "who am I" endpoint:
-`/v1/services` 401 → authenticated but not yet a Launchpad user (invitation
-form); `/v1/users` 200 → administrator; 403 → member. The role badge says so in
-its tooltip. This is a convenience for choosing what to show. The server
-authorizes every request; hiding a page is never the control.
+The role comes from `GET /v1/me` (`organization_role`), which also supplies the
+organization name shown in the header. The old probe of `/v1/users` is gone. The
+role only chooses what to offer: the platform pages are hidden from members
+because their endpoints answer 403, and the server authorizes every request
+whatever the UI shows.
+
+Sign-in has five outcomes, kept distinct:
+
+| `/auth/session` | `/v1/me` | Shown |
+| --- | --- | --- |
+| 401 | not called | Sign in |
+| 200 | 401 | Invitation form. The wording does not claim the person is unlinked: the server returns 401 for a missing, foreign or suspended membership alike. |
+| 200 | 403 | "Access denied", no retry |
+| 200 | 5xx, network or unexpected body | "Could not complete the request" with **Try again**. This is neither signed out nor denied. |
+| 200 | 200 | The console, as `admin` or `member`. An unknown role fails closed as an unexpected response. |
 
 ## Route inventory and API mapping
 
@@ -68,7 +84,7 @@ authorizes every request; hiding a page is never the control.
 | Deployments list | `GET /v1/deployment-observations` (+ filters, `next_after`), `GET /v1/services` | member, admin | **done** |
 | Deployment detail | `GET /v1/deployment-observations/{id}` | member, admin | **done** |
 | Event timeline | `GET /v1/deployment-observations/{id}/events` | member, admin | **done** |
-| Environment names | `GET /v1/environments` | admin only | done; members see IDs |
+| Console context | `GET /v1/me`, `GET /v1/environment-metadata` | member, admin | **done** (increment 3); replaces the `/v1/users` probe and the administrator-only environment list |
 | Overview, people, teams, invitations | `/v1/users`, `/v1/invitations`, `/v1/teams`, `/v1/projects` | admin | existing, unchanged |
 | Service registration, projects, releases, bindings, environments | `/v1/services`, `/v1/projects`, `/v1/environments`, `/v1/destination-bindings`, `/v1/services/{id}/releases` | admin | existing legacy forms, unchanged |
 | Machine identities, grants, credentials | `/v1/machine-identities…` (see `platform/api/machine-identities.md`) | admin | **not yet in the console** |
@@ -77,18 +93,23 @@ authorizes every request; hiding a page is never the control.
 | Release history | `GET /v1/services/{id}/releases` | anyone who can view the service | **done** |
 | Release detail and artifacts | the same list, filtered client-side (no single-release endpoint, as `platform/api/releases.md` states) | anyone who can view the service | **done** |
 | Release ↔ deployment links | `GET /v1/deployment-observations?release_id=&service_id=`; `derived.release.id` on each observation | member, admin | **done** |
+| Destination inventory | `GET /v1/destination-bindings` (all, disabled included; not paginated) | admin only | **done** |
+| Service ↔ environment ↔ destination | `GET /v1/services` (associated environments) beside `GET /v1/destination-bindings?service_id=` | admin only | **done**: on the service page and as "associated environments without a destination" |
+| Destination detail and history | `GET /v1/destination-bindings/{id}`, `/revisions?limit&after_revision` | admin only | **done**; revisions oldest first, "changes" computed client-side |
+| Provider connections | `GET /v1/provider-connections` | admin only | **done**; references reduced to slot and kind |
+| Machine identity reporting | `GET /v1/machine-identities` (`last_used_at`, `last_reported_at`), `/{id}/grants`, `/{id}/credentials` | admin only | **done**; read-only, metadata only |
 
 ## API capability matrix against the v0.1 priorities
 
 | # | Priority | API support | Console |
 | --- | --- | --- | --- |
 | 1 | Authentication / session | Complete (cookie session, CSRF, invitation). No `/v1/me`. | Done |
-| 2 | Organization context & navigation | Single organization per install; no endpoint returning the organization name or the caller's role/teams. | Partial: role inferred, navigation role-aware |
+| 2 | Organization context & navigation | `GET /v1/me` returns the organization and the caller's role (not their teams). | **Done**: role and organization name from `/v1/me` |
 | 3 | Service catalog with details | List exists; there is no single-service endpoint, so detail is built from the list. | **Done** (list, detail, ownership, environments) |
-| 4 | Environments & destinations | Environments are admin-only to read. Destination bindings are created via `/v1/destination-bindings`; read access for members was not assessed. | Names for admins; IDs for members |
+| 4 | Environments & destinations | Environment names come from `/v1/environment-metadata` for everyone. Destination bindings, with revisions, are administrator-only. | **Done** for administrators (inventory, detail, history); members see environment names only |
 | 5 | Release history & artifacts | Releases are served per service as a plain, unpaginated array with typed artifacts. | **Done** (history, detail, OCI and static-bundle artifacts) |
 | 6 | Deployment observations & timelines | Complete and the most mature contract. | **Done** |
-| 7 | Machine identity & credentials | Complete; secret is returned once at issuance. | Not built |
+| 7 | Machine identity & credentials | Complete; secret is returned once at issuance. | **Read-only done** (reporting status, grants, credential metadata). Issue, rotate and revoke are not built, so no secret can reach the console. |
 | 8 | Service registration & admin workflows | Complete for admins. | Legacy forms retained |
 
 ## How evidence is presented
@@ -117,19 +138,18 @@ issuing request and must not persist it.
 None block this increment. They are recorded for a separate backend task; the
 Go code was not changed.
 
-1. **No `GET /v1/me`.** Role is inferred by probing `/v1/users`. A direct
-   endpoint (subject, organization role, teams) would remove the probe and the
-   unlinked/member heuristics.
-2. **Members cannot read environments.** Deployments show environment IDs to
-   members. Exposing id/slug/name read-only to anyone who can view a service
-   in it would fix this.
+1. ~~No `GET /v1/me`.~~ **Resolved** by `GET /v1/me` (adopted in increment 3).
+   It still returns no teams, so "which teams am I in" is only answerable
+   through `GET /v1/teams`.
+2. ~~Members cannot read environments.~~ **Resolved** by
+   `GET /v1/environment-metadata` (adopted in increment 3).
 3. **`/v1/users` provisioning returns 503** (`identity_provisioning_unavailable`)
    unless the IdP integration supports it; invitations are the working path
    for generic OIDC.
 4. **Event list is capped** (the console requests 200 per page) and paged with
    `next_after`; the timeline says when more exist.
-5. **No endpoint was found that returns the organization's display name**
-   (not exhaustively searched), so the header does not show it.
+5. ~~No organization display name.~~ **Resolved**: `GET /v1/me` carries it, and
+   the header shows it.
 
 ### Found in increment 2 (services and releases)
 
@@ -149,17 +169,61 @@ Go code was not changed.
     taken from `derived.release.id`; the console labels it that way and does
     not present it as verified.
 
+### Found in increment 3 (platform engineering views)
+
+Recorded for a subsequent backend increment; the Go code was not changed.
+
+11. **Every platform read is administrator-only.** Destination bindings,
+    provider connections and machine identities answer 403 to members, so
+    members have no view of where their services are registered to deploy.
+    A member-safe read of "the destination registered for a service I can
+    view" (type and locator, no connection or actor detail) would let
+    members see what a deployment report is compared against.
+12. **`GET /v1/destination-bindings` is not paginated** and has no
+    `service_id` list shape beyond a filter, so the inventory loads all of
+    them. The revision history is paginated (`limit`, `after_revision`).
+13. **No "bindings with their environments" or "services with their bindings"
+    read.** The console joins `GET /v1/services` (associated environments)
+    with the binding list to show environments that have no destination.
+14. **Binding revisions record user IDs only.** Names for `created_by` and
+    `updated_by` would need the user list (administrator-only and not
+    joined by the API), so the console shows IDs.
+15. **No single machine identity, provider connection or binding-by-service
+    endpoint for lists.** The machine detail page finds its identity in the
+    list. There is no per-identity "reports received" count or per-grant last
+    report time, only `last_reported_at` on the identity.
+16. **Provider connections have no health or last-checked field**, by design
+    (the API never contacts the provider). The console therefore shows
+    configuration completeness only, and says it is not a connection test.
+17. **A member cannot be created with a bearer token against WorkOS or OIDC
+    without an interactive session**, so the live contract script verifies
+    only administrator reads. The member boundary (`/v1/me`, scoped
+    environment metadata, 403 on every administrator read) was checked
+    through a real cookie session in a browser.
+
+What the platform pages do **not** claim:
+
+- A registered destination is configuration. Launchpad has not inspected the
+  account, cluster or service, and shows no runtime health for it. "Enabled"
+  means acceptable for new work, not checked.
+- A provider connection was validated for form when saved. It is not a
+  connectivity or permission test, and credential references are shown as slot
+  and kind only (never the file path or variable name).
+- "Last reported" is when Launchpad last accepted an event from an identity.
+  It is receipt, not pipeline health, and is separate from "last authenticated".
+- Credential secrets exist only in the response that issues or rotates a
+  credential. The console calls neither route, and its credential parser
+  copies a fixed set of metadata fields, so a secret cannot be displayed.
+
 ### Dependencies on the parallel backend work
 
-The console deliberately has no workaround for these; each degrades to an ID
-with an explanation and is isolated in one place (`src/api/directory.ts`), so
-adopting the new endpoints does not touch the pages:
+All three have landed (PR #97) and are adopted in increment 3:
 
-| Codex work | What the console does today | What changes when it lands |
-| --- | --- | --- |
-| Current-user context | Infers `admin`/`member` by probing `/v1/users` | `detectSession` reads it; the probe goes away |
-| Member-visible environment metadata | Members see environment IDs and a count | `loadDirectory` loads names for members; pages already render a name when the directory has one |
-| Organization display metadata | No organization name in the header | Header shows it |
+| Backend work | Adopted as |
+| --- | --- |
+| Current-user context | `detectSession` reads `GET /v1/me`; the `/v1/users` probe is removed |
+| Member-visible environment metadata | `detectSession` loads `GET /v1/environment-metadata` for everyone; it feeds the directory, so members see names. If it fails the console falls back to IDs and says so. |
+| Organization display metadata | The header shows `organization.name` from `/v1/me` |
 
 ## Unknowns
 
@@ -169,17 +233,21 @@ adopting the new endpoints does not touch the pages:
   contract test.
 - Accessibility audit with assistive technology (semantic markup and focus
   handling follow the existing console; not formally audited).
+- Platform pages with very large inventories (bindings and machine identities are unpaginated server-side and rendered in full).
 
 ## Implementation sequence
 
 1. **Done (PR #96)**: TypeScript/esbuild/Vitest foundation, shell with
    role-aware navigation and hash routing, Deployments list/detail/timeline,
    member experience, CI.
-2. **This increment**: service catalog list and detail, release history and
+2. **Done (PR #98)**: service catalog list and detail, release history and
    detail, OCI and static-bundle artifact metadata, release↔deployment links
    (read-only, member and admin).
-3. Environment and destination visibility (admin read; members as the API allows).
-4. Machine identity and credential administration (one-time secret display).
+3. **This increment**: console context from `/v1/me` and
+   `/v1/environment-metadata`; administrator views of destinations (with
+   revision history), provider connections and machine identity reporting
+   status; links between services, destinations and deployments.
+4. Machine identity and credential administration (issue, rotate, revoke; one-time secret display).
 5. Port the remaining legacy admin forms to typed modules and retire
    `src/legacy`.
 6. Revisit a UI framework if forms outgrow the helper.
@@ -189,9 +257,10 @@ adopting the new endpoints does not touch the pages:
 Local checks (from `web/console`): `npm ci && npm run check`.
 
 Against a real control plane: `web/console/scripts/live-contract.sh` starts the
-real server and PostgreSQL in containers, seeds seven observation scenarios
-through the public API, and runs the opt-in contract test against it, then
-removes everything it started.
+real server and PostgreSQL in containers, seeds seven observation scenarios,
+releases, a provider connection, and a destination binding with a three-revision
+history through the public API, and runs the opt-in contract test against it,
+then removes everything it started.
 
 Visual verification in a browser needs a signed-in session. This branch was
 checked with a disposable stack (real `launchpad-platform` + PostgreSQL + a
