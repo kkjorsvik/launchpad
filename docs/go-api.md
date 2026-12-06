@@ -5,20 +5,35 @@ The local executable uses WorkOS/OIDC authentication and PostgreSQL persistence,
 and binds to loopback by default. See [the platform setup guide](../platform/README.md)
 for local configuration and account bootstrapping.
 
+## Current API index
+
+The public APIs distinguish human sessions, machine credentials and the local
+validation-only worker. The following is an overview; linked API contracts
+are authoritative for wire schemas, pagination and error codes.
+
 ## Routes
 
 | Route | Behavior |
 | --- | --- |
 | `GET /health` | Unchanged liveness response; no identity required. |
 | `GET /ready` | Runtime executable readiness (bounded database pool probe); no identity required. See [runtime observability](runtime-observability.md). |
+| `GET /v1/me`, `GET /v1/environment-metadata` | Authorized [console context](../platform/api/console-context.md). |
 | `GET /v1/services` | Lists only services `domain.Authorize` says the caller may view. |
 | `POST /v1/services` | Registers service metadata for an owning team and optionally binds environments. |
-| `GET /v1/services/{serviceID}/releases` | Lists immutable release records for a service the caller may view. |
-| `POST /v1/services/{serviceID}/releases` | Records a source commit and SHA-256 image digest; when repositories are linked, requires one commit per linked repository. |
+| `GET /v1/services/{serviceID}` | [Service detail](../platform/api/catalog-reads.md), same visibility as list. |
+| `PUT /v1/services/{serviceID}`, `POST /v1/services/{serviceID}/environments` | Revision-checked [service lifecycle](../platform/api/service-lifecycle.md). |
+| `GET /v1/services/{serviceID}/releases` | Immutable release history, opt-in pagination; service-scoped release detail also available. |
+| `POST /v1/services/{serviceID}/releases` | Registers immutable typed artifacts and source snapshots; legacy image-only request remains supported. When repositories are linked, requires one commit per link. |
 | `GET /v1/services/{serviceID}/deployment-requests` | Lists request, approval, job state, and ordered deployment attempt history with outcome codes for a service the caller may view. |
 | `POST /v1/services/{serviceID}/deployment-requests` | Records an idempotent request for a service-bound environment using a release owned by the service. Requires an explicit request grant and queues a job when approval is not required. |
 | `POST /v1/deployment-requests/{requestID}/approval` | Records one immutable approval or rejection after explicit approver grant and policy checks; an approval queues a job. |
 | `GET /v1/deployment-requests/{requestID}/approval-status` | Requires service visibility, request, or approval access; reports whether the request satisfies environment policy. It never starts a job. |
+| `POST /v1/machine/services/{serviceID}/releases` | Scoped machine [release registration](../platform/api/releases.md). |
+| `/v1/machine-identities`, `GET /v1/machine/self` | Admin [machine lifecycle](../platform/api/machine-identities.md), distinct machine identity inspection. |
+| `POST /v1/deployment-observations` | Machine [observation reporting](../platform/api/deployment-observations.md) with scope/replay checks. |
+| `GET /v1/deployment-observations`, `GET /v1/deployment-observations/{id}`, `GET /v1/deployment-observations/{id}/events` | Human service-visible history with bounded pagination. |
+| `/v1/destination-bindings`, `GET /v1/services/{serviceID}/destination-bindings` | Admin [revisioned bindings](../platform/api/destination-bindings.md) and [member-safe projection](../platform/api/service-destinations.md). |
+| `/v1/provider-connections` | Admin provider configuration, [restricted credential resolution](../platform/providers/RUNTIME_ROUTING.md). |
 | Organization, team, project, environment, and invitation routes | Authenticated management operations; access varies by route. See the platform setup guide. |
 
 ## Internal worker routes
@@ -58,7 +73,7 @@ references only; it does not verify or publish artifacts, create a job, or deplo
 
 ## Trusted caller and repository boundary
 
-Data routes are wrapped by `RequireAuthentication`, which uses an injected
+Human data routes are wrapped by `RequireAuthentication`, which uses an injected
 `Authenticator` to verify credentials and resolve a stable internal user ID. It
 returns 401 for missing/invalid credentials and 500 for verifier failures without
 revealing details. The provider-specific verifier validates signature, issuer,

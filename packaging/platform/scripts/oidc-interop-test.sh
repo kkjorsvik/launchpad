@@ -21,6 +21,12 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 project="lp-oidc-$(date +%s)-$$"
+# Do not let a caller's local or production environment override disposable
+# Compose settings, or overwrite a shared local platform image tag.
+while IFS= read -r key; do
+  case "$key" in LAUNCHPAD_*|WORKOS_*|KC_INTEROP_*) unset "$key" ;; esac
+done < <(compgen -e)
+export LAUNCHPAD_IMAGE="lp-oidc-platform:$project"
 work="$(mktemp -d)"
 chmod 700 "$work"
 umask 077
@@ -46,6 +52,8 @@ issuer="http://127.0.0.1:$kcport/realms/launchpad"
 client_secret="$(openssl rand -hex 24)"
 user_password="$(openssl rand -hex 12)"
 subject_id="5b1f9c52-6d0e-4a52-9a1a-0a6f4c1e7d10"
+member_subject="15b33e34-1bba-4823-911c-d7169744a2a7"
+member_password="$(openssl rand -hex 12)"
 
 compose=(docker compose -p "$project" --env-file "$work/interop.env" -f compose.yaml -f compose.keycloak-interop.yaml)
 
@@ -58,6 +66,9 @@ finish() {
   local rc=$?
   trap - EXIT
   "${compose[@]}" --profile bootstrap down -v --remove-orphans >>"$log" 2>&1 || true
+  if docker image inspect "$LAUNCHPAD_IMAGE" >>"$log" 2>&1; then
+    docker rmi "$LAUNCHPAD_IMAGE" >>"$log" 2>&1 || rc=1
+  fi
   local left
   left="$(leftovers 2>>"$log" || echo UNKNOWN)"
   if [[ -n "$left" ]]; then echo "FAIL  cleanup left engine objects behind: $left" >&2; rc=1; fi
@@ -96,6 +107,10 @@ cat >"$work/launchpad-realm.json" <<EOF
     "id": "$subject_id", "username": "alice", "enabled": true, "email": "alice@example.test", "emailVerified": true,
     "firstName": "Alice", "lastName": "Example",
     "credentials": [{"type": "password", "value": "$user_password", "temporary": false}]
+  }, {
+    "id": "$member_subject", "username": "bob", "enabled": true, "email": "bob@example.test", "emailVerified": true,
+    "firstName": "Bob", "lastName": "Example",
+    "credentials": [{"type": "password", "value": "$member_password", "temporary": false}]
   }]
 }
 EOF
@@ -135,7 +150,7 @@ begin_login() {
   FLOW_COOKIE="$(grep -i '^set-cookie: launchpad_auth_flow=' "$work/login.headers" | sed 's/^[^=]*=//; s/;.*//' | tr -d '\r')"
   [[ -n "$AUTH_URL" && -n "$FLOW_COOKIE" ]]
 }
-# keycloak_login <password> -> sets CALLBACK (empty when Keycloak did not redirect back)
+# keycloak_login <password> [username] -> sets CALLBACK (empty when Keycloak did not redirect back)
 keycloak_login() {
   local page action
   : >"$work/kc.jar"
@@ -143,7 +158,7 @@ keycloak_login() {
   action="$(grep -o 'action="[^"]*"' <<<"$page" | head -1 | sed 's/^action="//; s/"$//; s/&amp;/\&/g')"
   [[ -n "$action" ]] || die "no Keycloak login form found"
   curl -s -o /dev/null -D "$work/kc.headers" -c "$work/kc.jar" -b "$work/kc.jar" --max-time 30 \
-    --data-urlencode "username=alice" --data-urlencode "password=$1" "$action"
+    --data-urlencode "username=${2:-alice}" --data-urlencode "password=$1" "$action"
   CALLBACK="$(header location <"$work/kc.headers")"
 }
 
@@ -219,6 +234,58 @@ check "the console is served" bash -c '[[ "$(curl -s -o /dev/null -w "%{http_cod
 b64url() { openssl base64 -A | tr '+/' '-_' | tr -d '='; }
 synthetic_jwt="$(printf '{"alg":"RS256"}' | b64url).$(printf '{"sub":"synthetic-fixture"}' | b64url).$(printf 'synthetic-signature' | b64url)"
 check "a JWT-shaped bearer value is not an API credential" bash -c '[[ "$(curl -s -o /dev/null -w "%{http_code}" -H "Authorization: Bearer $1" --max-time 15 "$2/v1/users")" == 401 ]]' _ "$synthetic_jwt" "$base"
+
+echo "== administrator and member authorization through real OIDC"
+csrf="$(grep -i 'launchpad_csrf' "$jar" | awk '{print $NF}')"
+# Use the actual cookie/CSRF-protected management routes, not SQL seeding.
+# Never print response bodies or cookie contents on assertion failure.
+admin_write() {
+  local method="$1" path="$2" payload="$3" expected="$4" file="$5" status
+  status="$(curl -sS --max-time 15 -o "$file" -w '%{http_code}' -X "$method" -b "$jar" \
+    -H "Origin: $base" -H "X-CSRF-Token: $csrf" -H 'Content-Type: application/json' \
+    -d "$payload" "$base$path")" || return 1
+  [[ "$status" == "$expected" ]] || { echo "unexpected HTTP status $status (expected $expected)" >&2; return 1; }
+}
+read_id() {
+  python3 -c 'import json,sys; value=json.load(sys.stdin)["id"]; assert isinstance(value,str) and value; print(value)' <"$1"
+}
+# The production browser authenticator does not expose the optional
+# direct subject provisioning capability. Use the supported invitation path.
+admin_write POST /v1/invitations '{"email":"bob@example.test","organization_role":"member"}' 201 "$work/invitation.json" || die "invitation creation failed"
+admin_write POST /v1/teams '{"slug":"oidc-team","name":"OIDC Team"}' 201 "$work/team.json" || die "team creation failed"
+team_id="$(read_id "$work/team.json")"
+admin_write POST /v1/environments '{"slug":"oidc-env","name":"OIDC Environment","approval_policy":"not_required"}' 201 "$work/env.json" || die "environment creation failed"
+env_id="$(read_id "$work/env.json")"
+admin_write POST /v1/services "{\"slug\":\"oidc-service\",\"name\":\"OIDC Service\",\"owning_team_id\":\"$team_id\",\"environment_ids\":[\"$env_id\"]}" 201 "$work/service.json" || die "service creation failed"
+service_id="$(read_id "$work/service.json")"
+member_jar="$work/member.jar"
+begin_login "$member_jar" || die "member login did not redirect"
+keycloak_login "$member_password" bob
+[[ -n "$CALLBACK" ]] || die "member did not return to Launchpad"
+curl -sS -o /dev/null -D "$work/member-callback.headers" -c "$member_jar" -b "$member_jar" --max-time 15 "$CALLBACK"
+check "real OIDC member callback creates session" test "$(status_of "$work/member-callback.headers")" = 303
+member_csrf="$(grep -i 'launchpad_csrf' "$member_jar" | awk '{print $NF}')"
+python3 -c 'import json,sys; print(json.dumps({"token":json.load(sys.stdin)["acceptance_token"]}))' <"$work/invitation.json" >"$work/accept.json"
+accepted="$(curl -sS -o "$work/member.json" -w '%{http_code}' -X POST -b "$member_jar" \
+  -H "Origin: $base" -H "X-CSRF-Token: $member_csrf" -H 'Content-Type: application/json' \
+  --data-binary @"$work/accept.json" --max-time 15 "$base/v1/invitations/accept")"
+[[ "$accepted" == 200 ]] || die "member invitation acceptance returned HTTP $accepted"
+member_id="$(python3 -c 'import json,sys; print(json.load(sys.stdin)["user_id"])' <"$work/member.json")"
+role_is() {
+  curl -fsS --max-time 15 -b "$1" "$base/v1/me" |
+    python3 -c 'import json,sys; v=json.load(sys.stdin); assert v["organization_role"]==sys.argv[1] and v["organization"]["id"]=="interop"' "$2"
+}
+get_status() {
+  local actual
+  actual="$(curl -sS -o /dev/null -w '%{http_code}' -b "$1" --max-time 15 "$base$2")" || return 1
+  [[ "$actual" == "$3" ]]
+}
+check "administrator context has admin role" role_is "$jar" admin
+check "member context has member role" role_is "$member_jar" member
+check "member cannot access administrator users list" get_status "$member_jar" /v1/users 403
+check "member cannot view an unrelated service" get_status "$member_jar" "/v1/services/$service_id" 404
+admin_write PUT "/v1/teams/$team_id/members/$member_id" '{"role":"viewer","status":"active"}' 204 "$work/membership.json" || die "team membership failed"
+check "same member session can view service after team membership" get_status "$member_jar" "/v1/services/$service_id" 200
 
 echo "== CSRF and logout"
 csrf="$(grep -i 'launchpad_csrf' "$jar" | awk '{print $NF}')"

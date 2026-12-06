@@ -1,6 +1,8 @@
 # Deployment observation: API contract and examples
 
-Status: **proposal; nothing here is implemented.** All paths, fields and codes are
+**The observed reporting API is implemented.** The field names, codes and examples below are the original proposal and not a wire reference. Use the [implemented observation API](../../platform/api/deployment-observations.md), [machine API](../../platform/api/machine-identities.md) and [reporter command reference](../../platform/reporting/README.md) for exact requests, authentication and responses.
+
+Original proposal: All paths, fields and codes are
 illustrative of the intended contract. Rationale, model and security analysis:
 [deployment observation](deployment-observation.md). Scenarios:
 [integration scenarios](deployment-observation-scenarios.md).

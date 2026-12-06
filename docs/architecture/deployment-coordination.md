@@ -1,10 +1,14 @@
 # Deployment coordination
 
-Status: **proposal awaiting owner review.** Tags: **[Verified]**, **[Proposed]**,
+**Implemented:** external observations have separate immutable events, deterministic derived state, machine attribution, historical binding and release correlation. Human requests/approvals/jobs remain separate, and workers fail closed with cloud_execution_disabled. Managed dispatch, policy tickets and independently verified outcomes remain proposed. See [observation API](../../platform/api/deployment-observations.md).
+
+Original proposal: Tags: **[Verified]**, **[Proposed]**,
 **[Open]** as in [overview](overview.md). Provider terms (binding, execution
 reference, ...) are defined in [providers](providers.md).
 
 ## 1. What exists today
+
+The following baseline is historical; the implementation note above supersedes outdated claims.
 
 **[Verified]**
 

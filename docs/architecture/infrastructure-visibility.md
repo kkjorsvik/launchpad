@@ -1,5 +1,7 @@
 # Infrastructure discovery and operational visibility
 
+**Still deferred:** no external resource inventory, discovery, health checks or runtime verification. Catalog, trusted locator metadata, deployment observation history and process-local readiness/metrics exist but are not infrastructure visibility.
+
 Status: **proposal awaiting owner review, and explicitly deferred.** This capability
 should not be started until core deployment coordination
 ([deployment coordination](deployment-coordination.md)) is functional. Tags:
