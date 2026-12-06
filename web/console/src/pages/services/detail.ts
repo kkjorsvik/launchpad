@@ -4,10 +4,11 @@ import { ApiError } from "../../api/errors";
 import { h, mount } from "../../lib/dom";
 import { buildHash } from "../../lib/router";
 import { identifier } from "../../ui/components";
-import { flashBanner } from "../../ui/flash";
+import { flashBanner, setFlash } from "../../ui/flash";
 import { facts } from "../../ui/evidence";
 import { emptyBlock, errorBlock, loadingBlock } from "../../ui/states";
 import { serviceDestinations } from "../destinations/service-section";
+import { associateEnvironmentForm, renameServiceForm, type LifecycleCallbacks } from "./lifecycle";
 import { asyncSection, deploymentsTable, isAbort, observedNote, releaseHistory, section, servicesHash, type ServicesContext } from "./shared";
 
 const recentDeployments = 5;
@@ -44,8 +45,26 @@ export function renderServiceDetail(root: HTMLElement, context: ServicesContext,
     }
   }
 
-  function render(service: ServiceSummary): void {
+  /** What to show after a refused edit: the message, the text the person had typed, and which form to reopen. */
+  interface View {
+    notice?: string;
+    draft?: string;
+    open?: "rename" | "associate";
+  }
+
+  function render(service: ServiceSummary, view: View = {}): void {
     const { directory, role } = context;
+    const callbacks: LifecycleCallbacks = {
+      onApplied: async (updated, message) => {
+        // The directory holds names and environments for every page: refresh it, then show the saved state.
+        await context.refreshDirectory().catch(() => undefined);
+        setFlash(message);
+        render(updated);
+      },
+      onConflict: (fresh, message, draft, form) => {
+        render(fresh, { notice: message, draft, open: form });
+      },
+    };
     const releasesHost = h("div", { class: "section-host" });
     const deploymentsHost = h("div", { class: "section-host" });
     const destinationsHost = h("div", { class: "section-host" });
@@ -56,6 +75,7 @@ export function renderServiceDetail(root: HTMLElement, context: ServicesContext,
       flashBanner(),
       h("div", { class: "detail-header" }, h("div", null, h("p", { class: "eyebrow", text: "Service" }), h("h2", { text: service.name })), role === "admin" ? h("div", { class: "detail-admin" }, h("a", { class: "button button-secondary", attrs: { href: buildHash(["onboarding", service.id]) }, text: "Onboard into observed mode" })) : null),
       section("Details", "details", null, serviceFacts(service, context)),
+      section("Manage this service", "manage", null, manageBlock(service, context, controller.signal, callbacks, view)),
       section(
         "Registered releases",
         "releases",
@@ -128,5 +148,37 @@ function adminNote(): HTMLElement {
     " and ",
     h("a", { attrs: { href: "#/delivery" }, text: "Delivery" }),
     ".",
+  );
+}
+
+/**
+ * Rename (anyone who may be allowed to) and associate an environment (administrators).
+ * The console cannot tell a team developer from a viewer, so a member is offered the
+ * rename and the server decides; an administrator-only control is never shown to a member.
+ */
+function manageBlock(service: ServiceSummary, context: ServicesContext, signal: AbortSignal, callbacks: LifecycleCallbacks, view: { notice?: string; draft?: string; open?: "rename" | "associate" }): HTMLElement {
+  const admin = context.role === "admin";
+  const rename = h(
+    "details",
+    { class: "step-disclosure manage-rename", attrs: view.open === "rename" ? { open: "" } : {} },
+    h("summary", { text: "Rename" }),
+    admin ? null : h("p", { class: "field-hint", text: "Allowed for administrators and for owners and developers of the owning team. If you are not one of them, Launchpad will refuse it and nothing changes." }),
+    renameServiceForm(service, signal, callbacks, view.open === "rename" ? view.draft : ""),
+  );
+  return h(
+    "div",
+    { class: "manage-service" },
+    view.notice ? h("div", { class: "status-line status-error", attrs: { role: "alert" }, text: view.notice }) : null,
+    h("p", { class: "field-hint", text: `Revision ${service.revision}. It covers the name and the environments, and every change is checked against it, so two people cannot overwrite each other.` }),
+    rename,
+    admin
+      ? h(
+          "details",
+          { class: "step-disclosure manage-associate", attrs: view.open === "associate" ? { open: "" } : {} },
+          h("summary", { text: "Associate an environment" }),
+          h("p", { class: "field-hint", text: "Associations cannot be removed. Launchpad has no way to take an environment off a service, so there is no control for it." }),
+          associateEnvironmentForm(service, context.directory, signal, callbacks, view.open === "associate" && view.draft ? { preselect: view.draft } : {}),
+        )
+      : null,
   );
 }

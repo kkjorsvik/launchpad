@@ -3,7 +3,7 @@
 // re-reads the server after it acts. Nothing is created without first checking the
 // records for it, which is what makes revisiting or resuming safe.
 import type { DestinationBinding, MachineIdentity } from "../../api/contract";
-import { listObservations } from "../../api/data";
+import { listObservationEvents, listObservations } from "../../api/data";
 import { createMachineGrant, createMachineIdentity, issueMachineCredential, registerMachineSource } from "../../api/writes";
 import { h } from "../../lib/dom";
 import { buildHash } from "../../lib/router";
@@ -15,7 +15,7 @@ import { describeWriteError } from "../../api/errors";
 import { locatorText, machineHash, statePill, type PlatformContext } from "../platform/shared";
 import { destinationCreateForm } from "../destinations/form";
 import { destinationHash } from "../platform/shared";
-import { environmentLimitation } from "./environment-limitation";
+import { environmentAssociation } from "./environment-association";
 import type { LoadedFacts } from "./facts";
 import type { OnboardingProgress } from "./model";
 import { digestNote, reporterConfig } from "./reporter-config";
@@ -48,7 +48,7 @@ export function serviceStep(sc: StepContext): HTMLElement {
 export function environmentStep(sc: StepContext): HTMLElement {
   const { service } = sc.loaded;
   const { directory } = sc.context;
-  if (sc.progress.noEnvironments) return environmentLimitation(service);
+  if (sc.progress.noEnvironments) return environmentAssociation(sc, service);
   const field = selectField({
     name: "onboarding_environment",
     label: "Environment",
@@ -59,7 +59,7 @@ export function environmentStep(sc: StepContext): HTMLElement {
     check: (value) => (value === "" ? "Choose an environment." : null),
   });
   field.control.addEventListener("change", () => sc.choose({ environmentId: field.control.value || null }));
-  return field.root;
+  return h("div", { class: "step-body" }, field.root, environmentAssociation(sc, service));
 }
 
 // ---- 3: destination ------------------------------------------------------------------------------
@@ -302,6 +302,10 @@ export function reportingStep(sc: StepContext): HTMLElement {
     { class: "reporting-config" },
     h("p", { class: "section-intro", text: "Add reporting around the deployment step your pipeline already has. These files contain no secret. The credential is added to your CI system's secret store, never to a file." }),
     h("div", { class: "registered-banner", attrs: { role: "note" } }, h("p", null, h("strong", { text: "A failed report never has to block a deployment." }), " The wrapper reports around your deployment command and then returns that command's own exit status. If reporting cannot be prepared it unsets the credential and runs the deployment as before. If Launchpad is unreachable or the credential is refused, the deployment still runs, and a missing report means the history is incomplete, not that the deployment failed. Do not make a deployment wait on Launchpad.")),
+    h("div", { class: "config-block" }, h("h4", { text: "Before you start" }), h("ul", { class: "plain-list" }, ...config.prerequisites.map((item) => h("li", { text: item })))),
+    config.qualifications.length > 0
+      ? h("div", { class: "limitation", attrs: { role: "note" } }, h("p", null, h("strong", { text: config.workload === "ecs" ? "Read this first: ECS goes beyond the reviewed examples." : "Read this first." })), h("ul", { class: "plain-list" }, ...config.qualifications.map((item) => h("li", { text: item }))))
+      : null,
     h(
       "ol",
       { class: "plain-list config-steps" },
@@ -330,28 +334,64 @@ export function reportingStep(sc: StepContext): HTMLElement {
 // ---- 8: first observation --------------------------------------------------------------------------------------
 
 export function observationStep(sc: StepContext, poll: { status: HTMLElement; check: () => Promise<void> }): HTMLElement {
-  const run = sc.progress.firstObservation;
-  if (run) {
+  const { progress } = sc;
+  const run = progress.receivedObservation;
+  const identity = progress.activeIdentity;
+  if (run && identity) {
+    const evidence = h("p", { class: "field-hint", text: "Checking which credential sent it…" });
+    void credentialEvidence(run, identity.credentials.map((credential) => credential.id), sc.signal).then((text) => {
+      if (!sc.signal.aborted) evidence.textContent = text;
+    });
     return h(
       "div",
       null,
-      h("p", null, h("strong", { text: "Launchpad has received a report." }), " It was recorded ", time(run.derived.firstReceivedAt, { relative: true }), "."),
+      h("p", null, h("strong", { text: "Launchpad has received a report from this identity." }), ` It is for ${sc.loaded.service.name} in ${sc.context.directory.environmentName(sc.environmentId!)}, sent by ${identity.identity.name}, and was recorded `, time(run.derived.firstReceivedAt, { relative: true }), "."),
       h("p", null, link(buildHash(["deployments", run.id]), "Open the reported deployment")),
+      evidence,
       h("p", { class: "field-hint", text: "That is receipt, not success: the report says what your pipeline claimed. Launchpad has not verified the deployment, and it did not run it." }),
     );
   }
+  const other = progress.otherIdentityObservation;
   const check = h("button", { class: "button button-secondary", attrs: { type: "button" }, text: "Check now", on: { click: () => void poll.check() } });
   return h(
     "div",
     null,
-    h("p", { text: "Waiting for the first deployment report for this service and environment. Run the pipeline (a real deployment, or a rehearsal against a safe target) and this page will notice. It checks every ten seconds while it is open, and you can leave and come back: nothing here depends on this page staying open." }),
+    h("p", { text: `Waiting for the first deployment report from ${identity ? `“${identity.identity.name}”` : "the chosen identity"} for this service and environment. Run the pipeline (a real deployment, or a rehearsal against a safe target) and this page will notice. It checks every ten seconds while it is open, and you can leave and come back: nothing here depends on this page staying open.` }),
+    other
+      ? h("div", { class: "limitation", attrs: { role: "note" } }, h("p", null, h("strong", { text: "A report for this service and environment already exists, but not from this identity." }), ` It came from ${other.identity.reporterId}. That does not show that this identity's credential works, so this step stays open until a report arrives from ${identity ? `“${identity.identity.name}”` : "it"}.`))
+      : null,
     h("div", { class: "form-actions" }, check, poll.status),
     sc.loaded.observationsUnknown ? h("p", { class: "muted-text", text: "The reports for this service could not be read just now, so \"nothing yet\" is not certain." }) : null,
   );
 }
 
-/** What "checking for the first report" asks the server: the newest report for this service and environment, one row. */
-export async function firstReportExists(serviceId: string, environmentId: string, signal: AbortSignal): Promise<boolean> {
-  return (await listObservations({ service_id: serviceId, environment_id: environmentId }, null, signal, 1)).items.length > 0;
+/**
+ * Which credential sent a report. A run records only the identity; the credential is on its
+ * events, so this reads the run's events and compares. It says exactly what it found and
+ * nothing more: a credential that is not one of this identity's, or events that cannot be
+ * read, are reported as "not established", never as a failure or a confirmation.
+ */
+async function credentialEvidence(run: { id: string }, credentialIds: readonly string[], signal: AbortSignal): Promise<string> {
+  try {
+    const events = await listObservationEvents(run.id, null, signal);
+    const used = [...new Set(events.items.map((event) => event.identity.credentialId))];
+    if (used.length === 0) return "Which credential sent it could not be established.";
+    const own = used.filter((id) => credentialIds.includes(id));
+    if (own.length === used.length) return `Every event in the report was sent with credential ${own.join(", ")} of this identity.`;
+    if (own.length > 0) return `Some events were sent with credential ${own.join(", ")} of this identity and some with another (${used.filter((id) => !own.includes(id)).join(", ")}).`;
+    return `The report's events used credential ${used.join(", ")}, which is not among this identity's credentials listed here. Which credential you issued above sent it is not established.`;
+  } catch (error) {
+    if (error instanceof DOMException && error.name === "AbortError") return "";
+    return "Which credential sent it could not be read just now.";
+  }
 }
 
+/**
+ * What "checking for the first report" asks the server: recent reports for this service and
+ * environment. It looks for one the chosen identity sent, because a report from another
+ * identity does not show that this identity's credential and pipeline work.
+ */
+export async function firstReportFrom(serviceId: string, environmentId: string, identityId: string, signal: AbortSignal): Promise<{ fromIdentity: boolean; fromOthers: boolean }> {
+  const page = await listObservations({ service_id: serviceId, environment_id: environmentId }, null, signal, 25);
+  return { fromIdentity: page.items.some((run) => run.identity.reporterId === identityId), fromOthers: page.items.some((run) => run.identity.reporterId !== identityId) };
+}

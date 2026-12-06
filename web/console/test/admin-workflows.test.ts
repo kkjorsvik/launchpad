@@ -103,7 +103,7 @@ describe("register a service", () => {
   });
 
   it("registers the service, refreshes what the console knows, and opens it with a confirmation", async () => {
-    const calls = stubFetch(routes({ "POST /v1/services": () => jsonResponse(201, { id: "svc_new", slug: "checkout", name: "Checkout API", owning_team_id: "team_a", environment_ids: ["env_dev"], requestable_environment_ids: [] }) }));
+    const calls = stubFetch(routes({ "POST /v1/services": () => jsonResponse(201, { id: "svc_new", revision: 1, slug: "checkout", name: "Checkout API", owning_team_id: "team_a", environment_ids: ["env_dev"], requestable_environment_ids: [] }) }));
     open(renderServices, "#/services/new");
     await settle();
     type("name", "Checkout API");

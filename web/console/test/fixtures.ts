@@ -64,8 +64,8 @@ export function page<T>(items: T[], next: string | null = null): { items: T[]; n
 }
 
 export const services = [
-  { id: "svc_catalog", slug: "catalog", name: "Catalog API", owning_team_id: "team_a", environment_ids: ["env_dev", "env_prod"], requestable_environment_ids: [] },
-  { id: "svc_web", slug: "web", name: "Web frontend", owning_team_id: "team_a", environment_ids: ["env_dev"], requestable_environment_ids: [] },
+  { id: "svc_catalog", revision: 1, slug: "catalog", name: "Catalog API", owning_team_id: "team_a", environment_ids: ["env_dev", "env_prod"], requestable_environment_ids: [] },
+  { id: "svc_web", revision: 1, slug: "web", name: "Web frontend", owning_team_id: "team_a", environment_ids: ["env_dev"], requestable_environment_ids: [] },
 ];
 
 export const environments = [

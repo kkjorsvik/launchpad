@@ -10,6 +10,7 @@
     <script src="/console/app.js" defer></script>
   </head>
   <body>
+    <button id="skip-link" class="skip-link" type="button">Skip to content</button>
     <header class="topbar">
       <a class="brand" href="/console/" aria-label="Launchpad console home">
         <span class="brand-mark" aria-hidden="true">L</span>
@@ -24,11 +25,11 @@
       </div>
     </header>
 
-    <main class="page-shell">
+    <main id="console-main" class="page-shell" tabindex="-1">
       <div class="page-heading">
         <div>
           <p class="eyebrow">Control plane</p>
-          <h1 id="workspace-title">Overview</h1>
+          <h1 id="workspace-title" tabindex="-1">Overview</h1>
           <p id="workspace-subtitle" class="subtitle">Your organization, services, and delivery activity at a glance.</p>
         </div>
       </div>
@@ -146,6 +147,17 @@
             <p class="summary-detail">Deployment targets</p>
           </article>
         </div>
+        <section class="overview-tasks" data-console-page="overview" aria-labelledby="common-tasks-title">
+          <h2 id="common-tasks-title" class="overview-heading">Common tasks</h2>
+          <div class="overview-links">
+            <button class="panel overview-link" type="button" data-open-page="onboarding"><span class="overview-link-icon">⟳</span><span><strong>Onboard a service</strong><small>Bring a service into observed mode, one step at a time.</small></span><span aria-hidden="true">→</span></button>
+            <button class="panel overview-link" type="button" data-open-page="services"><span class="overview-link-icon">▤</span><span><strong>Services</strong><small>Register, rename, associate environments, and see releases and destinations.</small></span><span aria-hidden="true">→</span></button>
+            <button class="panel overview-link" type="button" data-open-page="destinations"><span class="overview-link-icon">◎</span><span><strong>Destinations</strong><small>Register and revise where deployments are expected to go.</small></span><span aria-hidden="true">→</span></button>
+            <button class="panel overview-link" type="button" data-open-page="machines"><span class="overview-link-icon">⚙</span><span><strong>Machine identities</strong><small>Create reporting identities, grants and credentials.</small></span><span aria-hidden="true">→</span></button>
+            <button class="panel overview-link" type="button" data-open-page="providers"><span class="overview-link-icon">⌁</span><span><strong>Providers</strong><small>Source-verification and other provider connections.</small></span><span aria-hidden="true">→</span></button>
+            <button class="panel overview-link" type="button" data-open-page="deployments"><span class="overview-link-icon">⇢</span><span><strong>Deployments</strong><small>What your pipelines have reported.</small></span><span aria-hidden="true">→</span></button>
+          </div>
+        </section>
         <div class="overview-links" data-console-page="overview">
           <button class="panel overview-link" type="button" data-open-page="catalog"><span class="overview-link-icon">▦</span><span><strong>Catalog</strong><small>Register services and group them into projects.</small></span><span aria-hidden="true">→</span></button>
           <button class="panel overview-link" type="button" data-open-page="delivery"><span class="overview-link-icon">⇧</span><span><strong>Delivery</strong><small>Manage releases, deployments, environments, and permissions.</small></span><span aria-hidden="true">→</span></button>
@@ -284,6 +296,7 @@
             </div>
           </div>
           <p class="muted">Register a service and assign it to an owning team. A project and one or more allowed environments are optional. These bindings are metadata only; they do not grant deployment access or deploy anything.</p>
+          <p class="legacy-pointer">The <a href="#/services">Services</a> page can also register a service, and is where a service is renamed, given another environment, or <a href="#/onboarding">onboarded into observed mode</a>. Both ways create the same record.</p>
           <form id="service-form" class="invite-form">
             <div class="field">
               <label for="service-name">Service name</label>
@@ -442,6 +455,7 @@
             </div>
           </div>
           <p class="muted">Environments are named targets such as dev, staging, and production. This records Launchpad metadata and an approval policy only; cloud connections and deployments are separate follow-on work.</p>
+          <p class="legacy-pointer">Where deployments go is registered on the <a href="#/destinations">Destinations</a> page, reporting identities and credentials are on <a href="#/machines">Machine identities</a>, and <a href="#/providers">Providers</a> holds provider connections. Environments are created here.</p>
           <form id="environment-form" class="invite-form">
             <div class="field">
               <label for="environment-name">Environment name</label>

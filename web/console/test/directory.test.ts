@@ -61,7 +61,7 @@ describe("directory name resolution", () => {
   it("updates in place, so pages holding it see an administrator's change", async () => {
     const directory = new Directory(known, labels, catalog);
     stubFetch({
-      "GET /v1/services": () => [...services, { id: "svc_new", slug: "new", name: "Brand new", owning_team_id: "team_a", environment_ids: [], requestable_environment_ids: [] }],
+      "GET /v1/services": () => [...services, { id: "svc_new", revision: 1, slug: "new", name: "Brand new", owning_team_id: "team_a", environment_ids: [], requestable_environment_ids: [] }],
       "GET /v1/environment-metadata": () => environments,
       "GET /v1/catalog-metadata": () => catalog,
     });

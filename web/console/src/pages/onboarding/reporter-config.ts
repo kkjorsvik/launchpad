@@ -48,6 +48,14 @@ export interface ReporterConfig {
   snippet: { title: string; language: string; text: string };
   /** The one command that proves the credential and source before any deployment depends on it. */
   verify: string;
+  /** What must exist before the step can run. Common to every workload. */
+  prerequisites: string[];
+  /**
+   * Where the documented examples stop and this guidance goes beyond them. Empty for
+   * workloads that have a reviewed example. Never hidden: a snippet adapted from another
+   * workload's template is not the same as a reviewed one.
+   */
+  qualifications: string[];
 }
 
 function artifactFor(workload: Workload): Record<string, unknown> {
@@ -214,7 +222,34 @@ export function reporterConfig(input: ReporterConfigInput): ReporterConfig {
     ],
     snippet: { title, language: system === "github-actions" || system === "woodpecker" ? "yaml" : system === "jenkins" ? "groovy" : "bash", text },
     verify: "launchpad-report identity",
+    prerequisites,
+    qualifications: qualificationsFor(workload),
   };
+}
+
+const prerequisites = [
+  "A reviewed launchpad-report binary on the CI runner (verified archives are described in packaging/release/README.md) and Python 3.",
+  "prepare.py and observe.py copied from examples/reporting in the Launchpad repository into your pipeline's own repository, after you have reviewed them. The paths in the step are relative to your checkout, and Launchpad does not serve them.",
+  "Your existing build and deployment steps, unchanged. Reporting runs around the deployment command; it does not replace it.",
+];
+
+/**
+ * ECS is a supported destination type, but `examples/reporting` has reviewed templates only for
+ * Kubernetes and S3, so what is generated for ECS goes beyond the documented examples. It says so.
+ */
+function qualificationsFor(workload: Workload): string[] {
+  if (workload === "ecs") {
+    return [
+      "There is no reviewed ECS example in examples/reporting, which covers Kubernetes and S3. The target file and step below reuse the Kubernetes template's shape for an OCI image. They have not been exercised against an ECS pipeline.",
+      "./ci/deploy-ecs is a placeholder for your own ECS deployment step. Launchpad does not provide it. Do not use launchpad-release for this: it executes deployments, and observed mode never does.",
+      "Report the registry manifest or index digest of the image your ECS task definition actually runs, never a tag. Launchpad does not read the task definition or the running service, so it cannot tell whether the digest you report is the one running.",
+      "The destination locator in the target file is the registered ECS locator (account, region, cluster and service names). Launchpad has not checked that the service exists.",
+    ];
+  }
+  if (workload === "other") {
+    return ["This destination type has no reviewed example. The step below is the generic wrapper around your own deployment command; check the reporting documentation for the type's locator before relying on it."];
+  }
+  return [];
 }
 
 export function digestNote(workload: Workload): string {

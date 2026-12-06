@@ -98,6 +98,8 @@ Sign-in has five outcomes, kept distinct:
 | Service registration, projects, releases, bindings, environments | `/v1/services`, `/v1/projects`, `/v1/environments`, `/v1/destination-bindings`, `/v1/services/{id}/releases` | admin | existing legacy forms, unchanged |
 | Service catalog list | `GET /v1/services` (the server already filters to what the caller may view), `GET /v1/catalog-metadata` for team and project names | member, admin | **done** |
 | Service detail | `GET /v1/services/{id}` | member, admin | **done**; 404 for a missing and a hidden service alike |
+| Rename a service | `PUT /v1/services/{id}` with `expected_revision` and `name` | offered to administrators, and to members with a note (the console cannot tell a team developer from a viewer); the server decides | **done** (increment 6) |
+| Associate an environment | `POST /v1/services/{id}/environments` with `expected_revision` and `environment_id` | administrators only | **done**, on the service page and in onboarding step 2. There is no removal control |
 | Service destinations | `GET /v1/services/{id}/destination-bindings` (reduced: type, state, revision, workload labels) | member, admin | **done** (increment 5); the same labels for both roles |
 | Registered destination at an observation's revision | `GET /v1/services/{id}/destination-bindings/{bindingId}/revisions/{revision}`, using only the observation's own `derived.service_id` and `derived.binding.reference` | member, admin | **done** (increment 5); never the current revision |
 | Release history | `GET /v1/services/{id}/releases?limit=25&after=` (server keyset pagination; the cursor is followed unchanged and only while non-null) | anyone who can view the service | **done** |
@@ -295,6 +297,16 @@ Recorded for a subsequent backend increment; the Go code was not changed.
     newest report for the service and environment (`limit=1`), which proves one
     exists but is not literally the first.
 
+### Found in increment 6 (service lifecycle and completion)
+
+Non-blocking; candidates for v0.2. The Go code was not changed.
+
+33. **The console cannot tell whether the caller may rename a service.** Only team owners can list team members, so a developer cannot learn their own role, and a viewer looks the same. Members are therefore offered the rename with an honest note and the server decides. A `can_manage` flag on the service detail (or the caller's team roles in `/v1/me`) would let the console show the control only to those it works for.
+34. **A run records the identity that reported it, but not the credential.** Completion is tied to the chosen identity through the run; the credential is read from the run's events, and the page says "not established" when they cannot be read or are not among the identity's credentials listed.
+35. **There is no way to remove an environment from a service**, by design in this release (the lifecycle handoff). No control exists. The historical consumers (destinations, scoped grants, runs) are why it needs its own lifecycle.
+36. **No reviewed ECS reporting example exists.** The ECS guidance is labelled as going beyond `examples/reporting`. A reviewed template, or a supported reporter for ECS, would remove the qualification.
+37. **Progress and the poll read the newest 25 reports** for the service and environment, so a matching report older than that, behind more than 25 reports from other identities, would not be seen until it is. The completion cannot say "first" in the strict sense.
+
 ### Rules the administrative pages follow
 
 - **The server decides.** Every control is hidden for members, and each write is
@@ -313,6 +325,7 @@ Recorded for a subsequent backend increment; the Go code was not changed.
   the address, history state, the title or the console, and the list that
   re-renders afterwards is built from metadata the parser copies field by field.
   If it is lost, revoke and issue another.
+- **A stale edit never overwrites.** Service rename and association send the revision they read; a 409 saves nothing, shows the current state and keeps the draft.
 - **A credential reference is not a secret, but it is still not shown back.** The
   form rejects text that looks like a key (it contains `-----BEGIN` or spaces)
   before anything is sent, and clears the field after a save.
@@ -353,6 +366,8 @@ All three have landed (PR #97) and are adopted in increment 3:
 - Accessibility audit with assistive technology (semantic markup and focus
   handling follow the existing console; not formally audited).
 - Platform pages with very large inventories (bindings and machine identities are unpaginated server-side and rendered in full).
+- Whether a team developer can rename a service is unknown to the console (finding 33); it was verified for an administrator and for a member who is refused.
+- Keyboard and screen-reader behavior of the new disclosures and dialogs is covered by semantics and focus tests, and a keyboard walkthrough in the previous increments, not by assistive-technology testing.
 - The generated CI snippets are adapted from the reviewed templates and checked by tests for content and shape only: they have not been run in a real GitHub Actions, Woodpecker or Jenkins pipeline.
 - The ECS example has no template in `examples/reporting`; it reuses the Kubernetes shape with an OCI artifact and `./ci/deploy-ecs` as the placeholder deployment command.
 - Narrow-viewport behavior on a real device (checked only by emulation), and a screen-reader walkthrough of the new forms, dialogs and one-time secret panel (semantics and focus handling are tested, not audited with assistive technology).
@@ -374,14 +389,18 @@ All three have landed (PR #97) and are adopted in increment 3:
    PR #99, and administrative management on the existing write APIs: services,
    destinations, provider connections, machine identities, grants and
    credentials, with confirmations and one-time secret display.
-5. **This increment**: the service-scoped destination reads and the exact-revision
+5. **Done (PR #105)**: the service-scoped destination reads and the exact-revision
    read from PR #102, the paginated destination inventory, destination forms for
    all three destination types, and the guided onboarding workflow with reporter
    configuration.
-6. Adopt the backend's environment-association contract in step 2 of onboarding
-   when it lands, and port the remaining legacy admin forms (teams, projects, environments,
+6. **This increment (the last planned before v0.1 evaluation)**: the service
+   lifecycle contract (rename, environment association, revisions), association
+   inside onboarding, completion tied to the reporting identity, corrected
+   reporter guidance, and a polish pass (page titles, focus, a skip link, common
+   tasks on the overview, pointers between older and newer pages).
+7. After v0.1 evaluation: port the remaining legacy admin forms (teams, projects, environments,
    invitations, deployment requests) to typed modules and retire `src/legacy`.
-7. Revisit a UI framework if forms outgrow the helper.
+8. Revisit a UI framework if forms outgrow the helper.
 
 ## Guided onboarding into observed mode
 
@@ -434,6 +453,12 @@ returns, drawn as a stepper plus one panel per step:
   says not to create another. If the first grant succeeds and the second fails, the
   page reloads and a retry adds only the missing one. A duplicate destination is
   refused by the server (409) and "Reload progress" adopts the existing one.
+
+**Associating an environment (step 2, increment 6).** For a service with no environment the step is no longer blocked: it offers the same association form as the service page, with the same confirmation, and a service that has environments offers "Associate another environment". The form sends the service's revision. If it is stale, nothing is saved, the service is read again and the message says so (a stale revision is refused even when the environment is already there, and the console never retries on the person's behalf). After success the directory and the onboarding records are re-read and the new environment is chosen. If no environment exists in the organization, the step says to create one in Delivery.
+
+**What completion establishes (increment 6).** A run records its service, its environment and the machine identity that reported it, so completion requires a report for this service and environment **from the chosen identity**. A report from a different identity leaves step 8 open and is called out ("does not show that this identity's credential works"). Which credential sent it is an event-level fact: the page reads the run's events and says either that every event used a credential of this identity, that some did, or that it is not established. It never says more. The check, and the ten-second poll, read the newest 25 reports for the pair. A report is still receipt, not success.
+
+**Reporter guidance and ECS (increment 6).** Step 7 now lists prerequisites (a reviewed `launchpad-report`, `prepare.py` and `observe.py` copied from `examples/reporting` into the pipeline's repository, because the paths are relative to the checkout and Launchpad does not serve them, and the existing deployment steps unchanged). ECS is a supported destination type but has no reviewed example, so its output is labelled as going beyond them: the template shape is reused, `./ci/deploy-ecs` is a placeholder for the person's own step, `launchpad-release` (which executes deployments) must not be used, the digest must be the one the task definition runs, and nothing has been checked against ECS.
 
 **Reporter configuration (step 7).** Generated from the destination's type, the
 service and environment IDs, the pinned binding revision and the identity's

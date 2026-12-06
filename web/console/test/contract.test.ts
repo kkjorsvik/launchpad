@@ -101,7 +101,7 @@ describe("parsePage", () => {
 
 describe("catalog lookups", () => {
   it("reads services and environments", () => {
-    expect(parseServices(services)[0]).toEqual({ id: "svc_catalog", slug: "catalog", name: "Catalog API", owningTeamId: "team_a", environmentIds: ["env_dev", "env_prod"] });
+    expect(parseServices(services)[0]).toEqual({ id: "svc_catalog", revision: 1, slug: "catalog", name: "Catalog API", owningTeamId: "team_a", environmentIds: ["env_dev", "env_prod"] });
     // Display metadata only: the approval policy in an administrator listing is deliberately not carried over.
     expect(parseEnvironmentMetadata(environments)[1]).toEqual({ id: "env_prod", slug: "prod", name: "Production" });
   });
