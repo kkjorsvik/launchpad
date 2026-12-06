@@ -262,3 +262,35 @@ describe("deployment list", () => {
     expect(root.querySelector("tbody")).toBeNull();
   });
 });
+
+describe("deployment list links into the catalog", () => {
+  it("links the service name to its page", async () => {
+    stubFetch({ [listRoute]: () => page([runJson()]) });
+    mountList();
+    await settle();
+    const link = root.querySelector<HTMLAnchorElement>("tbody td a[href^='#/services/']")!;
+    expect(link.getAttribute("href")).toBe("#/services/svc_catalog");
+    expect(link.textContent).toBe("Catalog API");
+  });
+
+  it("shows a service it cannot resolve as plain text, not a dead link", async () => {
+    stubFetch({ [listRoute]: () => page([runJson({ derived: { service_id: "svc_unknown" } })]) });
+    mountList();
+    await settle();
+    expect(root.querySelector("tbody td a[href^='#/services/']")).toBeNull();
+    expect(text()).toContain("svc_unknown");
+  });
+
+  it("queries by release and says so, keeps the filter when other filters change, and can remove it", async () => {
+    const calls = stubFetch({ [listRoute]: () => page([runJson()]) });
+    mountList("service_id=svc_catalog&release_id=rel_example");
+    await settle();
+    expect(calls[0]!.url.searchParams.get("release_id")).toBe("rel_example");
+    const note = root.querySelector(".filter-note")!;
+    expect(note.textContent).toContain("matched to registered release");
+    expect(note.querySelector('a[href="#/services/svc_catalog/releases/rel_example"]')).not.toBeNull();
+    expect(note.querySelector('a[href="#/deployments?service_id=svc_catalog"]')!.textContent).toBe("Remove this filter");
+    root.querySelector("form")!.dispatchEvent(new Event("submit", { cancelable: true }));
+    expect(navigate).toHaveBeenCalledWith(expect.stringContaining("release_id=rel_example"));
+  });
+});

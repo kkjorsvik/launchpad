@@ -260,7 +260,53 @@
         slug: str(s.slug, `services[${i}].slug`),
         name: str(s.name, `services[${i}].name`),
         owningTeamId: str(s.owning_team_id, `services[${i}].owning_team_id`),
+        projectId: optStr(s.project_id, `services[${i}].project_id`) || void 0,
         environmentIds: strList(optArr(s.environment_ids, `services[${i}].environment_ids`), `services[${i}].environment_ids`)
+      };
+    });
+  }
+  function parseNamed(value, path) {
+    const n = rec(value, path);
+    return { id: str(n.id, `${path}.id`), slug: str(n.slug, `${path}.slug`), name: str(n.name, `${path}.name`) };
+  }
+  function parseTeams(value) {
+    return arr(value, "teams").map((item, i) => parseNamed(item, `teams[${i}]`));
+  }
+  function parseProjects(value) {
+    return arr(value, "projects").map((item, i) => parseNamed(item, `projects[${i}]`));
+  }
+  function parseRegisteredReleases(value) {
+    return arr(value, "releases").map((item, i) => {
+      const path = `releases[${i}]`;
+      const r = rec(item, path);
+      return {
+        id: str(r.id, `${path}.id`),
+        serviceId: str(r.service_id, `${path}.service_id`),
+        sourceCommit: optStr(r.source_commit, `${path}.source_commit`) || void 0,
+        sources: optArr(r.sources, `${path}.sources`).map((source, j) => {
+          const sp = `${path}.sources[${j}]`;
+          const s = rec(source, sp);
+          return {
+            id: str(s.id, `${sp}.id`),
+            serviceRepositoryId: str(s.service_repository_id, `${sp}.service_repository_id`),
+            repositoryId: str(s.repository_id, `${sp}.repository_id`),
+            repositoryUrl: str(s.repository_url, `${sp}.repository_url`),
+            sourcePath: str(s.source_path, `${sp}.source_path`),
+            commit: str(s.commit, `${sp}.commit`)
+          };
+        }),
+        imageDigest: optStr(r.image_digest, `${path}.image_digest`) ?? "",
+        artifacts: optArr(r.artifacts, `${path}.artifacts`).map((artifact, j) => {
+          const ap = `${path}.artifacts[${j}]`;
+          const a = rec(artifact, ap);
+          const locator = {};
+          for (const [key, entry] of Object.entries(a.locator === void 0 || a.locator === null ? {} : rec(a.locator, `${ap}.locator`))) locator[key] = str(entry, `${ap}.locator.${key}`);
+          return { id: str(a.id, `${ap}.id`), name: str(a.name, `${ap}.name`), type: str(a.type, `${ap}.type`), digest: str(a.digest, `${ap}.digest`), mediaType: optStr(a.media_type, `${ap}.media_type`) ?? "", locator };
+        }),
+        createdBy: optStr(r.created_by, `${path}.created_by`) ?? "",
+        createdByMachineId: optStr(r.created_by_machine_id, `${path}.created_by_machine_id`) || void 0,
+        createdByCredentialId: optStr(r.created_by_credential_id, `${path}.created_by_credential_id`) || void 0,
+        createdAt: str(r.created_at, `${path}.created_at`)
       };
     });
   }
@@ -272,9 +318,9 @@
   }
 
   // src/api/data.ts
-  var observationFilterKeys = ["service_id", "environment_id", "state", "kind", "source_system", "stale", "since"];
-  async function listObservations(filters, after, signal) {
-    const query = { ...filters, after: after ?? void 0 };
+  var observationFilterKeys = ["service_id", "environment_id", "release_id", "state", "kind", "source_system", "stale", "since"];
+  async function listObservations(filters, after, signal, limit) {
+    const query = { ...filters, after: after ?? void 0, limit };
     return parsePage(await get("/v1/deployment-observations", query, signal), "observations", parseObservationRun);
   }
   async function getObservation(id, signal) {
@@ -286,6 +332,15 @@
   }
   async function listServices(signal) {
     return parseServices(await get("/v1/services", void 0, signal));
+  }
+  async function listReleases(serviceId, signal) {
+    return parseRegisteredReleases(await get(`/v1/services/${encodeURIComponent(serviceId)}/releases`, void 0, signal));
+  }
+  async function listTeams(signal) {
+    return parseTeams(await get("/v1/teams", void 0, signal));
+  }
+  async function listProjects(signal) {
+    return parseProjects(await get("/v1/projects", void 0, signal));
   }
   async function listEnvironments(signal) {
     return parseEnvironments(await get("/v1/environments", void 0, signal));
@@ -317,11 +372,17 @@
   var Directory = class {
     services = /* @__PURE__ */ new Map();
     environments = /* @__PURE__ */ new Map();
+    teams = /* @__PURE__ */ new Map();
+    projects = /* @__PURE__ */ new Map();
     environmentNamesAvailable;
-    constructor(services, environments) {
+    projectNamesAvailable;
+    constructor(services, environments, names = {}) {
       for (const service of services) this.services.set(service.id, service);
       for (const environment of environments ?? []) this.environments.set(environment.id, environment);
+      for (const team of names.teams ?? []) this.teams.set(team.id, team);
+      for (const project of names.projects ?? []) this.projects.set(project.id, project);
       this.environmentNamesAvailable = environments !== null;
+      this.projectNamesAvailable = names.projects !== null && names.projects !== void 0;
     }
     serviceList() {
       return [...this.services.values()].sort((a, b) => a.name.localeCompare(b.name));
@@ -347,15 +408,38 @@
     hasEnvironmentName(id) {
       return this.environments.has(id);
     }
-  };
-  async function loadDirectory(role, services, signal) {
-    if (role !== "admin") return new Directory(services, null);
-    try {
-      return new Directory(services, await listEnvironments(signal));
-    } catch (error) {
-      if (error instanceof DOMException && error.name === "AbortError") throw error;
-      return new Directory(services, null);
+    teamName(id) {
+      return this.teams.get(id)?.name ?? id;
     }
+    hasTeamName(id) {
+      return this.teams.has(id);
+    }
+    projectName(id) {
+      return this.projects.get(id)?.name ?? id;
+    }
+    hasProjectName(id) {
+      return this.projects.has(id);
+    }
+  };
+  function isAbort(error) {
+    return error instanceof DOMException && error.name === "AbortError";
+  }
+  async function bestEffort(load) {
+    try {
+      return await load();
+    } catch (error) {
+      if (isAbort(error)) throw error;
+      return null;
+    }
+  }
+  async function loadDirectory(role, services, signal) {
+    const admin = role === "admin";
+    const [environments, teams, projects] = await Promise.all([
+      admin ? bestEffort(() => listEnvironments(signal)) : null,
+      bestEffort(() => listTeams(signal)),
+      admin ? bestEffort(() => listProjects(signal)) : null
+    ]);
+    return new Directory(services, environments, { teams, projects });
   }
 
   // src/legacy/console.js
@@ -378,6 +462,7 @@
   var activeConsolePage = "overview";
   var consolePages = {
     overview: ["Overview", "Your organization, services, and delivery activity at a glance."],
+    services: ["Services", "The services registered in Launchpad, who owns them, and the releases registered for them. Registering a release records what was built; it does not deploy it."],
     deployments: ["Deployments", "What your CI/CD systems have reported deploying. Launchpad records and correlates these reports; it did not run the deployments."],
     catalog: ["Catalog", "Browse services and group related work into projects."],
     delivery: ["Delivery", "Manage releases, deployment requests, environments, and capabilities."],
@@ -1604,6 +1689,10 @@
     const text = params.toString();
     return text ? `${path}?${text}` : path;
   }
+  function replaceHash(hash) {
+    if (window.location.hash === hash) return;
+    window.history.replaceState(null, "", `${window.location.pathname}${window.location.search}${hash}`);
+  }
 
   // src/lib/dom.ts
   var forbiddenAttribute = /^(on|style$|srcdoc$|formaction$)/i;
@@ -1805,47 +1894,6 @@
     return value === true ? "Yes" : value === false ? "No" : "Not stated";
   }
 
-  // src/ui/evidence.ts
-  var evidenceCopy = {
-    identity: {
-      label: "Authenticated reporter",
-      help: "Who sent these reports. It shows the sender held a valid Launchpad machine credential for this service and environment. It does not show that the content is true."
-    },
-    reported: {
-      label: "Reported by the pipeline",
-      help: "Claims made by the external system that ran the deployment. Launchpad stores them as received and has not checked them against the real destination."
-    },
-    derived: {
-      label: "Derived by Launchpad",
-      help: "Computed by Launchpad from its own records (registered releases, destination bindings, receipt times). It compares the claims with what Launchpad knows. It does not inspect the destination."
-    },
-    verified: {
-      label: "Independently verified",
-      help: "Facts Launchpad itself confirmed against the real destination."
-    }
-  };
-  function evidenceBadge(kind) {
-    return h("span", { class: `evidence-badge evidence-badge-${kind}`, text: evidenceCopy[kind].label });
-  }
-  var counter = 0;
-  function evidenceSection(kind, title, ...body) {
-    const headingId = `evidence-${kind}-${counter += 1}`;
-    return h(
-      "section",
-      { class: `evidence evidence-${kind}`, attrs: { "aria-labelledby": headingId, "data-evidence": kind } },
-      h("header", { class: "evidence-header" }, evidenceBadge(kind), h("h3", { text: title, attrs: { id: headingId } })),
-      h("p", { class: "evidence-help", text: evidenceCopy[kind].help }),
-      ...body
-    );
-  }
-  function facts(rows) {
-    const list = h("dl", { class: "facts" });
-    for (const [label, value] of rows) {
-      list.append(h("dt", { text: label }), h("dd", null, value === null || value === void 0 || value === "" ? "\u2014" : value));
-    }
-    return list;
-  }
-
   // src/ui/states.ts
   function loadingBlock(label) {
     return h("div", { class: "state-block state-loading", attrs: { role: "status", "aria-live": "polite" } }, h("span", { class: "spinner", attrs: { "aria-hidden": "true" } }), h("span", { text: label }));
@@ -1908,6 +1956,228 @@
   }
   function provenanceLabel(value) {
     return value === "externally_observed" ? "Externally observed: run and reported by an external system" : humanize(value);
+  }
+
+  // src/ui/evidence.ts
+  var evidenceCopy = {
+    identity: {
+      label: "Authenticated reporter",
+      help: "Who sent these reports. It shows the sender held a valid Launchpad machine credential for this service and environment. It does not show that the content is true."
+    },
+    reported: {
+      label: "Reported by the pipeline",
+      help: "Claims made by the external system that ran the deployment. Launchpad stores them as received and has not checked them against the real destination."
+    },
+    derived: {
+      label: "Derived by Launchpad",
+      help: "Computed by Launchpad from its own records (registered releases, destination bindings, receipt times). It compares the claims with what Launchpad knows. It does not inspect the destination."
+    },
+    verified: {
+      label: "Independently verified",
+      help: "Facts Launchpad itself confirmed against the real destination."
+    }
+  };
+  function evidenceBadge(kind) {
+    return h("span", { class: `evidence-badge evidence-badge-${kind}`, text: evidenceCopy[kind].label });
+  }
+  var counter = 0;
+  function evidenceSection(kind, title, ...body) {
+    const headingId = `evidence-${kind}-${counter += 1}`;
+    return h(
+      "section",
+      { class: `evidence evidence-${kind}`, attrs: { "aria-labelledby": headingId, "data-evidence": kind } },
+      h("header", { class: "evidence-header" }, evidenceBadge(kind), h("h3", { text: title, attrs: { id: headingId } })),
+      h("p", { class: "evidence-help", text: evidenceCopy[kind].help }),
+      ...body
+    );
+  }
+  function facts(rows) {
+    const list = h("dl", { class: "facts" });
+    for (const [label, value] of rows) {
+      list.append(h("dt", { text: label }), h("dd", null, value === null || value === void 0 || value === "" ? "\u2014" : value));
+    }
+    return list;
+  }
+
+  // src/pages/services/artifacts.ts
+  var typeLabels = { "oci-image": "OCI image", "static-bundle": "Static bundle" };
+  function artifactTypeLabel(type) {
+    return typeLabels[type] ?? type;
+  }
+  var locatorFields = {
+    "oci-image": [["registry", "Registry"], ["repository", "Repository"]],
+    "static-bundle": [["bucket", "Bucket"], ["key", "Object key"], ["version_id", "Object version"]]
+  };
+  function pinnedReference(artifact) {
+    if (artifact.type !== "oci-image") return null;
+    const { registry, repository } = artifact.locator;
+    return registry && repository ? `${registry}/${repository}@${artifact.digest}` : null;
+  }
+  function locatorRows(artifact) {
+    const known = locatorFields[artifact.type] ?? [];
+    const rows = [];
+    const seen = /* @__PURE__ */ new Set();
+    for (const [key, label] of known) {
+      const value = artifact.locator[key];
+      seen.add(key);
+      if (value !== void 0) rows.push([label, h("code", { class: "locator-value", text: value })]);
+    }
+    for (const key of Object.keys(artifact.locator).sort()) {
+      if (!seen.has(key)) rows.push([humanize(key), h("code", { class: "locator-value", text: artifact.locator[key] ?? "" })]);
+    }
+    return rows;
+  }
+  function artifactCard(artifact, headingLevel = "h4") {
+    const locator = locatorRows(artifact);
+    const reference = pinnedReference(artifact);
+    const rows = [
+      ["Artifact ID", identifier(artifact.id)],
+      ["Digest", identifier(artifact.digest, "digest")],
+      ["Media type", artifact.mediaType ? h("code", { text: artifact.mediaType }) : h("span", { class: "muted-text", text: "Not recorded" })]
+    ];
+    if (locator.length === 0) {
+      rows.push(["Location", h("span", { class: "muted-text", text: "Not recorded. This artifact was registered before locations were stored, and Launchpad does not guess one." })]);
+    } else {
+      rows.push(...locator);
+    }
+    if (reference) rows.push(["Pinned reference", h("span", { class: "identifier" }, h("code", { class: "locator-value", text: reference }))]);
+    return h(
+      "article",
+      { class: "artifact-card", attrs: { "data-artifact-type": artifact.type } },
+      h("header", { class: "artifact-card-header" }, h(headingLevel, { class: "artifact-card-title", text: artifact.name }), h("span", { class: "artifact-type-tag", text: artifactTypeLabel(artifact.type) })),
+      facts(rows)
+    );
+  }
+  function artifactSummary(artifacts) {
+    if (artifacts.length === 0) return h("span", { class: "muted-text", text: "None" });
+    const wrap = h("span", { class: "release-claim" });
+    for (const artifact of artifacts) {
+      wrap.append(
+        h("span", { class: "claim-line" }, h("span", { class: "artifact-name", text: artifact.name }), h("span", { class: "muted-text", text: ` ${artifactTypeLabel(artifact.type)} ` }), h("code", { text: shortDigest(artifact.digest), attrs: { title: artifact.digest } }))
+      );
+    }
+    return wrap;
+  }
+
+  // src/pages/services/shared.ts
+  var servicesHash = (query) => buildHash(["services"], query);
+  var serviceHash = (serviceId) => buildHash(["services", serviceId]);
+  var releaseHash = (serviceId, releaseId) => buildHash(["services", serviceId, "releases", releaseId]);
+  function isAbort2(error) {
+    return error instanceof DOMException && error.name === "AbortError";
+  }
+  function asyncSection(host, loadingLabel, fetchData, render, signal) {
+    const run = async () => {
+      mount(host, loadingBlock(loadingLabel));
+      try {
+        const data = await fetchData();
+        if (signal.aborted) return;
+        mount(host, render(data));
+      } catch (error) {
+        if (signal.aborted || isAbort2(error)) return;
+        mount(host, errorBlock(error, () => void run()));
+      }
+    };
+    void run();
+  }
+  function section(title, id, intro2, body) {
+    const headingId = `section-${id}`;
+    return h("section", { class: "catalog-section", attrs: { "aria-labelledby": headingId } }, h("h3", { text: title, attrs: { id: headingId } }), intro2 ? h("div", { class: "section-intro" }, intro2) : null, body);
+  }
+  function registeredBy(release) {
+    if (release.createdByMachineId) {
+      return h("span", { class: "registered-by" }, h("span", { text: "Machine identity " }), identifier(release.createdByMachineId));
+    }
+    if (release.createdBy) return h("span", { class: "registered-by" }, h("span", { text: "User " }), identifier(release.createdBy));
+    return h("span", { class: "muted-text", text: "\u2014" });
+  }
+  function sourceSummary(release) {
+    if (release.sources.length > 0) {
+      const wrap = h("span", { class: "release-claim" });
+      for (const source of release.sources) wrap.append(h("span", { class: "claim-line" }, identifier(source.commit, "commit")));
+      return wrap;
+    }
+    if (release.sourceCommit) return h("span", { class: "release-claim" }, h("span", { class: "claim-line" }, identifier(release.sourceCommit, "commit"), h("span", { class: "muted-text", text: " unverified" })));
+    return h("span", { class: "muted-text", text: "\u2014" });
+  }
+  function newestFirst(releases) {
+    return [...releases].sort((a, b) => a.createdAt < b.createdAt ? 1 : a.createdAt > b.createdAt ? -1 : a.id < b.id ? 1 : -1);
+  }
+  var releasePage = 10;
+  function releaseTable(releases, serviceId) {
+    const sorted = newestFirst(releases);
+    const tbody = h("tbody");
+    const footer = h("div", { class: "list-footer" });
+    let shown = 0;
+    const showMore = () => {
+      for (const release of sorted.slice(shown, shown + releasePage)) {
+        tbody.append(
+          h(
+            "tr",
+            { class: "release-row" },
+            h("td", null, time(release.createdAt, { relative: true })),
+            h("td", null, h("a", { class: "row-link", attrs: { href: releaseHash(serviceId, release.id), "aria-label": `Open release ${release.id}` }, text: release.id })),
+            h("td", null, sourceSummary(release)),
+            h("td", null, artifactSummary(release.artifacts)),
+            h("td", null, registeredBy(release))
+          )
+        );
+      }
+      shown = Math.min(sorted.length, shown + releasePage);
+      footer.replaceChildren(h("span", { class: "muted-text", text: `${shown} of ${sorted.length} release${sorted.length === 1 ? "" : "s"} shown, newest first` }));
+      if (shown < sorted.length) {
+        footer.append(h("button", { class: "button button-secondary", attrs: { type: "button" }, text: "Show more", on: { click: showMore } }));
+      }
+    };
+    showMore();
+    const columns = ["Registered", "Release", "Source", "Artifacts", "Registered by"];
+    return h(
+      "div",
+      null,
+      h(
+        "div",
+        { class: "table-wrap" },
+        h(
+          "table",
+          { class: "data-table releases-table" },
+          h("caption", { class: "visually-hidden", text: "Registered releases, newest first" }),
+          h("thead", null, h("tr", null, ...columns.map((column) => h("th", { text: column, attrs: { scope: "col" } })))),
+          tbody
+        )
+      ),
+      footer
+    );
+  }
+  function deploymentsTable(runs, directory) {
+    const columns = ["Reported outcome", "Environment", "Release (as reported)", "Reported by", "First received"];
+    return h(
+      "div",
+      { class: "table-wrap" },
+      h(
+        "table",
+        { class: "data-table observations-table" },
+        h("caption", { class: "visually-hidden", text: "Reported deployments, newest first" }),
+        h("thead", null, h("tr", null, ...columns.map((column) => h("th", { text: column, attrs: { scope: "col" } })))),
+        h(
+          "tbody",
+          null,
+          ...runs.map(
+            (run) => h(
+              "tr",
+              { class: "observation-row" },
+              h("td", null, h("a", { class: "row-link", attrs: { href: buildHash(["deployments", run.id]), "aria-label": `Open deployment ${run.id}` } }, statePill(run.derived.state, run.derived.stale)), run.reported.kind === "rollback" ? h("span", { class: "kind-tag", text: "rollback" }) : null),
+              h("td", null, h("span", { text: directory.environmentName(run.derived.environmentId), attrs: { title: run.derived.environmentId } })),
+              h("td", null, releaseClaimSummary(run.reported.release), h("span", { class: `match match-${/^[a-z_]{1,32}$/.test(run.derived.release.match) ? run.derived.release.match : "unknown"}`, text: matchLabel(run.derived.release.match) })),
+              h("td", null, h("span", { text: run.identity.source.system }), h("span", { class: "muted-text", text: ` \xB7 run ${run.reported.run.id}` })),
+              h("td", null, time(run.derived.firstReceivedAt, { relative: true }))
+            )
+          )
+        )
+      )
+    );
+  }
+  function observedNote() {
+    return h("span", null, "Reported by your CI/CD systems. Launchpad did not run or approve these deployments, and the outcomes are claims it has not independently verified.");
   }
 
   // src/pages/deployments/detail.ts
@@ -2026,7 +2296,7 @@
       "derived",
       "What Launchpad worked out",
       facts([
-        ["Service", h("span", null, directory.serviceName(d.serviceId), h("span", { class: "muted-text", text: ` \xB7 ${d.serviceId}` }))],
+        ["Service", h("span", null, directory.service(d.serviceId) ? h("a", { attrs: { href: serviceHash(d.serviceId) }, text: directory.serviceName(d.serviceId) }) : directory.serviceName(d.serviceId), h("span", { class: "muted-text", text: ` \xB7 ${d.serviceId}` }))],
         ["Environment", h("span", null, directory.environmentName(d.environmentId), h("span", { class: "muted-text", text: ` \xB7 ${d.environmentId}` }))],
         ["Outcome", h("span", null, statePill(d.state, d.stale), h("span", { class: "muted-text", text: ` computed from ${d.eventCount} reported event${d.eventCount === 1 ? "" : "s"}; arrival order does not change it` }))],
         ["Registered release", releaseMatch(run)],
@@ -2043,7 +2313,7 @@
       "div",
       null,
       h("div", { text: matchLabel(release.match) }),
-      release.id ? h("div", { class: "muted-text" }, "Release ", identifier(release.id)) : null,
+      release.id ? h("div", { class: "muted-text" }, "Release ", identifier(release.id), " ", h("a", { attrs: { href: releaseHash(run.derived.serviceId, release.id) }, text: "View registered release" })) : null,
       release.artifactIds.length ? h("div", { class: "muted-text", text: `${release.artifactIds.length} registered artifact${release.artifactIds.length === 1 ? "" : "s"} linked` }) : null,
       release.sourceMismatch ? h("div", { class: "match-warning", text: "The reported source commit differs from the registered release." }) : null
     );
@@ -2207,7 +2477,7 @@
         appendRows(page.items);
         renderFooter(page);
       } catch (error) {
-        if (disposed || isAbort(error)) return;
+        if (disposed || isAbort3(error)) return;
         button.disabled = false;
         button.textContent = "Load more";
         footer?.append(h("span", { class: "inline-error", text: describeError(error).title, attrs: { role: "alert" } }));
@@ -2231,7 +2501,7 @@
         appendRows(page.items);
         renderFooter(page);
       } catch (error) {
-        if (disposed || isAbort(error)) return;
+        if (disposed || isAbort3(error)) return;
         mount(resultsHost, errorBlock(error, () => void loadFirst()));
       }
     }
@@ -2241,7 +2511,7 @@
       controller.abort();
     };
   }
-  function isAbort(error) {
+  function isAbort3(error) {
     return error instanceof DOMException && error.name === "AbortError";
   }
   function emptyBlockNoReports() {
@@ -2269,7 +2539,7 @@
       "tr",
       { class: "observation-row" },
       h("td", null, h("a", { class: "row-link", attrs: { href: buildHash(["deployments", run.id]), "aria-label": `Open deployment ${run.id}` } }, statePill(run.derived.state, run.derived.stale)), run.reported.kind === "rollback" ? h("span", { class: "kind-tag", text: "rollback" }) : null),
-      h("td", null, directory.serviceName(run.derived.serviceId)),
+      h("td", null, directory.service(run.derived.serviceId) ? h("a", { attrs: { href: serviceHash(run.derived.serviceId) }, text: directory.serviceName(run.derived.serviceId) }) : directory.serviceName(run.derived.serviceId)),
       environmentCell,
       h("td", null, releaseClaimSummary(run.reported.release), h("span", { class: `match match-${safeToken(run.derived.release.match)}`, text: matchLabel(run.derived.release.match) })),
       h("td", null, destinationSummary(run.reported.destination)),
@@ -2299,12 +2569,13 @@
     const form = h(
       "form",
       { class: "filter-form", attrs: { "aria-label": "Filter deployments" } },
+      filters.release_id ? releaseFilterNote(filters) : null,
       h("div", { class: "filter-grid" }, ...Object.values(fields).map((f) => f.wrapper)),
       h("div", { class: "form-actions" }, h("button", { class: "button button-primary", attrs: { type: "submit" }, text: "Apply filters" }), h("button", { class: "button button-quiet", attrs: { type: "button" }, text: "Clear", on: { click: () => context.navigate(buildHash(["deployments"])) } }))
     );
     form.addEventListener("submit", (event) => {
       event.preventDefault();
-      const next = {};
+      const next = filters.release_id ? { release_id: filters.release_id } : {};
       for (const [key, field] of Object.entries(fields)) {
         const raw = field.control.value.trim();
         const value = key === "since" ? localInputToUtc(raw) : raw;
@@ -2313,6 +2584,19 @@
       context.navigate(buildHash(["deployments"], queryFromFilters(next)));
     });
     return form;
+  }
+  function releaseFilterNote(filters) {
+    const releaseId = filters.release_id ?? "";
+    const { release_id: _removed, ...rest } = filters;
+    const link = filters.service_id ? h("a", { attrs: { href: releaseHash(filters.service_id, releaseId) }, text: releaseId }) : h("code", { text: releaseId });
+    return h(
+      "p",
+      { class: "filter-note", attrs: { role: "note" } },
+      "Showing deployments Launchpad matched to registered release ",
+      link,
+      ". ",
+      h("a", { attrs: { href: buildHash(["deployments"], queryFromFilters(rest)) }, text: "Remove this filter" })
+    );
   }
   var fieldCounter = 0;
   function fieldId(name) {
@@ -2345,8 +2629,287 @@
     return renderDeploymentList(root, context, route.query);
   }
 
+  // src/pages/services/detail.ts
+  var recentDeployments = 5;
+  function renderServiceDetail(root, context, serviceId) {
+    const controller = new AbortController();
+    let disposed = false;
+    const back = h("a", { class: "back-link", attrs: { href: servicesHash() }, text: "\u2190 All services" });
+    async function load() {
+      mount(root, back, loadingBlock("Loading service\u2026"));
+      try {
+        const service = (await listServices(controller.signal)).find((item) => item.id === serviceId);
+        if (disposed) return;
+        if (!service) {
+          mount(root, back, emptyBlock("Service not found", "It does not exist, or you do not have access to it."));
+          return;
+        }
+        render(service);
+      } catch (error) {
+        if (disposed || isAbort2(error)) return;
+        mount(root, back, errorBlock(error, () => void load()));
+      }
+    }
+    function render(service) {
+      const { directory, role } = context;
+      const releasesHost = h("div", { class: "section-host" });
+      const deploymentsHost = h("div", { class: "section-host" });
+      mount(
+        root,
+        back,
+        h("div", { class: "detail-header" }, h("div", null, h("p", { class: "eyebrow", text: "Service" }), h("h2", { text: service.name }))),
+        section("Details", "details", null, serviceFacts(service, context)),
+        section(
+          "Registered releases",
+          "releases",
+          h("span", null, h("strong", { text: "Registered, not deployed." }), " A release is Launchpad's immutable record of a source snapshot and its artifacts. Registering one does not build, upload, check or deploy anything."),
+          releasesHost
+        ),
+        section("Recent reported deployments", "deployments", observedNote(), deploymentsHost),
+        role === "admin" ? adminNote() : null
+      );
+      asyncSection(
+        releasesHost,
+        "Loading releases\u2026",
+        () => listReleases(service.id, controller.signal),
+        (releases) => releases.length === 0 ? emptyBlock("No releases registered for this service", "Releases are registered by your CI/CD systems using a machine credential, or by an administrator in Delivery.") : releaseTable(releases, service.id),
+        controller.signal
+      );
+      asyncSection(
+        deploymentsHost,
+        "Loading deployments\u2026",
+        () => listObservations({ service_id: service.id }, null, controller.signal, recentDeployments),
+        (page) => page.items.length === 0 ? emptyBlock("No deployments have been reported for this service", "Nothing has been reported by a CI/CD system for it yet.") : h("div", null, deploymentsTable(page.items, directory), h("p", { class: "section-link" }, h("a", { attrs: { href: buildHash(["deployments"], { service_id: service.id }) }, text: page.nextAfter ? "View all reported deployments for this service \u2192" : "Open in Deployments \u2192" }))),
+        controller.signal
+      );
+    }
+    void load();
+    return () => {
+      disposed = true;
+      controller.abort();
+    };
+  }
+  function serviceFacts(service, context) {
+    const { directory } = context;
+    const team = directory.hasTeamName(service.owningTeamId) ? h("span", null, directory.teamName(service.owningTeamId), h("span", { class: "muted-text", text: ` \xB7 ${service.owningTeamId}` })) : h("span", null, h("code", { text: service.owningTeamId }), h("span", { class: "muted-text", text: " Team names are shown for teams you belong to." }));
+    const project = service.projectId ? directory.hasProjectName(service.projectId) ? h("span", null, directory.projectName(service.projectId), h("span", { class: "muted-text", text: ` \xB7 ${service.projectId}` })) : h("span", null, h("code", { text: service.projectId }), h("span", { class: "muted-text", text: " Project names are visible to administrators." })) : h("span", { class: "muted-text", text: "Not part of a project" });
+    return facts([
+      ["Name", service.name],
+      ["Slug", h("code", { text: service.slug })],
+      ["Service ID", identifier(service.id)],
+      ["Owning team", team],
+      ["Project", project],
+      ["Environments", environmentList(service, context)]
+    ]);
+  }
+  function environmentList(service, context) {
+    const { directory } = context;
+    if (service.environmentIds.length === 0) return h("span", { class: "muted-text", text: "None attached" });
+    const list = h("ul", { class: "plain-list environment-list" });
+    for (const id of service.environmentIds) {
+      const known = directory.hasEnvironmentName(id);
+      list.append(h("li", null, h("a", { attrs: { href: buildHash(["deployments"], { service_id: service.id, environment_id: id }), title: "Reported deployments to this environment" }, text: known ? directory.environmentName(id) : id }), known ? h("span", { class: "muted-text", text: ` \xB7 ${id}` }) : null));
+    }
+    return h("div", null, list, directory.environmentNamesAvailable ? null : h("p", { class: "field-hint", text: "Environment names are visible to administrators; IDs are shown." }));
+  }
+  function adminNote() {
+    return h(
+      "p",
+      { class: "admin-note" },
+      "Administrators register services, link repositories and register releases in ",
+      h("a", { attrs: { href: "#/catalog" }, text: "Catalog" }),
+      " and ",
+      h("a", { attrs: { href: "#/delivery" }, text: "Delivery" }),
+      "."
+    );
+  }
+
+  // src/pages/services/list.ts
+  function renderServiceList(root, context, query) {
+    const controller = new AbortController();
+    let disposed = false;
+    async function load() {
+      mount(root, loadingBlock("Loading services\u2026"));
+      try {
+        const services = await listServices(controller.signal);
+        if (disposed) return;
+        if (services.length === 0) {
+          mount(root, emptyServices(context));
+          return;
+        }
+        mount(root, intro(), searchAndTable(services, context, query.get("q")?.trim() ?? ""));
+      } catch (error) {
+        if (disposed || isAbort2(error)) return;
+        mount(root, errorBlock(error, () => void load()));
+      }
+    }
+    void load();
+    return () => {
+      disposed = true;
+      controller.abort();
+    };
+  }
+  function intro() {
+    return h("p", { class: "page-intro", text: "Services registered in Launchpad. Each service's page shows its ownership, the releases registered for it, and the deployments your CI/CD systems have reported." });
+  }
+  function emptyServices(context) {
+    if (context.role === "admin") {
+      return emptyBlock("No services are registered yet", h("span", null, "Register a service in ", h("a", { attrs: { href: "#/catalog" }, text: "Catalog" }), ". Services appear here once they exist."));
+    }
+    return emptyBlock("No services are visible to you", "You can see services that belong to your teams. Ask a team owner or an organization administrator if you expect to see one.");
+  }
+  function searchAndTable(services, context, initial) {
+    const { directory, role } = context;
+    const sorted = [...services].sort((a, b) => a.name.localeCompare(b.name));
+    const count = h("p", { class: "muted-text list-count", attrs: { role: "status", "aria-live": "polite" } });
+    const input = h("input", { attrs: { id: "service-search", type: "search", name: "q", autocomplete: "off", maxlength: "80", placeholder: "Name, slug or team" } });
+    input.value = initial;
+    const tbody = h("tbody");
+    const rowFor2 = (service) => {
+      const teamKnown = directory.hasTeamName(service.owningTeamId);
+      const environmentCell = role === "admin" && directory.environmentNamesAvailable ? service.environmentIds.map((id) => directory.environmentName(id)).join(", ") || "None" : `${service.environmentIds.length} environment${service.environmentIds.length === 1 ? "" : "s"}`;
+      return h(
+        "tr",
+        { class: "service-row", attrs: { "data-service-id": service.id } },
+        h("th", { attrs: { scope: "row" } }, h("a", { class: "row-link", attrs: { href: serviceHash(service.id) }, text: service.name }), h("div", { class: "muted-text", text: service.slug })),
+        h("td", null, h("span", { text: directory.teamName(service.owningTeamId), attrs: { title: teamKnown ? service.owningTeamId : "Team names are shown for teams you belong to; showing the ID" } })),
+        h("td", null, service.projectId ? h("span", { text: directory.projectName(service.projectId), attrs: { title: directory.hasProjectName(service.projectId) ? service.projectId : "Project names are visible to administrators; showing the ID" } }) : h("span", { class: "muted-text", text: "\u2014" })),
+        h("td", null, environmentCell)
+      );
+    };
+    const matches2 = (service, needle) => {
+      if (!needle) return true;
+      const haystack = `${service.name} ${service.slug} ${directory.teamName(service.owningTeamId)}`.toLowerCase();
+      return haystack.includes(needle.toLowerCase());
+    };
+    const apply = () => {
+      const needle = input.value.trim();
+      const visible = sorted.filter((service) => matches2(service, needle));
+      tbody.replaceChildren(...visible.map(rowFor2));
+      if (visible.length === 0) {
+        tbody.append(h("tr", null, h("td", { attrs: { colspan: "4" } }, h("span", { class: "muted-text", text: "No services match this search." }))));
+      }
+      count.textContent = needle ? `${visible.length} of ${sorted.length} services` : `${sorted.length} service${sorted.length === 1 ? "" : "s"}`;
+      replaceHash(servicesHash(needle ? { q: needle } : void 0));
+    };
+    input.addEventListener("input", apply);
+    apply();
+    const columns = ["Service", "Owning team", "Project", "Environments"];
+    return h(
+      "div",
+      null,
+      h("div", { class: "field service-search" }, h("label", { text: "Find a service", attrs: { for: "service-search" } }), input),
+      count,
+      h(
+        "div",
+        { class: "table-wrap" },
+        h(
+          "table",
+          { class: "data-table services-table" },
+          h("caption", { class: "visually-hidden", text: "Services you can view" }),
+          h("thead", null, h("tr", null, ...columns.map((column) => h("th", { text: column, attrs: { scope: "col" } })))),
+          tbody
+        )
+      ),
+      role === "member" ? h("p", { class: "field-hint", text: "Environment and project names are visible to administrators; this view shows counts or IDs where a name is not available to you." }) : null
+    );
+  }
+
+  // src/pages/services/release.ts
+  var reportedLimit = 10;
+  function renderReleaseDetail(root, context, serviceId, releaseId) {
+    const controller = new AbortController();
+    let disposed = false;
+    const back = h("a", { class: "back-link", attrs: { href: serviceHash(serviceId) }, text: "\u2190 Back to service" });
+    async function load() {
+      mount(root, back, loadingBlock("Loading release\u2026"));
+      try {
+        const service = (await listServices(controller.signal)).find((item) => item.id === serviceId);
+        if (disposed) return;
+        if (!service) {
+          mount(root, h("a", { class: "back-link", attrs: { href: servicesHash() }, text: "\u2190 All services" }), emptyBlock("Service not found", "It does not exist, or you do not have access to it."));
+          return;
+        }
+        const release = (await listReleases(serviceId, controller.signal)).find((item) => item.id === releaseId);
+        if (disposed) return;
+        if (!release) {
+          mount(root, back, emptyBlock("Release not found", "No release with this ID is registered for this service, or you do not have access to it."));
+          return;
+        }
+        render(service, release);
+      } catch (error) {
+        if (disposed || isAbort2(error)) return;
+        if (error instanceof ApiError && error.status === 404) {
+          mount(root, back, emptyBlock("Release not found", "The service does not exist, or you do not have access to it."));
+          return;
+        }
+        mount(root, back, errorBlock(error, () => void load()));
+      }
+    }
+    function render(service, release) {
+      const deploymentsHost = h("div", { class: "section-host" });
+      mount(
+        root,
+        back,
+        h("div", { class: "detail-header" }, h("div", null, h("p", { class: "eyebrow", text: "Registered release" }), h("h2", { text: release.id }), h("p", { class: "detail-sub" }, "of ", h("a", { attrs: { href: serviceHash(service.id) }, text: service.name })))),
+        h(
+          "div",
+          { class: "registered-banner", attrs: { role: "note" } },
+          h("p", null, h("strong", { text: "Registered, not deployed." })),
+          h("p", { text: "This is Launchpad's immutable record of a source snapshot and its artifacts. Registering it did not build, upload, check or deploy anything, and Launchpad has not confirmed that these artifacts exist. Deployments are run by your CI/CD systems and reported separately, below." })
+        ),
+        section("Registration", "registration", null, facts([["Release ID", identifier(release.id)], ["Service", h("a", { attrs: { href: serviceHash(service.id) }, text: service.name })], ["Registered", time(release.createdAt)], ["Registered by", registeredBy(release)], ...credentialRow(release)])),
+        section("Source", "source", null, sourceBlock(release)),
+        section("Artifacts", "artifacts", "Immutable: there is no way to change or delete a release or its artifacts. Locations identify an artifact; they are not credentials and do not prove access.", artifactsBlock(release)),
+        section("Deployments reported for this release", "deployments", observedNote(), deploymentsHost)
+      );
+      asyncSection(
+        deploymentsHost,
+        "Loading deployments\u2026",
+        () => listObservations({ service_id: service.id, release_id: release.id }, null, controller.signal, reportedLimit),
+        (page) => page.items.length === 0 ? emptyBlock("No reported deployments are matched to this release", "Launchpad links a report to a release when the reported artifact digests match this one. Nothing reported so far does.") : h("div", null, deploymentsTable(page.items, context.directory), h("p", { class: "section-link" }, h("a", { attrs: { href: buildHash(["deployments"], { service_id: service.id, release_id: release.id }) }, text: page.nextAfter ? "View all matching deployments \u2192" : "Open in Deployments \u2192" }))),
+        controller.signal
+      );
+    }
+    void load();
+    return () => {
+      disposed = true;
+      controller.abort();
+    };
+  }
+  function credentialRow(release) {
+    return release.createdByCredentialId ? [["Credential", identifier(release.createdByCredentialId)]] : [];
+  }
+  function sourceBlock(release) {
+    if (release.sources.length > 0) {
+      return h(
+        "div",
+        null,
+        h("p", { class: "section-intro", text: "Each commit was checked against its linked repository through source control when the release was registered." }),
+        ...release.sources.map((source) => facts([["Repository", h("code", { text: source.repositoryUrl })], ["Path", h("code", { text: source.sourcePath })], ["Commit", identifier(source.commit, "commit")]]))
+      );
+    }
+    if (release.sourceCommit) {
+      return h("div", null, h("p", { class: "section-intro", text: "This service has no linked repository, so Launchpad recorded the commit as the registrant stated it and did not verify it." }), facts([["Commit (claimed)", identifier(release.sourceCommit, "commit")]]));
+    }
+    return h("p", { class: "muted-text", text: "No source is recorded for this release." });
+  }
+  function artifactsBlock(release) {
+    if (release.artifacts.length === 0) return h("p", { class: "muted-text", text: "This release has no artifacts." });
+    return h("div", { class: "artifact-list" }, ...release.artifacts.map((artifact) => artifactCard(artifact)));
+  }
+
+  // src/pages/services/index.ts
+  function renderServices2(root, context, route) {
+    const [, serviceId, third, releaseId] = route.segments;
+    if (serviceId && third === "releases" && releaseId) return renderReleaseDetail(root, context, serviceId, releaseId);
+    if (serviceId) return renderServiceDetail(root, context, serviceId);
+    return renderServiceList(root, context, route.query);
+  }
+
   // src/app.ts
   var legacyPages = /* @__PURE__ */ new Set(["overview", "catalog", "delivery", "organization"]);
+  var sharedPages = /* @__PURE__ */ new Set(["deployments", "services"]);
   function element(id) {
     const found = document.getElementById(id);
     if (!found) throw new Error(`Missing #${id} in index.html`);
@@ -2412,7 +2975,8 @@
       element("console-navigation").hidden = false;
     }
     const directory = await directoryPromise;
-    const host = element("deployments-root");
+    const deploymentsHost = element("deployments-root");
+    const servicesHost = element("services-root");
     let dispose = () => void 0;
     let suppressNavigationEvent = false;
     const navigate = (hash) => {
@@ -2424,7 +2988,7 @@
       dispose = () => void 0;
       const requested = parseHash(window.location.hash);
       let page = requested.segments[0] ?? (role === "admin" ? "overview" : "deployments");
-      if (page !== "deployments" && !(role === "admin" && legacyPages.has(page))) page = role === "admin" ? "overview" : "deployments";
+      if (!sharedPages.has(page) && !(role === "admin" && legacyPages.has(page))) page = role === "admin" ? "overview" : "deployments";
       suppressNavigationEvent = true;
       try {
         showConsolePage(page);
@@ -2433,7 +2997,9 @@
       }
       if (page === "deployments") {
         const deploymentsRoute = requested.segments[0] === "deployments" ? requested : parseHash(buildHash(["deployments"]));
-        dispose = renderDeployments(host, { directory, role, navigate }, deploymentsRoute);
+        dispose = renderDeployments(deploymentsHost, { directory, role, navigate }, deploymentsRoute);
+      } else if (page === "services") {
+        dispose = renderServices2(servicesHost, { directory, role, navigate }, requested);
       }
     }
     const onPage = (event) => {

@@ -19,6 +19,7 @@ let activeConsolePage = "overview";
 
 const consolePages = {
   overview: ["Overview", "Your organization, services, and delivery activity at a glance."],
+  services: ["Services", "The services registered in Launchpad, who owns them, and the releases registered for them. Registering a release records what was built; it does not deploy it."],
   deployments: ["Deployments", "What your CI/CD systems have reported deploying. Launchpad records and correlates these reports; it did not run the deployments."],
   catalog: ["Catalog", "Browse services and group related work into projects."],
   delivery: ["Delivery", "Manage releases, deployment requests, environments, and capabilities."],

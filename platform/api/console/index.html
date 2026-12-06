@@ -36,6 +36,7 @@
       <div id="notice" class="notice" role="status" aria-live="polite" hidden></div>
       <nav id="console-navigation" class="console-navigation" aria-label="Workspace sections" hidden>
         <button class="nav-item is-active" type="button" aria-current="page" data-page="overview" data-legacy-page>Overview</button>
+        <button class="nav-item" type="button" data-page="services">Services</button>
         <button class="nav-item" type="button" data-page="deployments">Deployments</button>
         <button class="nav-item" type="button" data-page="catalog" data-legacy-page>Catalog</button>
         <button class="nav-item" type="button" data-page="delivery" data-legacy-page>Delivery</button>
@@ -82,6 +83,9 @@
       </section>
 
       <section id="admin-view" hidden>
+        <section id="services-page" class="panel section-panel" data-console-page="services">
+          <div id="services-root"></div>
+        </section>
         <section id="deployments-page" class="panel section-panel" data-console-page="deployments">
           <div id="deployments-root"></div>
         </section>

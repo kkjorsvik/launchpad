@@ -11,7 +11,7 @@
 // The server must already hold at least one reported deployment; see
 // docs/web-console.md ("Verifying against a live control plane").
 import { describe, expect, it } from "vitest";
-import { parseEnvironments, parseObservationEvent, parseObservationRun, parsePage, parseServices } from "../src/api/contract";
+import { parseEnvironments, parseObservationEvent, parseObservationRun, parsePage, parseProjects, parseRegisteredReleases, parseServices, parseTeams } from "../src/api/contract";
 
 const env = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env ?? {};
 const base = env.LAUNCHPAD_CONTRACT_URL;
@@ -55,5 +55,47 @@ describe.skipIf(!base || !token)("live control plane contract", () => {
       expect(second.items[0]?.id).not.toBe(first.items[0]?.id);
     }
     parsePage(await get("/v1/deployment-observations?state=failed"), "filtered", parseObservationRun);
+  });
+
+  it("parses the real release registry for every service, including typed and legacy artifacts", async () => {
+    const serviceList = parseServices(await get("/v1/services"));
+    const seen = new Set<string>();
+    let total = 0;
+    for (const service of serviceList) {
+      const releases = parseRegisteredReleases(await get(`/v1/services/${service.id}/releases`));
+      for (const release of releases) {
+        total += 1;
+        expect(release.serviceId).toBe(service.id);
+        expect(release.artifacts.length).toBeGreaterThan(0);
+        for (const artifact of release.artifacts) {
+          seen.add(artifact.type);
+          expect(artifact.digest).toMatch(/^sha256:[0-9a-f]{64}$/);
+        }
+      }
+    }
+    expect(total).toBeGreaterThan(0);
+    console.log(`live contract: parsed ${total} releases with artifact types: ${[...seen].sort().join(", ")}`);
+  });
+
+  it("resolves ownership names from the real team and project lists", async () => {
+    const teams = parseTeams(await get("/v1/teams"));
+    parseProjects(await get("/v1/projects"));
+    const owners = new Set(parseServices(await get("/v1/services")).map((service) => service.owningTeamId));
+    for (const owner of owners) expect(teams.some((team) => team.id === owner)).toBe(true);
+  });
+
+  it("links every observation matched to a release to a release the registry actually lists", async () => {
+    const runs = parsePage(await get("/v1/deployment-observations?limit=100"), "list", parseObservationRun).items;
+    let linked = 0;
+    for (const run of runs) {
+      const releaseId = run.derived.release.id;
+      if (!releaseId) continue;
+      linked += 1;
+      const releases = parseRegisteredReleases(await get(`/v1/services/${run.derived.serviceId}/releases`));
+      expect(releases.some((release) => release.id === releaseId)).toBe(true);
+      const filtered = parsePage(await get(`/v1/deployment-observations?service_id=${run.derived.serviceId}&release_id=${releaseId}`), "filtered", parseObservationRun);
+      expect(filtered.items.some((item) => item.id === run.id)).toBe(true);
+    }
+    expect(linked).toBeGreaterThan(0);
   });
 });

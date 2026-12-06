@@ -73,6 +73,41 @@ export const environments = [
   { id: "env_prod", slug: "prod", name: "Production", approval_policy: "required" },
 ];
 
+export const teams = [{ id: "team_a", slug: "platform", name: "Platform" }];
+export const projects = [{ id: "proj_a", slug: "storefront", name: "Storefront" }];
+
+/** A typed OCI artifact exactly as GET /v1/services/{id}/releases returns it. */
+export function ociArtifactJson(overrides: Record<string, unknown> = {}): Record<string, any> {
+  return deepMerge(
+    { id: "art_oci", name: "app", type: "oci-image", digest, media_type: "application/vnd.oci.image.manifest.v1+json", locator: { registry: "registry.example.com", repository: "acme/catalog" } },
+    overrides,
+  );
+}
+
+export function staticArtifactJson(overrides: Record<string, unknown> = {}): Record<string, any> {
+  return deepMerge(
+    { id: "art_site", name: "site", type: "static-bundle", digest: otherDigest, media_type: "application/zip", locator: { bucket: "acme-artifacts", key: "site/1.2.3/site.zip", version_id: "3sL4kqtJlcpXroDTDmJ" } },
+    overrides,
+  );
+}
+
+/** A human-registered release for a service without linked repositories (unverified source claim). */
+export function releaseJson(overrides: Record<string, unknown> = {}): Record<string, any> {
+  return deepMerge(
+    {
+      id: "rel_example",
+      service_id: "svc_catalog",
+      source_commit: "0123456789abcdef0123456789abcdef01234567",
+      sources: [],
+      image_digest: digest,
+      artifacts: [ociArtifactJson()],
+      created_by: "usr_human",
+      created_at: "2026-12-02T09:00:00Z",
+    },
+    overrides,
+  );
+}
+
 export { digest, otherDigest };
 
 function deepMerge(base: Record<string, any>, extra: Record<string, any>): Record<string, any> {

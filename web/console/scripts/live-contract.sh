@@ -76,6 +76,12 @@ loc='{"account_id":"123456789012","region":"us-east-1","cluster":"catalog-dev","
 # A trusted destination binding for (catalog, dev) and one registered release.
 call "$admin" POST /v1/destination-bindings "{\"service_id\":\"$svc\",\"environment_id\":\"$dev\",\"destination_type\":\"aws-ecs\",\"locator\":$loc,\"enabled\":true}" >/dev/null
 call "$admin" POST "/v1/services/$svc/releases" "{\"source_commit\":\"$commit\",\"artifacts\":[{\"name\":\"image\",\"type\":\"oci-image\",\"digest\":\"$d1\",\"media_type\":\"application/vnd.oci.image.manifest.v1+json\",\"locator\":{\"registry\":\"registry.example.com\",\"repository\":\"acme/catalog\"}}]}" >/dev/null
+# Two more release shapes, so the catalog contract is exercised beyond a single OCI image:
+# the legacy image-only form, and one release with an OCI image plus a static bundle.
+commit2=1111111111111111111111111111111111111111
+commit3=2222222222222222222222222222222222222222
+call "$admin" POST "/v1/services/$svc/releases" "{\"source_commit\":\"$commit2\",\"image_digest\":\"$d3\"}" >/dev/null
+call "$admin" POST "/v1/services/$svc/releases" "{\"source_commit\":\"$commit3\",\"artifacts\":[{\"name\":\"app\",\"type\":\"oci-image\",\"digest\":\"$d2\",\"media_type\":\"application/vnd.oci.image.manifest.v1+json\",\"locator\":{\"registry\":\"registry.example.com\",\"repository\":\"acme/catalog\"}},{\"name\":\"site\",\"type\":\"static-bundle\",\"digest\":\"$d3\",\"media_type\":\"application/zip\",\"locator\":{\"bucket\":\"acme-artifacts\",\"key\":\"site/1.2.3/site.zip\",\"version_id\":\"3sL4kqtJlcpXroDTDmJ\"}}]}" >/dev/null
 
 # A machine identity that may report for (catalog, dev) and (catalog, prod).
 machine="$(json "$(call "$admin" POST /v1/machine-identities '{"name":"CI reporter"}')" id)"

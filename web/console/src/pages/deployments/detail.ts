@@ -5,6 +5,7 @@ import { ApiError } from "../../api/errors";
 import { h, mount, type Child } from "../../lib/dom";
 import { formatDuration, humanize, parseTime } from "../../lib/format";
 import { buildHash } from "../../lib/router";
+import { releaseHash, serviceHash } from "../services/shared";
 import { destinationSummary, flagPills, identifier, statePill, time, yesNoUnknown } from "../../ui/components";
 import { evidenceSection, facts } from "../../ui/evidence";
 import { flagInfo, sortFlags } from "../../ui/flags";
@@ -141,7 +142,7 @@ function derivedSection(run: ObservationRun, directory: Directory): HTMLElement 
     "derived",
     "What Launchpad worked out",
     facts([
-      ["Service", h("span", null, directory.serviceName(d.serviceId), h("span", { class: "muted-text", text: ` · ${d.serviceId}` }))],
+      ["Service", h("span", null, directory.service(d.serviceId) ? h("a", { attrs: { href: serviceHash(d.serviceId) }, text: directory.serviceName(d.serviceId) }) : directory.serviceName(d.serviceId), h("span", { class: "muted-text", text: ` · ${d.serviceId}` }))],
       ["Environment", h("span", null, directory.environmentName(d.environmentId), h("span", { class: "muted-text", text: ` · ${d.environmentId}` }))],
       ["Outcome", h("span", null, statePill(d.state, d.stale), h("span", { class: "muted-text", text: ` computed from ${d.eventCount} reported event${d.eventCount === 1 ? "" : "s"}; arrival order does not change it` }))],
       ["Registered release", releaseMatch(run)],
@@ -159,7 +160,7 @@ function releaseMatch(run: ObservationRun): HTMLElement {
     "div",
     null,
     h("div", { text: matchLabel(release.match) }),
-    release.id ? h("div", { class: "muted-text" }, "Release ", identifier(release.id)) : null,
+    release.id ? h("div", { class: "muted-text" }, "Release ", identifier(release.id), " ", h("a", { attrs: { href: releaseHash(run.derived.serviceId, release.id) }, text: "View registered release" })) : null,
     release.artifactIds.length ? h("div", { class: "muted-text", text: `${release.artifactIds.length} registered artifact${release.artifactIds.length === 1 ? "" : "s"} linked` }) : null,
     release.sourceMismatch ? h("div", { class: "match-warning", text: "The reported source commit differs from the registered release." }) : null,
   );

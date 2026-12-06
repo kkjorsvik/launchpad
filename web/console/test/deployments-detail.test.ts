@@ -260,3 +260,21 @@ describe("deployment detail", () => {
     expect(root.querySelector("[data-evidence]")).toBeNull();
   });
 });
+
+describe("deployment detail links into the catalog", () => {
+  it("links the service and the matched registered release", async () => {
+    stubFetch({ [runRoute]: () => runJson(), [eventsRoute]: () => page([eventJson(), finishEventJson()]) });
+    mountDetail();
+    await settle();
+    const derived = section("derived");
+    expect(derived.querySelector('a[href="#/services/svc_catalog"]')).not.toBeNull();
+    expect(derived.querySelector('a[href="#/services/svc_catalog/releases/rel_example"]')!.textContent).toBe("View registered release");
+  });
+
+  it("offers no release link when no registered release matched", async () => {
+    stubFetch({ [runRoute]: () => runJson({ derived: { release: { id: null, match: "unmatched", artifact_ids: [] } } }), [eventsRoute]: () => page([]) });
+    mountDetail();
+    await settle();
+    expect(section("derived").querySelector('a[href*="/releases/"]')).toBeNull();
+  });
+});
