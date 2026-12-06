@@ -6,6 +6,10 @@ deployments nor verifies artifact existence or the actual state of infrastructur
 Cloud execution is disabled. This guide is for evaluation and operator review,
 not an authorization to deploy to an existing server.
 
+For a persistent site, use the [operator checklist](operator-installation-checklist.md).
+For release acceptance, the [archive rehearsal](v0.1-acceptance.md) verifies
+actual distributed binaries and source rather than just local builds.
+
 ## 1. Choose a verified build
 
 Use the [distribution guide](../packaging/release/README.md) to verify the
@@ -42,7 +46,8 @@ synthetic matching version metadata, bootstraps the synthetic organization
 and checks the following sequence via the actual HTTP API and CLI:
 
 1. Anonymous, unknown-user and worker routes are denied; no worker runs.
-2. An administrator creates a team, environment and service.
+2. An administrator creates a team, environment and service, renames the
+   service and adds an existing environment using optimistic revisions.
 3. A Kubernetes-shaped destination binding is recorded with a synthetic
    stable cluster ID, not an API endpoint or credential.
 4. A machine identity is registered with a source, exact service release
@@ -54,11 +59,13 @@ and checks the following sequence via the actual HTTP API and CLI:
    indicates the API accepted the report, not that an actual deployment ran.
 7. The human API reads the derived state and three immutable events, historical
    binding reference and explicit not-evaluated authorization/verification.
-   The machine credential is revoked and subsequent authentication fails.
+   A binding revision is changed without rewriting prior correlation; the
+   machine credential is rotated and revoked, with subsequent authentication
+   denied.
 8. Stop and recover disposable PostgreSQL: readiness becomes 503 while
    liveness remains 200, and authorized reads recover without an API restart.
    The packaging harness takes a checksummed backup, exercises refused restore,
-   failed-restore rollback and successful restore, then restarts the API.
+   failed-restore rollback and successful restore, then restarts the API and checks restored delivery/audit history.
 9. The disposable project's containers, networks, volumes and credentials
    are removed. The script reports failed assertions or cleanup as non-zero.
 

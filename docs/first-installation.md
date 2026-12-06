@@ -5,6 +5,9 @@ not required for the pipeline to deploy successfully. No cloud execution,
 worker, cloud credentials, infrastructure discovery or automatic rollback
 is enabled by this guide.
 
+For a persistent installation, complete the [operator checklist](operator-installation-checklist.md)
+first; for a disposable candidate, follow [release acceptance](v0.1-acceptance.md).
+
 ## 1. Installation and database
 
 Use a dedicated single-instance environment. Choose
@@ -61,6 +64,10 @@ Use the IDs actually returned by each create (201):
 | POST /v1/machine-identities/MACHINE/grants | {"capability":"release.register","service_id":"SERVICE"} |
 | POST /v1/machine-identities/MACHINE/grants | {"capability":"deployment.observation.report","service_id":"SERVICE","environment_id":"ENV"} |
 | POST /v1/machine-identities/MACHINE/credentials | {"grant_ids":["RELEASE_GRANT","REPORT_GRANT"],"expires_at":"RFC3339_EXPIRY"} |
+
+To rename a service or associate an additional existing environment, read the
+service revision and use the [service lifecycle API](../platform/api/service-lifecycle.md).
+Association is administrator-only; historical associations cannot be removed yet.
 
 The expiry above is a placeholder: use a short operator-selected future
 expiry within the API's 90-day maximum. Record the credential ID and

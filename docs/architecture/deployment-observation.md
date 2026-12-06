@@ -1,7 +1,8 @@
 # Deployment observation and CI/CD integration
 
-Status: **proposal awaiting owner review. Design only; nothing in this document
-exists in code.** Tags: **[Verified]** (observed in the repository at `1e2be14`, with
+**Implemented in v0.1:** machine identities, scoped grants and revocable bearer credentials, release registration, append-only observation runs/events, correlation and human read APIs. Federation, external verification, general audit read UX and policy-gated execution remain deferred. The original design below is historical; actual schemas and behavior are specified in [observation API](../../platform/api/deployment-observations.md) and [machine API](../../platform/api/machine-identities.md).
+
+Original proposal: Tags: **[Verified]** (observed in the repository at `1e2be14`, with
 a path or symbol cited), **[Proposed]**, **[Open]**, as in the
 [overview](overview.md).
 
@@ -49,7 +50,7 @@ approvals for externally started deployments. Each is a later, separate decision
 | Attempts | `deployments` row per job attempt; `status` and `outcome_code` are unconstrained text; NOT NULL FKs to `jobs` and `deployment_requests` | `000001_initial.sql:170` |
 | Execution | The worker validates a claim and **always fails with `cloud_execution_disabled`**. Therefore *every real deployment today is performed outside Launchpad*; Launchpad's `deployments` table can only ever describe attempts by a worker that cannot execute anything | `worker/worker.go` |
 | Real delivery | `publish-image.yml` builds, publishes, deploys to ECS, verifies, rolls back. Independent of the API. Writes a `ReleaseRecord` even on failure | `.github/workflows/publish-image.yml`, `tools/release/.../record.py`, `ecs_deploy.py` |
-| Inbound reporting | **None.** No endpoint accepts pipeline reports | `api/` |
+| Inbound reporting (original baseline) | **None at proposal time.** Superseded by the implemented observation API | `api/` |
 | Non-human callers | Only the worker, with one shared static token on loopback-only `/internal/v1/jobs/*` | `api/worker_auth.go`, `worker/client.go` |
 | Principal model | `Principal{UserID}` only. `RequireAuthentication` rejects anything without a user ID | `api/handler.go`, `api/auth.go` |
 | Bearer verification | Generic OIDC bearer path requires RFC 9068 `at+jwt` tokens with the API audience, or WorkOS/Cognito shapes. **A GitHub Actions OIDC token is none of these** and cannot be accepted by it | `api/oidc_auth.go` `verifyAccessToken` |

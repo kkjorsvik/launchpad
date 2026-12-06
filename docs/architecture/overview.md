@@ -1,7 +1,8 @@
 # Launchpad architecture overview
 
-Status: **proposal awaiting owner review.** Nothing in this directory changes
-behavior. Statements are tagged so that fact, design and open question are never
+**Current v0.1 implementation:** see [capability status](v0.1-status.md) and the [roadmap](implementation-roadmap.md). The vision, modes and principles below are retained as architectural context, not a promise of managed execution. Launchpad records external observations without authorizing or performing their deployment.
+
+Historical design conventions: Statements are tagged so that fact, design and open question are never
 confused:
 
 - **[Verified]** — observed in repository files at commit `b817e79`. A path or

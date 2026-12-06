@@ -1,26 +1,37 @@
 # Architecture decisions and implementation sequence
 
-Status: **proposal awaiting owner review.** Every item below is `Proposed`; **no item
-is complete merely because it appears here.** Tags: **[Verified]**, **[Proposed]**,
-**[Open]** as in [overview](overview.md). Terminology is defined in
-[providers](providers.md).
+Status: **v0.1 observed-mode implementation and release acceptance.**
+The baseline is merged PR #105, commit `43b484c93698ffbf116c179feb2d82d0452f7bee`.
+The original sequence, decisions and risks below are retained for historical
+context; they are not the current implementation queue. See
+[v0.1 capability status](v0.1-status.md) for authoritative implementation links.
 
-## 1. Baseline from the repository
+## 1. Current roadmap
 
-**[Verified]** at `b817e79`:
+| Stage | v0.1 status | Remaining work |
+| --- | --- | --- |
+| S0 Foundation | Implemented: additive migrations, authorization, audit, lifecycle and integration CI | Continue regression testing |
+| S1 Provider connections | Implemented: compile-time GitHub registry, restricted credential aliases and routing | Additional adapters only on demand |
+| S2 Trusted bindings | Implemented: administrator-authored revisioned ECS, Kubernetes and S3 locators | Legacy TOML import and execution selection not implemented |
+| S3 Operation record | Partial: separate observed runs/events and typed derived outcomes | Managed dispatch state/operations not implemented |
+| S4 Fake executor | Deferred | No runtime dispatch, even fake |
+| S5 Observed reporting | Implemented: scoped bearer identities, release registration, observation API, reporter | Federated workload authentication, external verification |
+| S6 Managed GHA/ECS | Deferred | No managed executor |
+| S7 Typed artifacts | Implemented: OCI and static bundle, immutable sets | Additional artifact types on demand; worker remains validation-only |
+| S8 S3/K3s integration | Implemented examples and disposable rehearsals | Real operator onboarding remains unverified |
+| S9 Policy-gated | Deferred | No external enforcement tickets |
+| S10 SCM routing | Partial: explicit GitHub connection routing | Forgejo/Gitea and generic Git verification deferred |
+| S11–S13 | Deferred | Woodpecker execution, non-Git revision model, external discovery |
 
-| Area | State |
-| --- | --- |
-| Control-plane API, PostgreSQL persistence, OIDC auth, teams/services/environments/grants, repository links, releases, deployment requests, approvals | Implemented (`platform/`) |
-| Durable job leasing with claim-time authorization re-check | Implemented (`storage/postgres/job_leases.go`) |
-| GitHub repository/commit verification | Implemented (`sourcecontrol/githubapp`) |
-| Worker | Validation-only; always fails `cloud_execution_disabled` (`worker/worker.go`) |
-| Provider abstraction | One interface, one implementation (`sourcecontrol.Verifier`) |
-| Real delivery (GitHub Actions → ECR → ECS) | Implemented in Python + workflows; **not connected to the API** |
-| Bindings | TOML file read by Python only (`platform/environments/dev.toml`) |
-| Audit | Table with append-only trigger; partial writes (queue, claim) |
-| Inbound pipeline reporting, callbacks, webhooks | None |
-| Discovery/inventory | None |
+**Current release gate:** accept generated source/CLI archives, single-instance
+Compose/Kubernetes, OIDC and database recovery; validate scoped reporting,
+service metadata lifecycle and console reads. Freeze scope, fix demonstrated
+blockers, and obtain explicit operator approval. See [acceptance checklist](../v0.1-acceptance.md).
+No managed execution, publication or persistent site installation is implied.
+
+**After v0.1:** prioritize real observed-mode feedback, bounded service/environment
+association disablement, operator diagnostics and release supply-chain signing/SBOM/provenance.
+Only revisit S4/S6/S9 after an explicit decision to introduce execution.
 
 ## 2. Principles for sequencing
 
@@ -34,7 +45,7 @@ is complete merely because it appears here.** Tags: **[Verified]**, **[Proposed]
 5. **Each stage is independently shippable and leaves the existing ECS pipeline
    working untouched.**
 
-## 3. Sequence
+## 3. Original proposed sequence (historical)
 
 Dependencies are written as `needs: Sx`. Sizes are rough (S/M/L) and are guesses, not
 estimates.
@@ -70,7 +81,7 @@ flowchart TD
 ### S0 — Foundation hardening (assigned to Codex)
 
 PostgreSQL integration tests, migration validation, persistence tests and the
-associated CI. Status: **in progress elsewhere; not assessed by this document.**
+associated CI. Original status: assigned elsewhere; now implemented (see §1).
 
 **Gate:** do not start any schema-changing stage (S1–S3, S7, S10 steps that migrate)
 until S0's migration validation is merged, so new migrations are validated by it
@@ -176,7 +187,7 @@ rather than racing it.
 - Start with `RuntimeInspector` slices; inventory and graph later.
 - Explicitly deferred until core deployment coordination is functional.
 
-## 4. Decision points
+## 4. Original decision points
 
 | ID | Decision | Options | Recommendation | Needed by |
 | --- | --- | --- | --- | --- |
@@ -191,7 +202,7 @@ rather than racing it.
 | D9 | Separate dispatch job from long-running execution watch | Single job; split | Split when the first real executor needs >lease durations | S6 |
 | D10 | Approval expiry | Never; per-environment time limit | Per-environment limit for production | S3/S9 |
 
-## 5. Architectural risks
+## 5. Original architectural risks
 
 1. **Two catalogs** (files read by Python, PostgreSQL read by Go) remain unreconciled.
    Every later stage leans on one of them. Decide authority before S2.
@@ -210,7 +221,7 @@ rather than racing it.
 7. **Scope creep** into a CI engine (SSH executor, log streaming) and into monitoring.
 8. **Migration collisions** with Codex's persistence work.
 
-## 6. Existing constraints to respect
+## 6. Original constraints to respect
 
 - `platform/domain` is described as "storage-neutral" with no persistence or wire
   format (`domain/doc.go`); keep provider and SDK code out of it.
@@ -225,7 +236,7 @@ rather than racing it.
 - `domain.AuditEvent` comment says immutable storage is not implemented while a
   trigger enforces append-only: documentation drift to correct.
 
-## 7. Unresolved questions
+## 7. Original questions (some resolved for v0.1)
 
 1. Is the intended long-term catalog authority PostgreSQL, the repository manifest, or
    a reconciliation of both?
@@ -240,7 +251,7 @@ rather than racing it.
 6. Self-hosted OIDC: which IdP, and who verifies the claim `email_verified` handling
    used by invitations (`workos_auth.go`/`oidc_auth.go`)?
 
-## 8. Conflicts with other planned work
+## 8. Historical coordination notes
 
 Likely overlap with Codex's PostgreSQL integration, migration validation and CI work:
 
@@ -252,11 +263,11 @@ Likely overlap with Codex's PostgreSQL integration, migration validation and CI 
 - **Docs:** `docs/platform-data-model.md` and `docs/go-api.md` will need updates when
   any stage lands; this directory deliberately does not edit them.
 
-## 9. Status tracking
+## 9. Decisions realized in v0.1
 
-Nothing below is complete.
-
-| Stage | Status |
-| --- | --- |
-| S0 | Assigned elsewhere; not assessed here |
-| S1–S13 | Proposed — not started |
+D1: organization administrators manage provider connections. D2: PostgreSQL
+stores administrator-authored immutable binding revisions; legacy Python
+TOML remains independent. D4: scoped, expiring, revocable machine bearer
+credentials; federation deferred. D5: typed artifacts landed first, with
+legacy OCI compatibility. D3/D6–D10 remain managed-mode design decisions,
+not executed policy. See §1 for the updated stage status.

@@ -92,6 +92,16 @@ Use repository rules to prevent tag movement, including between the final
 remote tag check and draft creation. A failed or duplicate draft attempt
 requires operator review; assets are not automatically overwritten.
 
+## Disposable archive acceptance
+
+From a reviewed committed source checkout on Linux, run
+`bash packaging/release/acceptance.sh HEAD`. It builds and verifies all
+assets, extracts the source into a private temporary directory and installs
+it via disposable Compose. The packaged native reporter (not a new build)
+exercises the real API with matching manifest metadata. All infrastructure
+and temporary assets are removed. No tag, release, registry push or external
+workload is created. See the [acceptance checklist](../../docs/v0.1-acceptance.md).
+
 ## Verify and install
 
 Download the assets from the trusted release together with SHA256SUMS.
