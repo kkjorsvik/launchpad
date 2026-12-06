@@ -50,7 +50,12 @@ func TestRuntimeGracefulShutdown(t *testing.T) {
 			}
 			go func() { done <- runRuntime(ctx, targets, rt, logger, grace) }()
 			result := make(chan string, 1)
-			client := &http.Client{Timeout: 3 * time.Second}
+			// One connection per request, closed afterwards. With keep-alive, the client can
+			// dial a second connection while an idle one is being returned to its pool and
+			// never use it. The server counts such a connection as new, not idle, so
+			// Shutdown waits for it until the grace period ends, and the drain case then
+			// fails with a forced shutdown on slow or single-CPU machines.
+			client := &http.Client{Timeout: 3 * time.Second, Transport: &http.Transport{DisableKeepAlives: true}}
 			readyResponse, err := client.Get("http://" + targets[0].listener.Addr().String() + "/ready")
 			if err != nil {
 				t.Fatal("readiness unavailable at startup")
