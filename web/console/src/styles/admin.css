@@ -103,3 +103,18 @@
 .filter-row .field { min-width: 180px; flex: 1 1 180px; max-width: 280px; }
 .registered-revision { display: grid; gap: 4px; }
 .revision-line { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+
+/* Shell: skip link, route announcement, and the pointers between older and newer pages. */
+.skip-link { position: absolute; left: 8px; top: -56px; z-index: 60; padding: 10px 14px; color: #fff; background: #101828; border: 0; border-radius: 8px; font-size: 13px; font-weight: 650; cursor: pointer; }
+.skip-link:focus { top: 8px; outline: 2px solid #fff; outline-offset: 2px; box-shadow: 0 0 0 4px #101828; }
+.page-shell:focus { outline: none; }
+#workspace-title:focus { outline: none; }
+#workspace-title:focus-visible { outline: 2px solid var(--blue); outline-offset: 4px; border-radius: 4px; }
+.overview-tasks { margin-top: 20px; }
+.overview-heading { margin: 0 0 8px; font-size: 15px; }
+.overview-tasks .overview-links { margin-top: 0; }
+.legacy-pointer { margin: 0 0 14px; padding: 9px 12px; color: #344054; background: #f8fafc; border: 1px solid var(--line); border-radius: 8px; font-size: 13px; line-height: 1.55; }
+.legacy-pointer a { color: var(--blue); font-weight: 600; }
+.legacy-pointer a:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; border-radius: 3px; }
+
+.status-line.status-error { color: #b42318; background: #fef3f2; border: 1px solid #fecdca; }

@@ -8,7 +8,7 @@ import { isAbort, servicesHash } from "../services/shared";
 import type { PlatformContext } from "../platform/shared";
 import { loadOnboardingFacts, toFacts, type LoadedFacts } from "./facts";
 import { onboardingProgress, type OnboardingProgress } from "./model";
-import { credentialStep, destinationStep, environmentStep, firstReportExists, grantsStep, identityStep, observationStep, reportingStep, serviceStep, type StepContext } from "./steps";
+import { credentialStep, destinationStep, environmentStep, firstReportFrom, grantsStep, identityStep, observationStep, reportingStep, serviceStep, type StepContext } from "./steps";
 
 const pollMilliseconds = 10_000;
 
@@ -144,15 +144,16 @@ export function renderWorkflow(root: HTMLElement, context: PlatformContext, serv
     const sc = stepContext(progress);
     const status = h("span", { class: "muted-text", attrs: { role: "status", "aria-live": "polite" } });
     const check = async (): Promise<void> => {
-      if (!environmentId) return;
+      const identityId = progress.activeIdentity?.identity.id;
+      if (!environmentId || !identityId) return;
       status.textContent = "Checking…";
       try {
-        const found = await firstReportExists(serviceId, environmentId, controller.signal);
+        const found = await firstReportFrom(serviceId, environmentId, identityId, controller.signal);
         if (disposed) return;
-        if (found) {
-          notify("success", "The first report arrived.");
+        if (found.fromIdentity) {
+          notify("success", "A report from this identity arrived.");
           await refresh();
-        } else status.textContent = `Nothing yet. Checked at ${new Date().toLocaleTimeString()}.`;
+        } else status.textContent = `${found.fromOthers ? "Only reports from other identities so far. " : "Nothing yet. "}Checked at ${new Date().toLocaleTimeString()}.`;
       } catch (error) {
         if (disposed || isAbort(error)) return;
         status.textContent = `Could not check (${describeError(error).title}). Trying again shortly.`;

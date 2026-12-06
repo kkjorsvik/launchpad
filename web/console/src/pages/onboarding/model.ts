@@ -49,7 +49,15 @@ export interface OnboardingProgress {
   credentials: readonly MachineCredential[];
   /** True when the service has no environment to choose from: the one thing this workflow cannot fix. */
   noEnvironments: boolean;
-  firstObservation: ObservationRun | null;
+  /**
+   * A report for this service and environment that the chosen identity sent. This is the
+   * relationship the API can establish: a run records its service, its environment and the
+   * machine identity that reported it. Which credential sent it is a separate, event-level
+   * fact that is not part of this check.
+   */
+  receivedObservation: ObservationRun | null;
+  /** A report for the same service and environment from a different identity. It does not confirm the chosen identity. */
+  otherIdentityObservation: ObservationRun | null;
 }
 
 function usable(entry: IdentityFacts): boolean {
@@ -80,7 +88,9 @@ export function onboardingProgress(facts: OnboardingFacts, now: Date = new Date(
   const reportGrant = service && environmentId && activeIdentity ? activeGrant(activeIdentity, reportCapability, service.id, environmentId) : null;
   const releaseGrant = service && activeIdentity ? activeGrant(activeIdentity, releaseCapability, service.id, null) : null;
   const credentials = reportGrant && activeIdentity ? activeIdentity.credentials.filter((credential) => credential.grantIds.includes(reportGrant.id) && isActiveCredential(credential, now)) : [];
-  const firstObservation = service && environmentId ? (facts.observations.find((run) => run.derived.serviceId === service.id && run.derived.environmentId === environmentId) ?? null) : null;
+  const forPair = service && environmentId ? facts.observations.filter((run) => run.derived.serviceId === service.id && run.derived.environmentId === environmentId) : [];
+  const receivedObservation = activeIdentity ? (forPair.find((run) => run.identity.reporterId === activeIdentity.identity.id) ?? null) : null;
+  const otherIdentityObservation = forPair.find((run) => run !== receivedObservation && run.identity.reporterId !== activeIdentity?.identity.id) ?? null;
 
   const done = {
     service: service !== null,
@@ -90,20 +100,20 @@ export function onboardingProgress(facts: OnboardingFacts, now: Date = new Date(
     grants: reportGrant !== null,
     credential: credentials.length > 0,
     // The pipeline's own configuration is invisible to Launchpad. The only proof it exists is that a report arrived.
-    reporting: firstObservation !== null,
-    observation: firstObservation !== null,
+    reporting: receivedObservation !== null,
+    observation: receivedObservation !== null,
   };
 
   const noEnvironments = service !== null && environmentIds.length === 0;
   const detail: Record<keyof typeof done, string> = {
     service: "An existing service in the catalog.",
-    environment: noEnvironments ? "This service has no environments, and the API cannot add one to an existing service." : "One of the service's associated environments.",
+    environment: noEnvironments ? "This service has no environments yet. Associate an existing one." : "One of the service's associated environments.",
     destination: destinationState === "disabled" ? "A destination is registered but disabled. Enable it by revising it." : "Where deployments to this environment are expected to go. Registered configuration, not checked.",
     identity: "What the pipeline authenticates as, and which CI/CD system it reports from.",
     grants: "One grant for exactly this service and environment. Never a wildcard.",
     credential: "The secret is shown once and stored in your CI/CD system's secret store.",
     reporting: "Done in your CI/CD system, where Launchpad cannot see it. Confirmed by the first report.",
-    observation: "Launchpad has received a report for this service and environment. It does not mean the deployment succeeded.",
+    observation: "Launchpad has received a report for this service and environment from this identity. It does not mean the deployment succeeded.",
   };
   const labels: Record<keyof typeof done, string> = {
     service: "Choose the service",
@@ -122,10 +132,10 @@ export function onboardingProgress(facts: OnboardingFacts, now: Date = new Date(
     if (done[id]) state = "done";
     else if (!currentSet) {
       currentSet = true;
-      state = id === "environment" && noEnvironments ? "blocked" : "current";
+      state = "current";
     } else state = "todo";
     return { id, label: labels[id], detail: detail[id], state };
   });
   const current = steps.find((step) => step.state === "current" || step.state === "blocked");
-  return { steps, currentStepId: current?.id ?? null, destinationState, destination, activeIdentity, reporters, reportGrant, releaseGrant, credentials, noEnvironments, firstObservation };
+  return { steps, currentStepId: current?.id ?? null, destinationState, destination, activeIdentity, reporters, reportGrant, releaseGrant, credentials, noEnvironments, receivedObservation, otherIdentityObservation };
 }

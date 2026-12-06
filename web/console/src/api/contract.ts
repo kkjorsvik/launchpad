@@ -255,6 +255,11 @@ export function parsePage<T>(value: unknown, path: string, parseItem: (item: unk
 
 export interface ServiceSummary {
   id: string;
+  /**
+   * Covers the service's name and environment associations. Every edit must send the
+   * revision it read, and a stale one is refused with 409 rather than overwritten.
+   */
+  revision: number;
   slug: string;
   name: string;
   owningTeamId: string;
@@ -263,10 +268,17 @@ export interface ServiceSummary {
   environmentIds: string[];
 }
 
+function positiveInt(value: unknown, path: string): number {
+  const n = num(value, path);
+  if (!Number.isInteger(n) || n < 1) throw new ContractError(path, "a positive integer");
+  return n;
+}
+
 export function parseService(value: unknown, path = "service"): ServiceSummary {
   const s = rec(value, path);
   return {
     id: str(s.id, `${path}.id`),
+    revision: positiveInt(s.revision, `${path}.revision`),
     slug: str(s.slug, `${path}.slug`),
     name: str(s.name, `${path}.name`),
     owningTeamId: str(s.owning_team_id, `${path}.owning_team_id`),
