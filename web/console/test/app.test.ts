@@ -4,7 +4,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import html from "../index.html?raw";
 import { detectSession } from "../src/api/data";
-import { environments, page, runJson, services } from "./fixtures";
+import { environments, page, releaseJson, runJson, services } from "./fixtures";
 import { apiError, resetDom, settle, stubFetch, type Handler, type Recorded } from "./helpers";
 
 let stop: () => void = () => undefined;
@@ -34,6 +34,7 @@ const member: Record<string, Handler> = {
   ...signedIn,
   "GET /v1/services": () => services,
   "GET /v1/users": () => apiError(403, "access_denied"),
+  "GET /v1/teams": () => [{ id: "team_a", slug: "platform", name: "Platform" }],
   "GET /v1/deployment-observations": () => page([runJson()]),
   "GET /v1/deployment-observations/obs_example": () => runJson(),
   "GET /v1/deployment-observations/obs_example/events": () => page([]),
@@ -111,7 +112,7 @@ describe("console shell", () => {
     expect(visible("access-view")).toBe(false);
     expect(visible("member-view")).toBe(false);
     expect(visible("admin-view")).toBe(true);
-    expect(navLabels()).toEqual(["Deployments"]);
+    expect(navLabels()).toEqual(["Services", "Deployments"]);
     expect(activePage()).toBe("deployments");
     expect(document.getElementById("role-badge")!.textContent).toBe("Member");
     expect(document.querySelectorAll("#deployments-root tbody tr")).toHaveLength(1);
@@ -136,7 +137,7 @@ describe("console shell", () => {
       const calls = await boot(member);
       expect(visible("admin-view")).toBe(true);
       expect(visible("member-view")).toBe(false);
-      expect(navLabels()).toEqual(["Deployments"]);
+      expect(navLabels()).toEqual(["Services", "Deployments"]);
       expect(activePage()).toBe("deployments");
       expect(document.getElementById("workspace-title")!.textContent).toBe("Deployments");
       expect(document.getElementById("role-badge")!.textContent).toBe("Member");
@@ -147,9 +148,11 @@ describe("console shell", () => {
 
     it("never calls administrator-only endpoints beyond the single role probe", async () => {
       const calls = await boot(member);
-      const adminOnly = ["/v1/invitations", "/v1/teams", "/v1/projects", "/v1/environments"];
+      // /v1/teams is not administrator-only: the server returns just the caller's own teams.
+      const adminOnly = ["/v1/invitations", "/v1/projects", "/v1/environments"];
       for (const path of adminOnly) expect(paths(calls)).not.toContain(`GET ${path}`);
       expect(paths(calls).filter((p) => p === "GET /v1/users")).toHaveLength(1);
+      expect(paths(calls)).toContain("GET /v1/teams");
     });
 
     it("cannot reach administrator pages by editing the address", async () => {
@@ -186,10 +189,67 @@ describe("console shell", () => {
     });
   });
 
+  describe("services", () => {
+    const releasesRoute = "GET /v1/services/svc_catalog/releases";
+    const catalog = (base: Record<string, Handler>): Record<string, Handler> => ({ ...base, [releasesRoute]: () => [releaseJson()] });
+
+    it("lets a member open the service catalog, a service and a release from the address", async () => {
+      window.location.hash = "#/services";
+      await boot(catalog(member));
+      expect(activePage()).toBe("services");
+      expect(document.getElementById("workspace-title")!.textContent).toBe("Services");
+      expect(document.querySelectorAll("#services-root tbody tr.service-row")).toHaveLength(2);
+      window.location.hash = "#/services/svc_catalog";
+      await settle(15);
+      expect(document.querySelector("#services-root h2")!.textContent).toBe("Catalog API");
+      window.location.hash = "#/services/svc_catalog/releases/rel_example";
+      await settle(15);
+      expect(document.querySelector("#services-root h2")!.textContent).toBe("rel_example");
+      expect(document.querySelector("#services-root .registered-banner")).not.toBeNull();
+    });
+
+    it("opens a service from a shared link on first load", async () => {
+      window.location.hash = "#/services/svc_catalog";
+      const calls = await boot(catalog(member));
+      expect(activePage()).toBe("services");
+      expect(paths(calls)).toContain("GET /v1/services/svc_catalog/releases");
+      expect(document.querySelector("#services-root h2")!.textContent).toBe("Catalog API");
+    });
+
+    it("is reachable from the navigation, and Deployments stays", async () => {
+      await boot(catalog(admin));
+      const click = (label: string) => [...document.querySelectorAll<HTMLElement>("#console-navigation .nav-item")].find((b) => b.textContent === label)!.click();
+      click("Services");
+      await settle(15);
+      expect(window.location.hash).toBe("#/services");
+      expect(activePage()).toBe("services");
+      click("Deployments");
+      await settle(15);
+      expect(activePage()).toBe("deployments");
+      expect(document.querySelectorAll("#deployments-root tbody tr")).toHaveLength(1);
+    });
+
+    it("still keeps members off the administrator pages", async () => {
+      window.location.hash = "#/catalog";
+      await boot(catalog(member));
+      expect(activePage()).toBe("deployments");
+    });
+
+    it("moves from a deployment to its registered release", async () => {
+      window.location.hash = "#/deployments/obs_example";
+      await boot(catalog(member));
+      const link = document.querySelector<HTMLAnchorElement>('#deployments-root a[href="#/services/svc_catalog/releases/rel_example"]')!;
+      window.location.hash = new URL(link.href).hash;
+      await settle(15);
+      expect(activePage()).toBe("services");
+      expect(document.querySelector("#services-root h2")!.textContent).toBe("rel_example");
+    });
+  });
+
   describe("administrator", () => {
     it("keeps the existing administration pages and adds Deployments", async () => {
       const calls = await boot(admin);
-      expect(navLabels()).toEqual(["Overview", "Deployments", "Catalog", "Delivery", "Organization & access"]);
+      expect(navLabels()).toEqual(["Overview", "Services", "Deployments", "Catalog", "Delivery", "Organization & access"]);
       expect(activePage()).toBe("overview");
       expect(document.getElementById("role-badge")!.textContent).toBe("Administrator");
       for (const path of ["/v1/users", "/v1/invitations", "/v1/teams", "/v1/projects", "/v1/services", "/v1/environments"]) expect(paths(calls)).toContain(`GET ${path}`);

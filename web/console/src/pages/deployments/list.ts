@@ -5,6 +5,7 @@ import { describeError } from "../../api/errors";
 import { h, mount } from "../../lib/dom";
 import { localInputToUtc } from "../../lib/format";
 import { buildHash } from "../../lib/router";
+import { releaseHash, serviceHash } from "../services/shared";
 import { destinationSummary, flagPills, observationStates, releaseClaimSummary, stateLabel, statePill, time } from "../../ui/components";
 import { emptyBlock, errorBlock, loadingBlock } from "../../ui/states";
 import { filtersFromQuery, hasFilters, queryFromFilters, utcToLocalInput } from "./filters";
@@ -141,7 +142,7 @@ function rowFor(run: ObservationRun, context: ListContext): HTMLElement {
     "tr",
     { class: "observation-row" },
     h("td", null, h("a", { class: "row-link", attrs: { href: buildHash(["deployments", run.id]), "aria-label": `Open deployment ${run.id}` } }, statePill(run.derived.state, run.derived.stale)), run.reported.kind === "rollback" ? h("span", { class: "kind-tag", text: "rollback" }) : null),
-    h("td", null, directory.serviceName(run.derived.serviceId)),
+    h("td", null, directory.service(run.derived.serviceId) ? h("a", { attrs: { href: serviceHash(run.derived.serviceId) }, text: directory.serviceName(run.derived.serviceId) }) : directory.serviceName(run.derived.serviceId)),
     environmentCell,
     h("td", null, releaseClaimSummary(run.reported.release), h("span", { class: `match match-${safeToken(run.derived.release.match)}`, text: matchLabel(run.derived.release.match) })),
     h("td", null, destinationSummary(run.reported.destination)),
@@ -175,12 +176,14 @@ function filterForm(context: ListContext, filters: ObservationFilters): HTMLForm
   const form = h(
     "form",
     { class: "filter-form", attrs: { "aria-label": "Filter deployments" } },
+    filters.release_id ? releaseFilterNote(filters) : null,
     h("div", { class: "filter-grid" }, ...Object.values(fields).map((f) => f.wrapper)),
     h("div", { class: "form-actions" }, h("button", { class: "button button-primary", attrs: { type: "submit" }, text: "Apply filters" }), h("button", { class: "button button-quiet", attrs: { type: "button" }, text: "Clear", on: { click: () => context.navigate(buildHash(["deployments"])) } })),
   );
   form.addEventListener("submit", (event) => {
     event.preventDefault();
-    const next: ObservationFilters = {};
+    // The release filter has no field of its own; it is kept until removed with its own link.
+    const next: ObservationFilters = filters.release_id ? { release_id: filters.release_id } : {};
     for (const [key, field] of Object.entries(fields)) {
       const raw = field.control.value.trim();
       const value = key === "since" ? localInputToUtc(raw) : raw;
@@ -189,6 +192,20 @@ function filterForm(context: ListContext, filters: ObservationFilters): HTMLForm
     context.navigate(buildHash(["deployments"], queryFromFilters(next)));
   });
   return form;
+}
+
+function releaseFilterNote(filters: ObservationFilters): HTMLElement {
+  const releaseId = filters.release_id ?? "";
+  const { release_id: _removed, ...rest } = filters;
+  const link = filters.service_id ? h("a", { attrs: { href: releaseHash(filters.service_id, releaseId) }, text: releaseId }) : h("code", { text: releaseId });
+  return h(
+    "p",
+    { class: "filter-note", attrs: { role: "note" } },
+    "Showing deployments Launchpad matched to registered release ",
+    link,
+    ". ",
+    h("a", { attrs: { href: buildHash(["deployments"], queryFromFilters(rest)) }, text: "Remove this filter" }),
+  );
 }
 
 interface Field {

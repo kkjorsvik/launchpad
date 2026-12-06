@@ -258,6 +258,8 @@ export interface ServiceSummary {
   slug: string;
   name: string;
   owningTeamId: string;
+  /** Absent when the service is not grouped into a project. */
+  projectId: string | undefined;
   environmentIds: string[];
 }
 
@@ -269,7 +271,108 @@ export function parseServices(value: unknown): ServiceSummary[] {
       slug: str(s.slug, `services[${i}].slug`),
       name: str(s.name, `services[${i}].name`),
       owningTeamId: str(s.owning_team_id, `services[${i}].owning_team_id`),
+      projectId: optStr(s.project_id, `services[${i}].project_id`) || undefined,
       environmentIds: strList(optArr(s.environment_ids, `services[${i}].environment_ids`), `services[${i}].environment_ids`),
+    };
+  });
+}
+
+/** A team or project: the API returns just an identity and a display name. */
+export interface NamedRecord {
+  id: string;
+  slug: string;
+  name: string;
+}
+
+function parseNamed(value: unknown, path: string): NamedRecord {
+  const n = rec(value, path);
+  return { id: str(n.id, `${path}.id`), slug: str(n.slug, `${path}.slug`), name: str(n.name, `${path}.name`) };
+}
+
+export function parseTeams(value: unknown): NamedRecord[] {
+  return arr(value, "teams").map((item, i) => parseNamed(item, `teams[${i}]`));
+}
+
+export function parseProjects(value: unknown): NamedRecord[] {
+  return arr(value, "projects").map((item, i) => parseNamed(item, `projects[${i}]`));
+}
+
+// ---- release registry ----------------------------------------------------------
+// GET /v1/services/{id}/releases (platform/api/releases.md). A release is
+// Launchpad's immutable record of "this source and these artifacts exist".
+// Registering one never deploys it, and the server does not check that the
+// artifacts exist. Artifact types are open strings: only `oci-image` and
+// `static-bundle` exist today, but an unknown type must render.
+
+export interface RegisteredArtifact {
+  id: string;
+  name: string;
+  type: string;
+  digest: string;
+  /** Empty for releases registered before typed artifacts: it was never recorded. */
+  mediaType: string;
+  /** Closed per-type identity fields; empty for legacy artifacts. Never credentials. */
+  locator: Record<string, string>;
+}
+
+export interface RegisteredSource {
+  id: string;
+  serviceRepositoryId: string;
+  repositoryId: string;
+  repositoryUrl: string;
+  sourcePath: string;
+  commit: string;
+}
+
+export interface RegisteredRelease {
+  id: string;
+  serviceId: string;
+  /** Present for services without linked repositories: an unverified claim. */
+  sourceCommit: string | undefined;
+  /** Commits verified against source control at registration time. */
+  sources: RegisteredSource[];
+  /** Legacy projection: the single OCI image digest, or "" for other shapes. */
+  imageDigest: string;
+  artifacts: RegisteredArtifact[];
+  /** A user ID; empty for machine-registered releases. */
+  createdBy: string;
+  createdByMachineId: string | undefined;
+  createdByCredentialId: string | undefined;
+  createdAt: string;
+}
+
+export function parseRegisteredReleases(value: unknown): RegisteredRelease[] {
+  return arr(value, "releases").map((item, i) => {
+    const path = `releases[${i}]`;
+    const r = rec(item, path);
+    return {
+      id: str(r.id, `${path}.id`),
+      serviceId: str(r.service_id, `${path}.service_id`),
+      sourceCommit: optStr(r.source_commit, `${path}.source_commit`) || undefined,
+      sources: optArr(r.sources, `${path}.sources`).map((source, j) => {
+        const sp = `${path}.sources[${j}]`;
+        const s = rec(source, sp);
+        return {
+          id: str(s.id, `${sp}.id`),
+          serviceRepositoryId: str(s.service_repository_id, `${sp}.service_repository_id`),
+          repositoryId: str(s.repository_id, `${sp}.repository_id`),
+          repositoryUrl: str(s.repository_url, `${sp}.repository_url`),
+          sourcePath: str(s.source_path, `${sp}.source_path`),
+          commit: str(s.commit, `${sp}.commit`),
+        };
+      }),
+      imageDigest: optStr(r.image_digest, `${path}.image_digest`) ?? "",
+      artifacts: optArr(r.artifacts, `${path}.artifacts`).map((artifact, j) => {
+        const ap = `${path}.artifacts[${j}]`;
+        const a = rec(artifact, ap);
+        const locator: Record<string, string> = {};
+        for (const [key, entry] of Object.entries(a.locator === undefined || a.locator === null ? {} : rec(a.locator, `${ap}.locator`))) locator[key] = str(entry, `${ap}.locator.${key}`);
+        return { id: str(a.id, `${ap}.id`), name: str(a.name, `${ap}.name`), type: str(a.type, `${ap}.type`), digest: str(a.digest, `${ap}.digest`), mediaType: optStr(a.media_type, `${ap}.media_type`) ?? "", locator };
+      }),
+      createdBy: optStr(r.created_by, `${path}.created_by`) ?? "",
+      createdByMachineId: optStr(r.created_by_machine_id, `${path}.created_by_machine_id`) || undefined,
+      createdByCredentialId: optStr(r.created_by_credential_id, `${path}.created_by_credential_id`) || undefined,
+      createdAt: str(r.created_at, `${path}.created_at`),
     };
   });
 }

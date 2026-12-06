@@ -9,10 +9,13 @@ import { describeError } from "./api/errors";
 import * as legacy from "./legacy/console.js";
 import { buildHash, parseHash, type Route } from "./lib/router";
 import { renderDeployments } from "./pages/deployments";
+import { renderServices } from "./pages/services";
 
 type Ready = Extract<SessionState, { kind: "ready" }>;
 
 const legacyPages = new Set(["overview", "catalog", "delivery", "organization"]);
+// Pages every signed-in user can open: the server decides what each of them contains.
+const sharedPages = new Set(["deployments", "services"]);
 
 function element(id: string): HTMLElement {
   const found = document.getElementById(id);
@@ -96,7 +99,8 @@ async function enter(session: Ready): Promise<() => void> {
   }
   const directory = await directoryPromise;
 
-  const host = element("deployments-root");
+  const deploymentsHost = element("deployments-root");
+  const servicesHost = element("services-root");
   let dispose: () => void = () => undefined;
   let suppressNavigationEvent = false;
 
@@ -110,7 +114,7 @@ async function enter(session: Ready): Promise<() => void> {
     dispose = () => undefined;
     const requested = parseHash(window.location.hash);
     let page = requested.segments[0] ?? (role === "admin" ? "overview" : "deployments");
-    if (page !== "deployments" && !(role === "admin" && legacyPages.has(page))) page = role === "admin" ? "overview" : "deployments";
+    if (!sharedPages.has(page) && !(role === "admin" && legacyPages.has(page))) page = role === "admin" ? "overview" : "deployments";
 
     suppressNavigationEvent = true;
     try {
@@ -120,7 +124,9 @@ async function enter(session: Ready): Promise<() => void> {
     }
     if (page === "deployments") {
       const deploymentsRoute: Route = requested.segments[0] === "deployments" ? requested : parseHash(buildHash(["deployments"]));
-      dispose = renderDeployments(host, { directory, role, navigate }, deploymentsRoute);
+      dispose = renderDeployments(deploymentsHost, { directory, role, navigate }, deploymentsRoute);
+    } else if (page === "services") {
+      dispose = renderServices(servicesHost, { directory, role, navigate }, requested);
     }
   }
 
