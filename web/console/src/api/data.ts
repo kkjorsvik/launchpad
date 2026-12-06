@@ -1,7 +1,8 @@
 import { get } from "./client";
 import {
   parseDestinationBinding,
-  parseDestinationBindings,
+  parseServiceDestination,
+  parseServiceDestinations,
   parseEnvironmentMetadata,
   parseMachineCredentials,
   parseMachineGrants,
@@ -28,6 +29,7 @@ import {
   type NamedRecord,
   type ProviderConnection,
   type RevisionPage,
+  type ServiceDestination,
   type ObservationEvent,
   type ObservationRun,
   type Page,
@@ -125,9 +127,47 @@ export interface BindingFilters {
   enabled?: "true" | "false";
 }
 
-/** Not paginated by the server. Disabled bindings are included unless filtered. */
-export async function listDestinationBindings(filters: BindingFilters = {}, signal?: AbortSignal): Promise<DestinationBinding[]> {
-  return parseDestinationBindings(await get("/v1/destination-bindings", { ...filters }, signal));
+export const bindingPageSize = 25;
+
+/**
+ * One page of the administrator destination inventory, in the server's order
+ * (service, environment, id). `after` is the opaque `next_after` of the previous
+ * page and must be sent with the same filters. Asking for `limit` opts in to the
+ * paginated shape; the plain array the endpoint returns without it is not used.
+ */
+export async function listDestinationBindingsPage(filters: BindingFilters = {}, after?: string | null, signal?: AbortSignal, limit = bindingPageSize): Promise<Page<DestinationBinding>> {
+  const query: Record<string, string | number | undefined> = { ...filters, limit, after: after ?? undefined };
+  return parsePage(await get("/v1/destination-bindings", query, signal), "destination-bindings", parseDestinationBinding);
+}
+
+/**
+ * Reads every page of a bounded query (a filter by service, or a connection's
+ * users) by following the server's cursor. Stops after `maxPages` and says so, so
+ * a caller never presents a partial list as complete.
+ */
+export async function listAllDestinationBindings(filters: BindingFilters = {}, signal?: AbortSignal, maxPages = 20): Promise<{ items: DestinationBinding[]; complete: boolean }> {
+  const items: DestinationBinding[] = [];
+  let after: string | null = null;
+  for (let page = 0; page < maxPages; page += 1) {
+    const result: Page<DestinationBinding> = await listDestinationBindingsPage(filters, after, signal, 100);
+    items.push(...result.items);
+    if (!result.nextAfter) return { items, complete: true };
+    after = result.nextAfter;
+  }
+  return { items, complete: false };
+}
+
+/** The registered destinations of one service, reduced for anyone who can view it. A plain array, one per associated environment at most. */
+export async function listServiceDestinations(serviceId: string, signal?: AbortSignal): Promise<ServiceDestination[]> {
+  return parseServiceDestinations(await get(`/v1/services/${encodeURIComponent(serviceId)}/destination-bindings`, undefined, signal));
+}
+
+/**
+ * Exactly one historical revision of a destination, never the current one. Use
+ * the binding ID and revision an observation recorded, and nothing else.
+ */
+export async function getServiceDestinationRevision(serviceId: string, bindingId: string, revision: number, signal?: AbortSignal): Promise<ServiceDestination> {
+  return parseServiceDestination(await get(`/v1/services/${encodeURIComponent(serviceId)}/destination-bindings/${encodeURIComponent(bindingId)}/revisions/${revision}`, undefined, signal));
 }
 
 export async function getDestinationBinding(id: string, signal?: AbortSignal): Promise<DestinationBinding> {

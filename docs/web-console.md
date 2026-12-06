@@ -50,8 +50,11 @@ Console
 │   └── detail + timeline    #/deployments/{observation_id}
 ├── Catalog                  (admin, existing)
 ├── Delivery                 (admin, existing)
+├── Onboarding               (admin)                 ← increment 5
+│   ├── choose a service     #/onboarding
+│   └── guided workflow      #/onboarding/{service_id}?environment_id=&machine_id=
 ├── Destinations             (admin)                 ← increment 3
-│   ├── inventory            #/destinations?q=
+│   ├── inventory            #/destinations?service_id=&environment_id=&enabled=
 │   ├── register (admin)     #/destinations/new?service_id=&environment_id=
 │   ├── detail + revisions   #/destinations/{binding_id}   (revise, disable)
 │   └── revise               #/destinations/{binding_id}/edit
@@ -95,11 +98,14 @@ Sign-in has five outcomes, kept distinct:
 | Service registration, projects, releases, bindings, environments | `/v1/services`, `/v1/projects`, `/v1/environments`, `/v1/destination-bindings`, `/v1/services/{id}/releases` | admin | existing legacy forms, unchanged |
 | Service catalog list | `GET /v1/services` (the server already filters to what the caller may view), `GET /v1/catalog-metadata` for team and project names | member, admin | **done** |
 | Service detail | `GET /v1/services/{id}` | member, admin | **done**; 404 for a missing and a hidden service alike |
+| Service destinations | `GET /v1/services/{id}/destination-bindings` (reduced: type, state, revision, workload labels) | member, admin | **done** (increment 5); the same labels for both roles |
+| Registered destination at an observation's revision | `GET /v1/services/{id}/destination-bindings/{bindingId}/revisions/{revision}`, using only the observation's own `derived.service_id` and `derived.binding.reference` | member, admin | **done** (increment 5); never the current revision |
 | Release history | `GET /v1/services/{id}/releases?limit=25&after=` (server keyset pagination; the cursor is followed unchanged and only while non-null) | anyone who can view the service | **done** |
 | Release detail and artifacts | `GET /v1/services/{id}/releases/{releaseId}` | anyone who can view the service | **done** |
 | Release ↔ deployment links | `GET /v1/deployment-observations?release_id=&service_id=`; `derived.release.id` on each observation | member, admin | **done** |
-| Destination inventory | `GET /v1/destination-bindings` (all, disabled included; not paginated) | admin only | **done** |
-| Service ↔ environment ↔ destination | `GET /v1/services` (associated environments) beside `GET /v1/destination-bindings?service_id=` | admin only | **done**: on the service page and as "associated environments without a destination" |
+| Destination inventory | `GET /v1/destination-bindings?limit=&after=` plus `service_id`, `environment_id`, `enabled` filters applied by the server | admin only | **done**; keyset-paged |
+| Guided onboarding | reads: `GET /v1/services/{id}`, `/v1/destination-bindings?service_id=`, `/v1/machine-identities` with each `/{id}/grants` and `/{id}/credentials`, `/v1/deployment-observations?service_id=&environment_id=`; writes: the existing destination, identity, source, grant and credential routes | admin only | **done** (increment 5) |
+| Service ↔ environment ↔ destination | `GET /v1/services/{id}` (associated environments) beside `GET /v1/services/{id}/destination-bindings` | member, admin | **done**: on the service page, one row per associated environment |
 | Destination detail and history | `GET /v1/destination-bindings/{id}`, `/revisions?limit&after_revision` | admin only | **done**; revisions oldest first, "changes" computed client-side |
 | Provider connections | `GET /v1/provider-connections` | admin only | **done**; references reduced to slot and kind |
 | Machine identity reporting | `GET /v1/machine-identities` (`last_used_at`, `last_reported_at`), `/{id}/grants`, `/{id}/credentials` | admin only | **done**; metadata only |
@@ -188,6 +194,12 @@ Go code was not changed.
 9. **Still open**: creator names for releases and revisions are IDs.
 10. Unchanged.
 
+### Status of the increment 3 findings after PR #102
+
+11. **Resolved for reading**: `GET /v1/services/{id}/destination-bindings` and the exact-revision read give anyone who can view a service its registered destinations as workload labels (the account, cluster and bucket are withheld). Management is still administrator-only, which is why onboarding is too.
+12. **Resolved**: the administrator inventory has keyset pagination. The console always sends `limit` and follows `next_after` with the same filters.
+13. **Resolved for the service page**: the per-service read replaces the join with the full inventory. The inventory page no longer lists "environments without a destination", because with pages that would be a guess; it appears on each service's page and in onboarding.
+
 ### Found in increment 3 (platform engineering views)
 
 Recorded for a subsequent backend increment; the Go code was not changed.
@@ -252,6 +264,37 @@ Recorded for a subsequent backend increment; the Go code was not changed.
     the identity, grants and credential, but the reporting configuration of the
     CI/CD system is outside Launchpad's reach (see the onboarding design).
 
+### Found in increment 5 (guided onboarding)
+
+26. **An existing service still cannot gain an environment.** The onboarding
+    workflow stops at step 2 for a service with no environments and says so, in
+    one isolated component (`environment-limitation.ts`). A separate backend
+    workstream is expected to provide the contract; when it lands, that component
+    is the only thing replaced.
+27. **Progress needs N+1 reads.** To find which identity already reports for a
+    service and environment, the workflow reads the identity list and then each
+    identity's grants (and credentials, for those with a grant for the service).
+    A "machine identities with a grant for service X" read would replace that.
+    It reads at most 100 identities and says so.
+28. **Nothing serves a reporter configuration.** The target file and CI snippet are
+    assembled in the console from documented contracts (`platform/reporting`,
+    `examples/reporting`) and the destination's full locator. The artifact
+    locators in the target file are placeholders only the pipeline owner can fill.
+    A server-described reporter configuration would remove the duplication.
+29. **A lost secret cannot be detected.** If the page is closed before the secret
+    is copied, the credential exists but nobody holds it, and no API says whether
+    a secret was ever retrieved. The workflow then shows the credential as issued
+    and points to rotate or revoke.
+30. **The full locator is administrator-only**, and the reporter header needs it,
+    so only administrators can generate the configuration even though members can
+    now see the labels.
+31. **Providers' "used by" has no server filter.** `execution_connection_id` is not
+    a filter on the inventory, so that page reads every page, up to a limit, and
+    says when it stopped early.
+32. **The observation list has no "first report" read.** The workflow asks for the
+    newest report for the service and environment (`limit=1`), which proves one
+    exists but is not literally the first.
+
 ### Rules the administrative pages follow
 
 - **The server decides.** Every control is hidden for members, and each write is
@@ -310,6 +353,8 @@ All three have landed (PR #97) and are adopted in increment 3:
 - Accessibility audit with assistive technology (semantic markup and focus
   handling follow the existing console; not formally audited).
 - Platform pages with very large inventories (bindings and machine identities are unpaginated server-side and rendered in full).
+- The generated CI snippets are adapted from the reviewed templates and checked by tests for content and shape only: they have not been run in a real GitHub Actions, Woodpecker or Jenkins pipeline.
+- The ECS example has no template in `examples/reporting`; it reuses the Kubernetes shape with an OCI artifact and `./ci/deploy-ecs` as the placeholder deployment command.
 - Narrow-viewport behavior on a real device (checked only by emulation), and a screen-reader walkthrough of the new forms, dialogs and one-time secret panel (semantics and focus handling are tested, not audited with assistive technology).
 - Clipboard copy of a secret in a browser that denies clipboard access (the panel says so and the secret can be selected by hand).
 
@@ -325,72 +370,123 @@ All three have landed (PR #97) and are adopted in increment 3:
    `/v1/environment-metadata`; administrator views of destinations (with
    revision history), provider connections and machine identity reporting
    status; links between services, destinations and deployments.
-4. **This increment**: the scoped catalog reads and keyset pagination from
+4. **Done (PR #103)**: the scoped catalog reads and keyset pagination from
    PR #99, and administrative management on the existing write APIs: services,
    destinations, provider connections, machine identities, grants and
-   credentials, with confirmations and one-time secret display. Reusable form,
-   dialog, secret-panel and stepper components, and the onboarding design below.
-5. The guided onboarding workflow itself.
-6. Port the remaining legacy admin forms (teams, projects, environments,
+   credentials, with confirmations and one-time secret display.
+5. **This increment**: the service-scoped destination reads and the exact-revision
+   read from PR #102, the paginated destination inventory, destination forms for
+   all three destination types, and the guided onboarding workflow with reporter
+   configuration.
+6. Adopt the backend's environment-association contract in step 2 of onboarding
+   when it lands, and port the remaining legacy admin forms (teams, projects, environments,
    invitations, deployment requests) to typed modules and retire `src/legacy`.
 7. Revisit a UI framework if forms outgrow the helper.
 
-## Guided onboarding into observed mode (design)
+## Guided onboarding into observed mode
 
-**Goal.** Take a service that already exists in Launchpad and get it to the
-point where Launchpad receives its CI/CD system's deployment reports, and the
-administrator can see the first one arrive. "Observed mode" means Launchpad
-records and correlates what the pipeline reports. It never runs the deployment.
+**Goal.** Take a service that already exists in Launchpad, for one environment, to
+the point where Launchpad receives its CI/CD system's deployment reports and the
+administrator sees the first one arrive. "Observed mode" means Launchpad records
+and correlates what the pipeline reports. It never runs, approves or verifies the
+deployment, and the existing deployment keeps working exactly as it does.
 
-**Status.** Designed here, not built as a page. This increment ships the parts
-the workflow reuses, so the workflow increment is mostly composition:
+**Where.** `#/onboarding` (choose a service) and `#/onboarding/{serviceId}`, also
+linked from the services list and each service's page. Administrators only: every
+write behind it is administrator-only on the server, so a member gets an
+explanation and no request is made.
 
-| Reusable part | Where | Used by onboarding for |
-| --- | --- | --- |
-| `onboardingProgress(facts)` | `src/pages/onboarding/model.ts` | The checklist: derives each step's state from records Launchpad already returns. Pure and tested. |
-| `stepper()` | `src/ui/steps.ts` | A labelled ordered list that says each state in words and marks the next step with `aria-current="step"`. |
-| form fields, `formBlock`, `validateFields` | `src/ui/forms.ts` | Every input, with labels, hints, errors and double-submit protection. |
-| `confirmAction()` | `src/ui/dialog.ts` | Confirming the steps that cannot be undone. |
-| `secretPanel()` | `src/ui/secret.ts` | The credential step. |
-| write functions and validators | `src/api/writes.ts`, `src/lib/validation.ts` | Creating each record. |
-| destination, grant and credential forms | `src/pages/destinations/form.ts`, `src/pages/machines/actions.ts` | Embedded steps, not rewritten. |
+**The steps.** A step is *done* only when a persisted record proves it, so the
+workflow is the checklist `onboardingProgress()` computes from what the server
+returns, drawn as a stepper plus one panel per step:
 
-**The steps**, in order. A step is *done* only when a record proves it:
-
-| # | Step | Done when | Written with |
+| # | Step | Done when | What the panel offers |
 | --- | --- | --- | --- |
-| 1 | Choose the service | one is chosen | read: `GET /v1/services` |
-| 2 | Associate its environments | the service has at least one | cannot be done for an existing service (finding 18); the step explains this and links to registering a new service |
-| 3 | Register a destination for each environment | every environment has an *enabled* binding | `POST /v1/destination-bindings` |
-| 4 | Create a machine identity with a source | an active identity with a source exists | `POST /v1/machine-identities`, `PUT .../source` |
-| 5 | Grant it reporting for exactly those environments | an active `deployment.observation.report` grant per environment | `POST .../grants` |
-| 6 | Issue a scoped credential | an active, unexpired credential carries those grants | `POST .../credentials` (secret shown once) |
-| 7 | Configure the pipeline to report | the first report arrived (Launchpad cannot see the pipeline's configuration) | none: instructions only |
-| 8 | Confirm the first reported deployment | an observation exists for the service | read: `GET /v1/deployment-observations?service_id=` |
+| 1 | Service | the route names one | link to the service; `#/onboarding` chooses, or registers a new one |
+| 2 | Environment | one of the service's own environments is chosen (recorded in the address) | a selector. A single environment is chosen automatically. **A service with none is blocked** with an explanation (finding 26) |
+| 3 | Destination | an *enabled* destination exists for the pair | the destination form for ECS, Kubernetes or S3, or the existing one shown. A disabled one links to revise |
+| 4 | Machine identity | an active identity with a source is chosen, or the one that already reports for the pair is unambiguous | a selector of existing identities, a form to create one with its CI source, or the source form for one that lacks it |
+| 5 | Grants | an active report grant for exactly this service and environment | adds only the missing grants: the report grant and the optional release grant |
+| 6 | Credential | an active, unexpired credential carries the report grant | the issue form, or the existing credentials listed. The secret is shown once |
+| 7 | Reporter configuration | the first report arrived (Launchpad cannot see the pipeline) | copyable, non-secret configuration |
+| 8 | First report | a report exists for this service and environment | "Check now", and an automatic check every ten seconds while open |
 
-**Rules for the workflow.**
+**Resuming and avoiding duplicates.**
 
-- It is resumable and stateless in the browser: progress is recomputed from the
-  server's records on every visit, so a refresh, a second administrator or a
-  different browser sees the same state. Nothing about progress is stored locally.
-- Each step offers *only* its action and can be left and returned to. Steps that
-  already hold records are shown as done, with a link to the record.
-- The credential step shows the secret exactly as the credentials page does, and
-  the next step does not start until the person says it is stored. Navigating away
-  erases it; recovery is revoke and re-issue.
-- Step 7 gives instructions, not a generator: the API has no endpoint that
-  describes a reporter's configuration, and the console will not invent one. It
-  would link to `platform/api/deployment-observations.md`.
-- Step 8 states what it proves: Launchpad *received a report*. It says nothing
-  about whether the deployment worked or about the pipeline's health.
-- A step that Launchpad cannot perform or verify says so. "Registered" is never
-  presented as "working".
+- Nothing about progress is stored in the browser. The chosen environment and
+  identity live in the address; everything else is read from the server on every
+  visit, so a reload, a second administrator or another browser lands on the same
+  step.
+- Opening the page never writes. Each step creates only what its records show is
+  missing: a destination that exists is reused, an existing identity can be chosen
+  instead of created, an identity that already reports for the pair is picked up
+  automatically (when it is the only one), only missing grants are added, and a
+  credential is not issued while an active one already carries the grant.
+- A name that matches an existing identity is refused client-side, because the
+  server does not require unique names and a second identity is almost always a
+  retry.
+- **A failed read never looks like an empty one.** If the service, its
+  destinations or the identity list cannot be read, the page shows an error and no
+  creation form. If one identity's grants or credentials cannot be read, nothing is
+  created for that identity until a reload succeeds.
+- **Partial failures are recoverable.** If the identity is created but its source
+  is not, the new identity is selected and asks only for its source; the message
+  says not to create another. If the first grant succeeds and the second fails, the
+  page reloads and a retry adds only the missing one. A duplicate destination is
+  refused by the server (409) and "Reload progress" adopts the existing one.
 
-**Open questions for the backend** (none block the design): a way to add an
-environment to an existing service (finding 18); a read of a service's
-destinations that members can use; per-grant last-report times, so step 5 can
-show *which* environment has not reported yet; and a documented reporter
-configuration shape that Launchpad can serve.
+**Reporter configuration (step 7).** Generated from the destination's type, the
+service and environment IDs, the pinned binding revision and the identity's
+registered source. It follows `platform/reporting/README.md` and
+`examples/reporting`:
+
+- a target file (`ci/launchpad-target.json`) in the shape `prepare.py` reads, with
+  an OCI-image artifact for Kubernetes and ECS or a static-bundle artifact for S3.
+  The artifact locators are `REPLACE_` placeholders and the page lists them;
+- a CI step for the identity's registered system (GitHub Actions, Woodpecker,
+  Jenkins, or plain shell), built around the real `prepare.py` and `observe.py`
+  wrapper and the pipeline's own deployment command;
+- the two variables, with `LAUNCHPAD_MACHINE_CREDENTIAL` shown as "set in the CI
+  secret store" and no value; and `launchpad-report identity` as the check to run
+  before relying on any of it.
+
+The generator takes no credential argument, so no credential can appear in any
+generated text, and there is no download: only copy buttons. The credential's
+secret is never written to storage, the address, history, the title or the console.
+
+**Reporting never has to block a deployment.** The wrapper reports around the
+deployment command and returns that command's own exit status. If reporting cannot
+be prepared it unsets the credential and runs the deployment as before. If
+Launchpad is unreachable or refuses the credential, the deployment still runs, and
+a missing report means incomplete history, not a failed deployment. The page says
+this in step 7.
+
+**Destination types.** The destination forms (standalone and in onboarding) now
+support all three types the server accepts, with each type's own locator fields and
+checks that mirror `platform/destinations/validate.go`: ECS (account, region,
+cluster, service), Kubernetes (cluster ID, namespace, workload kind and name) and S3
+(account, region, bucket, prefix, where empty is the bucket root and is called out
+as broader).
+
+**Registered versus verified.** Destination information is labelled registered
+configuration everywhere it appears. The service page and the observation page show
+only the server's reduced workload labels, which are not the exact locator, and say
+that Launchpad has not verified the infrastructure. An observation page shows the
+registered destination **at the exact revision the report referenced**, from the
+exact-revision read. It never asks for the current destination, never lists the
+service's destinations, and when the exact revision cannot be read says so instead
+of substituting anything. A report that referenced no binding makes no destination
+request.
+
+**Tested scenarios** (`test/onboarding-workflow.test.ts`, against a fake backend
+that keeps state, and the live suite against a real server): from nothing; each
+destination type; reuse of an existing destination, identity, grants and
+credential; a disabled destination; a name clash; interruption between identity and
+source and between two grants; a duplicate destination created meanwhile; failed
+reads at every critical record; an unreadable identity; the secret hold and its
+erasure; resume at each of six states; a service with no environment; completion by
+manual check and by the ten-second poll; a member; and the server refusing the
+administrator reads.
 
 ## Verifying
 
@@ -401,6 +497,14 @@ real server and PostgreSQL in containers, seeds seven observation scenarios,
 releases, a provider connection, and a destination binding with a three-revision
 history through the public API, and runs the opt-in contract test against it,
 then removes everything it started.
+
+The live suite also walks a complete onboarding against the real server for a
+Kubernetes, an S3 and an ECS service: it creates the destination, identity, source,
+grant and credential, computes the checklist from the real records, completes the
+reporter's generated header and sends it with the issued credential, and checks that
+the server accepts it, matches the pinned binding revision, and that the checklist
+then completes. It also reads the exact historical revision of a destination that
+has been revised and disabled, and checks that it is not the current one.
 
 The live suite also exercises the write bodies the pages send (service,
 destination create/revise/stale revise/disable, provider create/update/disable,
@@ -417,4 +521,4 @@ rules, which is an emulation, not a device.
 
 ## Backend contract follow-up
 
-The additive [console context API handoff](../platform/api/console-context.md) and the [catalog read API](../platform/api/catalog-reads.md) addressed gaps 1, 2, 5, 6, 7 and 8; the console now uses them (increments 3 and 4). The findings numbered 9 onward, and 11 to 25 in particular, are the input to the next backend increment.
+The additive [console context API handoff](../platform/api/console-context.md) and the [catalog read API](../platform/api/catalog-reads.md) addressed gaps 1, 2, 5, 6, 7 and 8; the console now uses them (increments 3 and 4). The findings that are still open (9, and 14 to 32 apart from those marked resolved) are the input to the next backend increment.

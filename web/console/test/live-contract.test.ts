@@ -13,7 +13,6 @@
 import { describe, expect, it } from "vitest";
 import {
   parseDestinationBinding,
-  parseDestinationBindings,
   parseEnvironmentMetadata,
   parseMachineCredentials,
   parseMachineGrants,
@@ -31,6 +30,9 @@ import {
 } from "../src/api/contract";
 import { changedFields } from "../src/pages/destinations/history";
 import { bodies } from "../src/api/writes";
+import { onboardingProgress, type IdentityFacts } from "../src/pages/onboarding/model";
+import { reporterConfig } from "../src/pages/onboarding/reporter-config";
+import { parseServiceDestination, parseServiceDestinations } from "../src/api/contract";
 import { parseTeams, parseIssuedCredential, parseMachineCredential, parseMachineGrant, parseMachineIdentity, parseProviderConnection } from "../src/api/contract";
 
 const env = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env ?? {};
@@ -149,8 +151,20 @@ describe.skipIf(!base || !token)("live control plane contract", () => {
   });
 
   it("parses the real destination bindings, their immutable revision history, and the history's changes", async () => {
-    const bindings = parseDestinationBindings(await get("/v1/destination-bindings"));
+    // The administrator inventory, a page of two at a time, must visit every binding exactly once in the server's order.
+    const bindings: ReturnType<typeof parseDestinationBinding>[] = [];
+    let cursor: string | null = null;
+    for (let pages = 0; pages < 50; pages += 1) {
+      const query: string = `limit=2${cursor ? `&after=${encodeURIComponent(cursor)}` : ""}`;
+      const result = parsePage(await get(`/v1/destination-bindings?${query}`), "bindings", parseDestinationBinding);
+      expect(result.items.length).toBeLessThanOrEqual(2);
+      bindings.push(...result.items);
+      cursor = result.nextAfter;
+      if (!cursor) break;
+    }
     expect(bindings.length).toBeGreaterThan(1);
+    expect(new Set(bindings.map((binding) => binding.id)).size).toBe(bindings.length);
+    expect(bindings.map((binding) => binding.id)).toEqual(((await get("/v1/destination-bindings")) as { id: string }[]).map((binding) => binding.id));
     const services = new Set(parseServices(await get("/v1/services")).map((service) => service.id));
     for (const binding of bindings) {
       expect(services.has(binding.serviceId)).toBe(true);
@@ -253,5 +267,85 @@ describe.skipIf(!base || !token)("live control plane contract", () => {
     const refused = await send("POST", "/v1/services", { slug: "Bad Slug", name: "x", owning_team_id: team!.id });
     expect(refused.status).toBe(400);
     expect(refused.json).toEqual({ error: "invalid_service" });
+  });
+
+  it("reads the reduced service destinations, the exact historical revision, and never confuses it with the current one", async () => {
+    const bindings = ((await get("/v1/destination-bindings")) as { id: string; service_id: string; revision: number; locator: Record<string, string> }[]).filter((binding) => binding.revision === 3 && binding.locator.service === "catalog-v2");
+    expect(bindings.length).toBeGreaterThan(0);
+    const revised = bindings[0]!;
+    const list = parseServiceDestinations(await get(`/v1/services/${revised.service_id}/destination-bindings`));
+    const current = list.find((destination) => destination.id === revised.id)!;
+    expect(current).toMatchObject({ revision: 3, enabled: false });
+    // The exact revision 1 is the enabled one with the original service name, while the current revision is disabled and revised.
+    const first = parseServiceDestination(await get(`/v1/services/${revised.service_id}/destination-bindings/${revised.id}/revisions/1`));
+    expect(first).toMatchObject({ id: revised.id, revision: 1, enabled: true });
+    expect(first.display.service).toBe("catalog");
+    expect(current.display.service).toBe("catalog-v2");
+    const middle = parseServiceDestination(await get(`/v1/services/${revised.service_id}/destination-bindings/${revised.id}/revisions/2`));
+    expect(middle).toMatchObject({ revision: 2, enabled: true });
+    // Withheld fields never appear in the reduced read.
+    expect(JSON.stringify([first, middle, current])).not.toContain("123456789012");
+    expect(JSON.stringify([first, middle, current])).not.toContain("catalog-prod");
+    expect((await fetch(`${base}/v1/services/${revised.service_id}/destination-bindings/${revised.id}/revisions/99`, { headers: { Authorization: `Bearer ${token}` } })).status).toBe(404);
+  });
+
+  it("onboards a service for each destination type: progress derived from real records, a generated header the real server accepts, and a report that completes the checklist", async () => {
+    const unique = Date.now().toString(36);
+    const [team] = parseTeams(await get("/v1/teams"));
+    const envs = (await get("/v1/environments")) as { id: string; slug: string }[];
+    const env = envs[0]!;
+    const types: [string, Record<string, string>][] = [
+      ["kubernetes", { cluster_id: "live-cluster", namespace: "sites", workload_kind: "deployment", workload_name: `site-${unique}` }],
+      ["aws-s3", { account_id: "123456789012", region: "us-east-1", bucket: `live-site-${unique}`, prefix: "" }],
+      ["aws-ecs", { account_id: "123456789012", region: "us-east-1", cluster: "live", service: `svc-${unique}` }],
+    ];
+    for (const [type, locator] of types) {
+      const slug = `onb-${type.replace("aws-", "")}-${unique}`;
+      const service = parseService((await send("POST", "/v1/services", bodies.service({ slug, name: slug, owningTeamId: team!.id, environmentIds: [env.id] }))).json);
+      const binding = parseDestinationBinding((await send("POST", "/v1/destination-bindings", bodies.bindingCreate(service.id, env.id, { destinationType: type, locator, executionConnectionId: null, enabled: true }))).json);
+      expect(binding.destinationType).toBe(type);
+      // The reduced read shows labels for this type and no withheld field.
+      const reduced = parseServiceDestinations(await get(`/v1/services/${service.id}/destination-bindings`));
+      expect(reduced).toHaveLength(1);
+      expect(Object.keys(reduced[0]!.display).sort()).toEqual(type === "kubernetes" ? ["namespace", "workload_kind", "workload_name"] : type === "aws-s3" ? ["prefix", "region"] : ["region", "service"]);
+
+      const identity = parseMachineIdentity((await send("POST", "/v1/machine-identities", bodies.machineName(`Onboarding ${slug}`))).json);
+      parseMachineIdentity((await send("PUT", `/v1/machine-identities/${identity.id}/source`, bodies.machineSource("github-actions", "github.com"))).json);
+      const grant = parseMachineGrant((await send("POST", `/v1/machine-identities/${identity.id}/grants`, bodies.grant("deployment.observation.report", service.id, env.id))).json);
+      const expiresAt = new Date(Date.now() + 7 * 24 * 3600 * 1000).toISOString().replace(/\.\d{3}Z$/, "Z");
+      const issued = parseIssuedCredential((await send("POST", `/v1/machine-identities/${identity.id}/credentials`, bodies.credentialIssue([grant.id], expiresAt))).json);
+
+      const loadFacts = async () => {
+        const identities: IdentityFacts[] = [];
+        for (const item of parseMachineIdentities(await get("/v1/machine-identities")).filter((entry) => entry.id === identity.id)) {
+          identities.push({ identity: item, grants: parseMachineGrants(await get(`/v1/machine-identities/${item.id}/grants`)), credentials: parseMachineCredentials(await get(`/v1/machine-identities/${item.id}/credentials`)) });
+        }
+        const bindings: ReturnType<typeof parseDestinationBinding>[] = [];
+        for (const raw of ((await get(`/v1/destination-bindings?service_id=${service.id}`)) as unknown[])) bindings.push(parseDestinationBinding(raw));
+        const observations = parsePage(await get(`/v1/deployment-observations?service_id=${service.id}&environment_id=${env.id}`), "list", parseObservationRun).items;
+        return { service: parseService(await get(`/v1/services/${service.id}`)), environmentId: env.id, bindings, identities, selectedIdentityId: identity.id, observations };
+      };
+
+      // Everything up to the pipeline is done, from the real records, and the pipeline is the next step.
+      const before = onboardingProgress(await loadFacts());
+      expect(before.currentStepId).toBe("reporting");
+      expect(before.credentials).toHaveLength(1);
+
+      // The generated target header, completed the way a pipeline would, is accepted by the real server and pins the binding revision.
+      const config = reporterConfig({ serviceId: service.id, environmentId: env.id, binding, source: { system: "github-actions", instance: "github.com" }, apiOrigin: base! });
+      const header = JSON.parse(config.target.text).header;
+      const when = new Date().toISOString().replace(/\.\d{3}Z$/, "Z");
+      const report = { ...header, run: { id: `live-${unique}-${type}`, attempt: 1, job: "deploy" }, release: { artifacts: [{ name: "image", type: "oci-image", digest: `sha256:${"d".repeat(64)}` }], sources: [{ commit: "0123456789abcdef0123456789abcdef01234567" }] }, events: [{ event_id: "started", sequence: 1, kind: "started", occurred_at: when, data: {} }, { event_id: "finished", sequence: 2, kind: "finished", occurred_at: when, data: { result: "succeeded", destination_effect: "changed" } }] };
+      const response = await fetch(`${base}/v1/deployment-observations`, { method: "POST", headers: { Authorization: `Bearer ${issued.secret}`, "Content-Type": "application/json" }, body: JSON.stringify(report) });
+      expect(response.status, type).toBeLessThan(300);
+
+      const after = onboardingProgress(await loadFacts());
+      expect(after.currentStepId, type).toBeNull();
+      const run = after.firstObservation!;
+      expect(run.derived.binding.reference).toEqual({ id: binding.id, revision: 1 });
+      expect(run.derived.binding.match).toBe("matched");
+      // The exact-revision read the observation page uses returns that revision.
+      expect(parseServiceDestination(await get(`/v1/services/${service.id}/destination-bindings/${binding.id}/revisions/1`)).revision).toBe(1);
+    }
   });
 });

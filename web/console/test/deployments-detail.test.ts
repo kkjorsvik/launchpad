@@ -278,3 +278,102 @@ describe("deployment detail links into the catalog", () => {
     expect(section("derived").querySelector('a[href*="/releases/"]')).toBeNull();
   });
 });
+
+describe("deployment detail shows the exact registered revision the report referenced", () => {
+  const revisionRoute = "GET /v1/services/svc_catalog/destination-bindings/binding_example/revisions/2";
+  const destination = (overrides: Record<string, unknown> = {}) => ({ id: "binding_example", service_id: "svc_catalog", environment_id: "env_dev", revision: 2, destination_type: "kubernetes", enabled: true, display: { namespace: "sites", workload_kind: "deployment", workload_name: "website" }, revision_created_at: "2026-12-02T09:30:00Z", ...overrides });
+  const routes = (extra: Record<string, () => unknown> = {}) => ({ [runRoute]: () => runJson(), [eventsRoute]: () => page([]), [revisionRoute]: () => destination(), ...extra });
+  const registered = () => textOf(root.querySelector(".registered-revision")!);
+
+  it("requests exactly the recorded binding and revision, for the run's own service", async () => {
+    const calls = stubFetch(routes());
+    mountDetail();
+    await settle();
+    const paths = calls.map((call) => `${call.method} ${call.url.pathname}`);
+    expect(paths).toContain(revisionRoute);
+    expect(registered()).toContain("Revision 2");
+    expect(registered()).toContain("kubernetes");
+    expect(registered()).toContain("website");
+    expect(registered()).toContain("not today's");
+    expect(registered()).toContain("Launchpad has not verified the infrastructure");
+  });
+
+  it("never asks for the current destination, the service's destinations, or the administrator binding", async () => {
+    const calls = stubFetch(routes({ "GET /v1/services/svc_catalog/destination-bindings": () => [destination({ revision: 9 })], "GET /v1/destination-bindings/binding_example": () => destination({ revision: 9 }) }));
+    mountDetail("admin");
+    await settle();
+    const paths = calls.map((call) => `${call.method} ${call.url.pathname}`);
+    expect(paths).not.toContain("GET /v1/services/svc_catalog/destination-bindings");
+    expect(paths.filter((p) => p.startsWith("GET /v1/destination-bindings"))).toEqual([]);
+    expect(paths.filter((p) => p.includes("/destination-bindings/"))).toEqual([revisionRoute]);
+  });
+
+  it("shows that revision's own state, even when the destination is enabled today", async () => {
+    stubFetch(routes({ [revisionRoute]: () => destination({ enabled: false, revision_created_at: "2026-11-01T00:00:00Z" }), "GET /v1/services/svc_catalog/destination-bindings": () => [destination({ revision: 5, enabled: true })] }));
+    mountDetail();
+    await settle();
+    expect(registered()).toContain("Disabled");
+    expect(registered()).not.toContain("Revision 5");
+  });
+
+  it("does not substitute the current revision when the exact one cannot be read", async () => {
+    const calls = stubFetch(routes({ [revisionRoute]: () => apiError(404, "not_found"), "GET /v1/services/svc_catalog/destination-bindings": () => [destination({ revision: 5 })] }));
+    mountDetail();
+    await settle();
+    expect(registered()).toContain("Revision 2 of this destination cannot be shown");
+    expect(registered()).toContain("deliberately not shown in its place");
+    expect(calls.map((call) => call.url.pathname)).not.toContain("/v1/services/svc_catalog/destination-bindings");
+  });
+
+  it("explains a temporary failure without falling back, and without hiding the rest of the page", async () => {
+    stubFetch(routes({ [revisionRoute]: () => apiError(503, "destination_bindings_unavailable") }));
+    mountDetail();
+    await settle();
+    expect(registered()).toContain("could not be loaded");
+    expect(registered()).toContain("deliberately not shown in its place");
+    expect(root.querySelectorAll("[data-evidence]")).toHaveLength(4);
+  });
+
+  it("makes no destination request at all when the report referenced no binding", async () => {
+    const run = runJson();
+    run.derived.binding = { reference: null, match: "not_referenced", disabled: false };
+    run.reported.binding = null;
+    const calls = stubFetch(routes({ [runRoute]: () => run }));
+    mountDetail();
+    await settle();
+    expect(calls.map((call) => call.url.pathname).filter((path) => path.includes("destination-bindings"))).toEqual([]);
+    expect(registered()).toContain("did not reference a registered destination");
+    expect(registered()).toContain("did not look one up");
+  });
+
+  it("keeps the reported destination and the registered one apart, with different labels", async () => {
+    stubFetch(routes());
+    mountDetail();
+    await settle();
+    expect(textOf(section("reported"))).toContain("Destination");
+    expect(section("reported").querySelector(".registered-revision")).toBeNull();
+    expect(section("derived").querySelector(".registered-revision")).not.toBeNull();
+    expect(textOf(section("verified"))).toContain("Nothing.");
+  });
+
+  it("shows a member and an administrator the same registered revision", async () => {
+    stubFetch(routes());
+    mountDetail("member");
+    await settle();
+    const asMember = registered();
+    resetDom();
+    root = document.createElement("div");
+    document.body.append(root);
+    mountDetail("admin");
+    await settle();
+    expect(registered()).toBe(asMember);
+  });
+
+  it("stops asking when the page is left", async () => {
+    const calls = stubFetch(routes());
+    const dispose = mountDetail();
+    dispose();
+    await settle();
+    expect(calls.map((call) => call.url.pathname)).not.toContain("/v1/services/svc_catalog/destination-bindings/binding_example/revisions/2");
+  });
+});

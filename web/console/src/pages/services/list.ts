@@ -39,7 +39,7 @@ export function renderServiceList(root: HTMLElement, context: ServicesContext, q
 
 /** The one administrator action on the catalog. Members never see it, and the server refuses it for them anyway. */
 function registerAction(context: ServicesContext): HTMLElement | null {
-  return context.role === "admin" ? h("p", { class: "page-actions" }, h("a", { class: "button button-primary", attrs: { href: "#/services/new" }, text: "Register a service" })) : null;
+  return context.role === "admin" ? h("p", { class: "page-actions" }, h("a", { class: "button button-primary", attrs: { href: "#/services/new" }, text: "Register a service" }), h("a", { class: "button button-secondary", attrs: { href: "#/onboarding" }, text: "Onboard a service into observed mode" })) : null;
 }
 
 function intro(): HTMLElement {

@@ -11,7 +11,7 @@ import { reportingState } from "../src/pages/machines/status";
 import { renderProviders } from "../src/pages/providers";
 import { renderServices } from "../src/pages/services";
 import { environments, page, projects, releaseJson, runJson, services, teams } from "./fixtures";
-import { bindingJson, credentialJson, grantJson, machineJson, providerJson, revisionJson } from "./platform-fixtures";
+import { bindingJson, bindingPage, serviceDestinationJson, credentialJson, grantJson, machineJson, providerJson, revisionJson } from "./platform-fixtures";
 import { apiError, resetDom, settle, stubFetch, type Recorded } from "./helpers";
 import { parseMachineIdentities } from "../src/api/contract";
 
@@ -52,9 +52,10 @@ describe("destinations inventory", () => {
   const open = (hash = "#/destinations") => {
     dispose = renderDestinations(root, context(), parseHash(hash));
   };
+  const two = () => bindingPage([bindingJson(), bindingJson({ id: "binding_two", service_id: "svc_web", environment_id: "env_dev", enabled: false, revision: 3 })]);
 
   it("lists registered destinations with their service, environment, locator and state", async () => {
-    stubFetch({ [bindingsRoute]: () => [bindingJson(), bindingJson({ id: "binding_two", service_id: "svc_web", environment_id: "env_dev", enabled: false, revision: 3 })] });
+    stubFetch({ [bindingsRoute]: two });
     open();
     await settle();
     const rows = [...root.querySelectorAll("tr.destination-row")];
@@ -68,15 +69,62 @@ describe("destinations inventory", () => {
     expect(rows[0]!.querySelector("a")!.getAttribute("href")).toBe("#/destinations/binding_example");
   });
 
+  it("opts in to the server's pagination and never requests the unbounded array", async () => {
+    const calls = stubFetch({ [bindingsRoute]: two });
+    open();
+    await settle();
+    const request = calls.find((call) => call.url.pathname === "/v1/destination-bindings")!;
+    expect(request.url.searchParams.get("limit")).toBe("25");
+    expect(request.url.searchParams.has("after")).toBe(false);
+  });
+
+  it("follows the server's cursor for more, with the same filters, and only while there is one", async () => {
+    const calls = stubFetch({ [bindingsRoute]: (request) => (request.url.searchParams.get("after") === "binding_a24" ? bindingPage([bindingJson({ id: "binding_b0" })]) : bindingPage(Array.from({ length: 25 }, (_, i) => bindingJson({ id: `binding_a${String(i).padStart(2, "0")}` })), "binding_a24")) });
+    open("#/destinations?enabled=true");
+    await settle();
+    expect(root.querySelectorAll("tr.destination-row")).toHaveLength(25);
+    expect(text()).toContain("25 destinations shown");
+    [...root.querySelectorAll("button")].find((b) => b.textContent === "Show more")!.click();
+    await settle();
+    expect(root.querySelectorAll("tr.destination-row")).toHaveLength(26);
+    expect(text()).toContain("That is all of them");
+    expect([...root.querySelectorAll("button")].some((b) => b.textContent === "Show more")).toBe(false);
+    const requests = calls.filter((call) => call.url.pathname === "/v1/destination-bindings");
+    expect(requests.map((call) => [call.url.searchParams.get("after"), call.url.searchParams.get("enabled")])).toEqual([[null, "true"], ["binding_a24", "true"]]);
+  });
+
+  it("filters on the server, so they cover every destination, and starts again from the first page", async () => {
+    const calls = stubFetch({ [bindingsRoute]: () => bindingPage([bindingJson()], "binding_example") });
+    open();
+    await settle();
+    const select = root.querySelector<HTMLSelectElement>('select[name="service_id"]')!;
+    select.value = "svc_web";
+    select.dispatchEvent(new Event("change"));
+    await settle();
+    const requests = calls.filter((call) => call.url.pathname === "/v1/destination-bindings");
+    expect(requests).toHaveLength(2);
+    expect(requests[1]!.url.searchParams.get("service_id")).toBe("svc_web");
+    expect(requests[1]!.url.searchParams.has("after")).toBe(false);
+    expect(window.location.hash).toBe("#/destinations?service_id=svc_web");
+  });
+
+  it("applies filters from the address on first load", async () => {
+    const calls = stubFetch({ [bindingsRoute]: two });
+    open("#/destinations?service_id=svc_catalog&environment_id=env_dev&enabled=false");
+    await settle();
+    const request = calls.find((call) => call.url.pathname === "/v1/destination-bindings")!;
+    expect([request.url.searchParams.get("service_id"), request.url.searchParams.get("environment_id"), request.url.searchParams.get("enabled")]).toEqual(["svc_catalog", "env_dev", "false"]);
+    expect(root.querySelector<HTMLSelectElement>('select[name="enabled"]')!.value).toBe("false");
+  });
+
   it("says plainly that this is registered configuration and not discovered infrastructure", async () => {
-    stubFetch({ [bindingsRoute]: () => [bindingJson()] });
+    stubFetch({ [bindingsRoute]: two });
     open();
     await settle();
     const banner = root.querySelector(".registered-banner")!;
     expect(banner.textContent).toContain("not discovered infrastructure");
     expect(banner.textContent).toContain("has not looked at");
     expect(banner.textContent).toContain("shows no health");
-    // No health, status or reachability column for the infrastructure exists.
     const headers = [...root.querySelectorAll("th[scope=col]")].map((th) => th.textContent);
     expect(headers).not.toContain("Health");
     expect(headers).not.toContain("Status");
@@ -84,7 +132,7 @@ describe("destinations inventory", () => {
   });
 
   it("never renders a locator as a link", async () => {
-    stubFetch({ [bindingsRoute]: () => [bindingJson({ locator: { account_id: "123456789012", region: "us-east-1", cluster: "https://evil.example/x", service: "javascript:alert(1)" } })] });
+    stubFetch({ [bindingsRoute]: () => bindingPage([bindingJson({ locator: { account_id: "123456789012", region: "us-east-1", cluster: "https://evil.example/x", service: "javascript:alert(1)" } })]) });
     open();
     await settle();
     for (const href of links()) expect(href).toMatch(/^#\//);
@@ -92,45 +140,21 @@ describe("destinations inventory", () => {
     expect(text()).toContain("javascript:alert(1)");
   });
 
-  it("lists associated environments that have no destination", async () => {
-    // svc_catalog: dev + prod; only dev has a destination. svc_web: dev, none registered.
-    stubFetch({ [bindingsRoute]: () => [bindingJson()] });
-    open();
-    await settle();
-    const unbound = root.querySelector('section[aria-labelledby="section-unbound"]')!;
-    const rows = [...unbound.querySelectorAll("tbody tr")].map((row) => row.textContent);
-    expect(rows).toHaveLength(2);
-    expect(rows.join("|")).toContain("Catalog API");
-    expect(rows.join("|")).toContain("Production");
-    expect(rows.join("|")).toContain("Web frontend");
-  });
-
-  it("filters by service, environment or locator without calling the server again", async () => {
-    const calls = stubFetch({ [bindingsRoute]: () => [bindingJson(), bindingJson({ id: "binding_two", service_id: "svc_web", locator: { account_id: "123456789012", region: "eu-west-1", cluster: "web", service: "web" } })] });
-    open();
-    await settle();
-    const input = root.querySelector<HTMLInputElement>("#destination-search")!;
-    input.value = "eu-west";
-    input.dispatchEvent(new Event("input"));
-    expect(root.querySelectorAll("tr.destination-row")).toHaveLength(1);
-    expect(root.querySelector(".list-count")!.textContent).toContain("1 of 2");
-    input.value = "nothing-like-this";
-    input.dispatchEvent(new Event("input"));
-    expect(text()).toContain("No destination matches your search");
-    expect(calls.filter((c) => c.url.pathname === "/v1/destination-bindings")).toHaveLength(1);
-  });
-
-  it("has an empty state that offers to register one", async () => {
-    stubFetch({ [bindingsRoute]: () => [] });
+  it("has an empty state that offers to register one, and a different one when a filter matches nothing", async () => {
+    stubFetch({ [bindingsRoute]: () => bindingPage([]) });
     open();
     await settle();
     expect(text()).toContain("No destinations are registered");
     expect(root.querySelector(`a[href="#/destinations/new"]`)).not.toBeNull();
+    dispose();
+    open("#/destinations?service_id=svc_web");
+    await settle();
+    expect(text()).toContain("No destination matches these filters");
   });
 
   it("shows loading first, then an error with a working retry", async () => {
     let fail = true;
-    stubFetch({ [bindingsRoute]: () => (fail ? apiError(500, "internal_error") : [bindingJson()]) });
+    stubFetch({ [bindingsRoute]: () => (fail ? apiError(500, "internal_error") : bindingPage([bindingJson()])) });
     open();
     expect(root.querySelector(".state-loading")).not.toBeNull();
     await settle();
@@ -142,6 +166,21 @@ describe("destinations inventory", () => {
     expect(root.querySelectorAll("tr.destination-row")).toHaveLength(1);
   });
 
+  it("keeps the rows already shown when a later page fails, and retries it", async () => {
+    let fail = true;
+    stubFetch({ [bindingsRoute]: (request) => (request.url.searchParams.has("after") ? (fail ? apiError(503, "destination_bindings_unavailable") : bindingPage([bindingJson({ id: "binding_next" })])) : bindingPage([bindingJson()], "binding_example")) });
+    open();
+    await settle();
+    [...root.querySelectorAll("button")].find((b) => b.textContent === "Show more")!.click();
+    await settle();
+    expect(root.querySelectorAll("tr.destination-row")).toHaveLength(1);
+    expect(root.querySelector(".destination-pages .state-error")).not.toBeNull();
+    fail = false;
+    [...root.querySelectorAll<HTMLButtonElement>(".destination-pages button")].find((b) => b.textContent === "Try again")!.click();
+    await settle();
+    expect(root.querySelectorAll("tr.destination-row")).toHaveLength(2);
+  });
+
   it("shows an unauthorized state, with no retry, when the server refuses", async () => {
     stubFetch({ [bindingsRoute]: () => apiError(403, "access_denied") });
     open();
@@ -151,15 +190,15 @@ describe("destinations inventory", () => {
     expect([...root.querySelectorAll("button")].some((b) => b.textContent === "Try again")).toBe(false);
   });
 
-  it("gives each table a caption and column scopes for assistive technology", async () => {
-    stubFetch({ [bindingsRoute]: () => [bindingJson()] });
+  it("gives each table a caption and column scopes, and each filter a label", async () => {
+    stubFetch({ [bindingsRoute]: two });
     open();
     await settle();
     for (const table of root.querySelectorAll("table")) {
       expect(table.querySelector("caption")).not.toBeNull();
       expect(table.querySelectorAll("th[scope=col]").length).toBeGreaterThan(0);
     }
-    expect(root.querySelector("label[for=destination-search]")).not.toBeNull();
+    for (const select of root.querySelectorAll(".filter-row select")) expect(root.querySelector(`label[for="${select.id}"]`)).not.toBeNull();
   });
 });
 
@@ -293,7 +332,7 @@ describe("provider connections", () => {
   };
 
   it("lists connections with type, state, capabilities and settings", async () => {
-    stubFetch({ [providersRoute]: () => [providerJson(), providerJson({ id: "pc_two", name: "Archive", enabled: false })], [bindingsRoute]: () => [bindingJson({ execution_connection_id: "pc_example" })] });
+    stubFetch({ [providersRoute]: () => [providerJson(), providerJson({ id: "pc_two", name: "Archive", enabled: false })], [bindingsRoute]: () => bindingPage([bindingJson({ execution_connection_id: "pc_example" })]) });
     open();
     await settle(10);
     const cards = [...root.querySelectorAll("article.provider-card")];
@@ -309,7 +348,7 @@ describe("provider connections", () => {
   });
 
   it("never shows where a credential is read from, only that a reference is configured", async () => {
-    stubFetch({ [providersRoute]: () => [providerJson()], [bindingsRoute]: () => [] });
+    stubFetch({ [providersRoute]: () => [providerJson()], [bindingsRoute]: () => bindingPage([]) });
     open();
     await settle(10);
     expect(root.innerHTML).not.toContain("github-app-private-key");
@@ -319,7 +358,7 @@ describe("provider connections", () => {
   });
 
   it("distinguishes registered configuration from a working connection", async () => {
-    stubFetch({ [providersRoute]: () => [providerJson()], [bindingsRoute]: () => [] });
+    stubFetch({ [providersRoute]: () => [providerJson()], [bindingsRoute]: () => bindingPage([]) });
     open();
     await settle(10);
     expect(root.querySelector(".registered-banner")!.textContent).toContain("not a connection test");
@@ -329,7 +368,7 @@ describe("provider connections", () => {
   });
 
   it("links the destinations that use a connection, and degrades when destinations cannot be loaded", async () => {
-    stubFetch({ [providersRoute]: () => [providerJson()], [bindingsRoute]: () => [bindingJson({ execution_connection_id: "pc_example" }), bindingJson({ id: "other", execution_connection_id: null })] });
+    stubFetch({ [providersRoute]: () => [providerJson()], [bindingsRoute]: () => bindingPage([bindingJson({ execution_connection_id: "pc_example" }), bindingJson({ id: "other", execution_connection_id: null })]) });
     open();
     await settle(10);
     expect(root.querySelectorAll('a[href="#/destinations/binding_example"]')).toHaveLength(1);
@@ -364,7 +403,7 @@ describe("provider connections", () => {
   });
 
   it("renders configuration text from the server as text only", async () => {
-    stubFetch({ [providersRoute]: () => [providerJson({ name: "<img src=x onerror=alert(1)>", configuration: { app_id: "<script>1</script>" } })], [bindingsRoute]: () => [] });
+    stubFetch({ [providersRoute]: () => [providerJson({ name: "<img src=x onerror=alert(1)>", configuration: { app_id: "<script>1</script>" } })], [bindingsRoute]: () => bindingPage([]) });
     open();
     await settle(10);
     expect(root.querySelector("img, script")).toBeNull();
@@ -490,7 +529,8 @@ describe("machine identities", () => {
   });
 });
 
-describe("services and deployments link to the platform views", () => {
+describe("service pages show the service-scoped registered destinations", () => {
+  const serviceDestinationsRoute = "GET /v1/services/svc_catalog/destination-bindings";
   const openService = (role: "admin" | "member") => {
     dispose = renderServices(root, context(role), parseHash("#/services/svc_catalog"));
   };
@@ -499,37 +539,85 @@ describe("services and deployments link to the platform views", () => {
     "GET /v1/services/svc_catalog": () => services[0],
     "GET /v1/services/svc_catalog/releases": () => ({ items: [releaseJson()], next_after: null }),
     "GET /v1/deployment-observations": () => page([]),
+    [serviceDestinationsRoute]: () => [serviceDestinationJson()],
     ...extra,
   });
+  const section = () => root.querySelector('section[aria-labelledby="section-destinations"]')!;
 
-  it("shows an administrator each associated environment beside its registered destination", async () => {
-    const calls = stubFetch(serviceRoutes({ [bindingsRoute]: () => [bindingJson()] }));
+  it("shows each associated environment beside its registered destination, as labels only", async () => {
+    stubFetch(serviceRoutes());
     openService("admin");
     await settle(15);
     const rows = [...root.querySelectorAll("tr.service-destination-row")];
     expect(rows).toHaveLength(2);
     const dev = rows.find((row) => row.getAttribute("data-environment-id") === "env_dev")!;
     expect(dev.textContent).toContain("aws-ecs");
-    expect(dev.querySelector("a")!.getAttribute("href")).toBe("#/destinations/binding_example");
+    expect(dev.textContent).toContain("us-east-1");
+    expect(dev.textContent).toContain("checkout");
+    expect(dev.textContent).toContain("Enabled");
+    expect(dev.textContent).toContain("2");
     const prod = rows.find((row) => row.getAttribute("data-environment-id") === "env_prod")!;
     expect(prod.textContent).toContain("No destination registered");
-    expect(calls.find((c) => c.url.pathname === "/v1/destination-bindings")!.url.searchParams.get("service_id")).toBe("svc_catalog");
-    expect(root.querySelector('section[aria-labelledby="section-destinations"]')!.textContent).toContain("registered configuration");
+    expect(section().textContent).toContain("Registered, not verified.");
+    expect(section().textContent).toContain("account, cluster and bucket are not shown");
   });
 
-  it("does not show members the section and does not call the administrator endpoint", async () => {
+  it("uses the same read, and shows the same labels, to a member and to an administrator", async () => {
     const calls = stubFetch(serviceRoutes());
     openService("member");
     await settle(15);
-    expect(root.querySelector('section[aria-labelledby="section-destinations"]')).toBeNull();
-    expect(calledPaths(calls).some((p) => p.includes("destination-bindings"))).toBe(false);
+    const member = section().textContent;
+    expect(calledPaths(calls)).toContain(`GET /v1/services/svc_catalog/destination-bindings`);
+    expect(calledPaths(calls).some((p) => p.startsWith("GET /v1/destination-bindings"))).toBe(false);
+    expect(member).toContain("us-east-1");
+    dispose();
+    openService("admin");
+    await settle(15);
+    expect(section().textContent!.replace(/Register one/g, "")).toContain("us-east-1");
+  });
+
+  it("offers a member no action and an administrator a link into destination management", async () => {
+    stubFetch(serviceRoutes());
+    openService("member");
+    await settle(15);
+    expect(section().querySelector("a")).toBeNull();
+    dispose();
+    openService("admin");
+    await settle(15);
+    expect(section().querySelector('a[href="#/destinations/binding_example"]')).not.toBeNull();
+    expect(section().querySelector('a[href^="#/destinations/new?service_id=svc_catalog&environment_id=env_prod"]')).not.toBeNull();
+  });
+
+  it("never shows a withheld field even if one were present in the response", async () => {
+    stubFetch(serviceRoutes({ [serviceDestinationsRoute]: () => [serviceDestinationJson({ display: { region: "us-east-1", service: "checkout" }, locator: { account_id: "123456789012", cluster: "internal-cluster" } })] }));
+    openService("member");
+    await settle(15);
+    expect(root.innerHTML).not.toContain("internal-cluster");
+    expect(root.innerHTML).not.toContain("123456789012");
+  });
+
+  it("describes Kubernetes and S3 destinations by their labels, and shows an empty prefix as the bucket root", async () => {
+    stubFetch(serviceRoutes({ [serviceDestinationsRoute]: () => [serviceDestinationJson({ environment_id: "env_dev", destination_type: "kubernetes", display: { namespace: "sites", workload_kind: "deployment", workload_name: "website" } }), serviceDestinationJson({ id: "binding_s3", environment_id: "env_prod", destination_type: "aws-s3", display: { region: "us-east-1", prefix: "" } })] }));
+    openService("member");
+    await settle(15);
+    expect(section().textContent).toContain("kubernetes");
+    expect(section().textContent).toContain("website");
+    expect(section().textContent).toContain("aws-s3");
+    expect(section().textContent).toContain("(bucket root)");
   });
 
   it("keeps the service page working if destinations cannot be loaded", async () => {
-    stubFetch(serviceRoutes({ [bindingsRoute]: () => apiError(500, "internal_error") }));
-    openService("admin");
+    stubFetch(serviceRoutes({ [serviceDestinationsRoute]: () => apiError(503, "destination_bindings_unavailable") }));
+    openService("member");
     await settle(15);
-    expect(root.querySelector('section[aria-labelledby="section-destinations"] .state-error')).not.toBeNull();
+    expect(section().querySelector(".state-error")).not.toBeNull();
     expect(root.querySelector("tr.release-row")).not.toBeNull();
+  });
+
+  it("has an unauthorized state if the server refuses the read", async () => {
+    stubFetch(serviceRoutes({ [serviceDestinationsRoute]: () => apiError(404, "not_found") }));
+    openService("member");
+    await settle(15);
+    expect(section().textContent).toContain("Not found");
   });
 });

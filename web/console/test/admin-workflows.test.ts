@@ -12,7 +12,7 @@ import { renderServices } from "../src/pages/services";
 import { takeFlash } from "../src/ui/flash";
 import { environments, page, projects, services, teams } from "./fixtures";
 import { apiError, jsonResponse, resetDom, settle, stubFetch, type Handler, type Recorded } from "./helpers";
-import { bindingJson, credentialJson, grantJson, machineJson, providerJson, revisionJson, secretReferencePath } from "./platform-fixtures";
+import { bindingJson, bindingPage, serviceDestinationJson, credentialJson, grantJson, machineJson, providerJson, revisionJson, secretReferencePath } from "./platform-fixtures";
 
 let root: HTMLElement;
 let dispose: () => void = () => undefined;
@@ -186,7 +186,9 @@ describe("register a service", () => {
 
 describe("destinations", () => {
   const base = (extra: Record<string, Handler> = {}): Record<string, Handler> => ({
-    "GET /v1/destination-bindings": () => [bindingJson()],
+    // What is already registered for a service comes from the service-scoped read.
+    "GET /v1/services/svc_catalog/destination-bindings": () => [serviceDestinationJson()],
+    "GET /v1/services/svc_web/destination-bindings": () => [],
     "GET /v1/provider-connections": () => [providerJson()],
     ...extra,
   });
@@ -200,10 +202,127 @@ describe("destinations", () => {
     open(renderDestinations, "#/destinations/new");
     await settle();
     type("service_id", "svc_catalog");
+    await settle();
     // svc_catalog has dev and prod; dev already has a destination.
     expect([...(input("environment_id") as HTMLSelectElement).options].map((o) => o.textContent)).toEqual(["Choose an environment", "Production"]);
     type("service_id", "svc_web");
+    await settle();
     expect([...(input("environment_id") as HTMLSelectElement).options].map((o) => o.textContent)).toEqual(["Choose an environment", "Development"]);
+  });
+
+  it("asks the service-scoped read which pairs are taken, not the whole inventory", async () => {
+    const calls = stubFetch(base());
+    open(renderDestinations, "#/destinations/new?service_id=svc_catalog");
+    await settle();
+    expect(calls.map((call) => call.url.pathname)).toContain("/v1/services/svc_catalog/destination-bindings");
+    expect(calls.map((call) => call.url.pathname)).not.toContain("/v1/destination-bindings");
+  });
+
+  it("still lists the associated environments, and says so, when the existing destinations cannot be read", async () => {
+    stubFetch(base({ "GET /v1/services/svc_catalog/destination-bindings": () => apiError(503, "destination_bindings_unavailable") }));
+    open(renderDestinations, "#/destinations/new?service_id=svc_catalog");
+    await settle();
+    expect([...(input("environment_id") as HTMLSelectElement).options].map((o) => o.textContent)).toEqual(["Choose an environment", "Development", "Production"]);
+    expect(text()).toContain("Could not check which environments already have a destination");
+  });
+
+  describe("destination types", () => {
+    const pair = "#/destinations/new?service_id=svc_catalog&environment_id=env_prod";
+    const names = () => [...root.querySelectorAll(".field-group input, .field-group select")].map((c) => (c as HTMLInputElement).name);
+
+    it("offers the three supported types, each with its own locator fields", async () => {
+      stubFetch(base());
+      open(renderDestinations, pair);
+      await settle();
+      expect([...(input("destination_type") as HTMLSelectElement).options].map((o) => o.value)).toEqual(["aws-ecs", "kubernetes", "aws-s3"]);
+      expect(names()).toEqual(["account_id", "region", "cluster", "ecs_service"]);
+      type("destination_type", "kubernetes");
+      expect(names()).toEqual(["cluster_id", "namespace", "workload_kind", "workload_name"]);
+      type("destination_type", "aws-s3");
+      expect(names()).toEqual(["account_id", "region", "bucket", "prefix"]);
+    });
+
+    it("registers a Kubernetes workload with exactly the four documented keys", async () => {
+      const calls = stubFetch(base({ "POST /v1/destination-bindings": () => jsonResponse(201, bindingJson({ id: "binding_k8s", revision: 1 })) }));
+      open(renderDestinations, pair);
+      await settle();
+      type("destination_type", "kubernetes");
+      type("cluster_id", "homelab-k3s");
+      type("namespace", "sites");
+      type("workload_kind", "deployment");
+      type("workload_name", "website");
+      await submit();
+      expect(json(writeCalls(calls)[0])).toEqual({ service_id: "svc_catalog", environment_id: "env_prod", destination_type: "kubernetes", locator: { cluster_id: "homelab-k3s", namespace: "sites", workload_kind: "deployment", workload_name: "website" }, execution_connection_id: null, enabled: true });
+      expect(text()).not.toContain("kubeconfig is");
+    });
+
+    it("explains that a cluster ID is a name, never a URL or credential", async () => {
+      stubFetch(base());
+      open(renderDestinations, pair);
+      await settle();
+      type("destination_type", "kubernetes");
+      expect(text()).toContain("no URL, kubeconfig or token belongs here");
+      type("cluster_id", "10.0.0.1");
+      type("namespace", "Sites");
+      type("workload_kind", "");
+      type("workload_name", "a b");
+      await submit();
+      expect([...root.querySelectorAll(".field-error:not([hidden])")].map((e) => e.textContent)).toEqual([
+        "Cluster ID cannot look like an IP address.",
+        "Namespace is a lowercase DNS label: letters, digits and hyphens, up to 63 characters.",
+        "Choose a workload kind.",
+        "Workload name uses lowercase letters, digits, hyphens and dots, up to 253 characters.",
+      ]);
+    });
+
+    it("registers an S3 website with an empty prefix for the bucket root, and says that is broader", async () => {
+      const calls = stubFetch(base({ "POST /v1/destination-bindings": () => jsonResponse(201, bindingJson({ id: "binding_s3", revision: 1 })) }));
+      open(renderDestinations, pair);
+      await settle();
+      type("destination_type", "aws-s3");
+      expect(text()).toContain("bucket root, which is a broader target");
+      type("account_id", "123456789012");
+      type("region", "us-east-1");
+      type("bucket", "example-site");
+      await submit();
+      expect(json(writeCalls(calls)[0]).locator).toEqual({ account_id: "123456789012", region: "us-east-1", bucket: "example-site", prefix: "" });
+    });
+
+    it("validates S3 buckets and prefixes the way the server does", async () => {
+      const calls = stubFetch(base());
+      open(renderDestinations, pair);
+      await settle();
+      type("destination_type", "aws-s3");
+      type("account_id", "123456789012");
+      type("region", "us-east-1");
+      type("bucket", "xn--bucket");
+      type("prefix", "/leading/");
+      await submit();
+      expect(writeCalls(calls)).toHaveLength(0);
+      expect([...root.querySelectorAll(".field-error:not([hidden])")].map((e) => e.textContent)).toEqual(["That bucket name is in a reserved family.", "Prefix is slash-separated names of letters, digits, _ . and -, with no leading or trailing slash and no . or .. parts."]);
+    });
+
+    it("revises a Kubernetes destination with its own fields and cannot change its type", async () => {
+      const k8s = bindingJson({ id: "binding_k8s", destination_type: "kubernetes", locator: { cluster_id: "homelab-k3s", namespace: "sites", workload_kind: "deployment", workload_name: "website" }, revision: 4 });
+      const calls = stubFetch(base({ "GET /v1/destination-bindings/binding_k8s": () => k8s, "PUT /v1/destination-bindings/binding_k8s": () => bindingJson({ ...k8s, revision: 5 }) }));
+      open(renderDestinations, "#/destinations/binding_k8s/edit");
+      await settle();
+      expect((input("destination_type") as HTMLSelectElement).disabled).toBe(true);
+      expect((input("workload_name") as HTMLInputElement).value).toBe("website");
+      type("workload_name", "website-v2");
+      await submit();
+      expect(json(writeCalls(calls)[0])).toEqual({ expected_revision: 4, destination_type: "kubernetes", locator: { cluster_id: "homelab-k3s", namespace: "sites", workload_kind: "deployment", workload_name: "website-v2" }, execution_connection_id: null, enabled: true });
+    });
+
+    it("says it cannot edit a destination type it does not know, instead of guessing its fields", async () => {
+      const calls = stubFetch(base({ "GET /v1/destination-bindings/binding_x": () => bindingJson({ id: "binding_x", destination_type: "future-type", locator: { thing: "x" } }) }));
+      open(renderDestinations, "#/destinations/binding_x/edit");
+      await settle();
+      expect(text()).toContain("cannot edit the locator of this destination type");
+      await submit();
+      expect(text()).toContain("cannot edit this destination type");
+      expect(writeCalls(calls)).toHaveLength(0);
+    });
   });
 
   it("is preselected from the link on an environment that has no destination", async () => {
@@ -231,7 +350,7 @@ describe("destinations", () => {
     await submit();
     expect(writeCalls(calls)).toHaveLength(0);
     const errors = [...root.querySelectorAll(".field-error:not([hidden])")].map((e) => e.textContent);
-    expect(errors).toEqual(["Account ID must be exactly 12 digits.", "Cluster must be a resource name, not an ARN or URL.", "Service name cannot contain spaces."]);
+    expect(errors).toEqual(["Account ID must be exactly 12 digits.", "Cluster must be a name, not an ARN or URL.", "Service name can use 1 to 255 letters, digits, underscores and hyphens."]);
     expect(document.activeElement).toBe(input("account_id"));
   });
 
@@ -406,7 +525,7 @@ describe("destinations", () => {
 // ---- providers -------------------------------------------------------------------------------
 
 describe("provider connections", () => {
-  const list = (extra: Record<string, Handler> = {}): Record<string, Handler> => ({ "GET /v1/provider-connections": () => [providerJson()], "GET /v1/destination-bindings": () => [], ...extra });
+  const list = (extra: Record<string, Handler> = {}): Record<string, Handler> => ({ "GET /v1/provider-connections": () => [providerJson()], "GET /v1/destination-bindings": () => bindingPage([]), ...extra });
 
   it("registers a GitHub connection from a reference, and says GitHub was not contacted", async () => {
     const calls = stubFetch(list({ "POST /v1/provider-connections": () => jsonResponse(201, providerJson()) }));
@@ -475,7 +594,7 @@ describe("provider connections", () => {
   });
 
   it("asks before disabling and explains the effect on release verification and destinations", async () => {
-    const calls = stubFetch(list({ "GET /v1/destination-bindings": () => [bindingJson({ execution_connection_id: "pc_example" })], "POST /v1/provider-connections/pc_example/disable": () => providerJson({ enabled: false }) }));
+    const calls = stubFetch(list({ "GET /v1/destination-bindings": () => bindingPage([bindingJson({ execution_connection_id: "pc_example" })]), "POST /v1/provider-connections/pc_example/disable": () => providerJson({ enabled: false }) }));
     open(renderProviders, "#/providers");
     await settle(10);
     button(/^Disable$/).click();

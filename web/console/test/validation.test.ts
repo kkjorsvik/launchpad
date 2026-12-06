@@ -6,7 +6,14 @@ import {
   checkLifetimeDays,
   checkMachineName,
   checkRequired,
-  checkResourceName,
+  checkBucket,
+  checkClusterId,
+  checkEcsName,
+  checkNamespace,
+  checkRegion,
+  checkS3Prefix,
+  checkWorkloadKind,
+  checkWorkloadName,
   checkSlug,
   checkSourcePart,
   expiryFromDays,
@@ -57,12 +64,35 @@ describe("other field checks", () => {
     expect(checkAccountId("123456789012")).toBeNull();
     for (const bad of ["", "12345678901", "1234567890123", "12345678901a", "arn:aws:iam::123456789012:root"]) expect(checkAccountId(bad), bad).not.toBeNull();
   });
-  it("resource names are names, not ARNs, URLs or text with spaces", () => {
-    expect(checkResourceName("prod-cluster_1", "Cluster")).toBeNull();
-    expect(checkResourceName("", "Cluster")).toContain("required");
-    expect(checkResourceName("a b", "Cluster")).toContain("spaces");
-    expect(checkResourceName("arn:aws:ecs:us-east-1:123456789012:cluster/x", "Cluster")).toContain("not an ARN");
-    expect(checkResourceName("https://example.com", "Cluster")).toContain("not an ARN or URL");
+  it("regions and ECS names follow the server's patterns", () => {
+    for (const ok of ["us-east-1", "eu-west-2", "ap-southeast-2", "us-gov-west-1"]) expect(checkRegion(ok), ok).toBeNull();
+    for (const bad of ["", "us-east", "US-EAST-1", "useast1", "us-east-100", "us_east_1"]) expect(checkRegion(bad), bad).not.toBeNull();
+    expect(checkEcsName("prod-cluster_1", "Cluster")).toBeNull();
+    expect(checkEcsName("x".repeat(255), "Cluster")).toBeNull();
+    expect(checkEcsName("x".repeat(256), "Cluster")).not.toBeNull();
+    expect(checkEcsName("", "Cluster")).toContain("required");
+    expect(checkEcsName("a b", "Cluster")).toContain("letters, digits");
+    expect(checkEcsName("arn:aws:ecs:us-east-1:123456789012:cluster/x", "Cluster")).toContain("not an ARN");
+    expect(checkEcsName("https://example.com", "Cluster")).toContain("not an ARN or URL");
+  });
+  it("Kubernetes identities follow the DNS rules, and a cluster ID is never IP-shaped", () => {
+    for (const ok of ["homelab-k3s", "prod.eu.example", "a"]) expect(checkClusterId(ok), ok).toBeNull();
+    for (const bad of ["", "10.0.0.1", "Upper", "a_b", "-a", "a-", "a..b", `${"a".repeat(64)}`, `${"a.".repeat(130)}a`]) expect(checkClusterId(bad), bad).not.toBeNull();
+    expect(checkNamespace("sites")).toBeNull();
+    for (const bad of ["", "a.b", "A", "x".repeat(64)]) expect(checkNamespace(bad), bad).not.toBeNull();
+    expect(checkWorkloadName("my-site.v2")).toBeNull();
+    for (const bad of ["", "Site", "a b"]) expect(checkWorkloadName(bad), bad).not.toBeNull();
+    for (const kind of ["deployment", "statefulset", "daemonset", "cronjob"]) expect(checkWorkloadKind(kind)).toBeNull();
+    for (const bad of ["", "Deployment", "job", "pod"]) expect(checkWorkloadKind(bad), bad).not.toBeNull();
+  });
+  it("S3 buckets and prefixes follow the server's rules", () => {
+    for (const ok of ["example-site", "my.bucket.name", "abc"]) expect(checkBucket(ok), ok).toBeNull();
+    for (const bad of ["", "ab", "192.168.1.1", "Upper", "xn--bucket", "sthree-x", "amzn-s3-demo-x", "x-s3alias", "x--ol-s3", "x.mrap", "x--x-s3", "x--table-s3", "a".repeat(64)]) expect(checkBucket(bad), bad).not.toBeNull();
+    expect(checkS3Prefix("")).toBeNull();
+    for (const ok of ["www", "sites/production", "a/b.c/d_e-f"]) expect(checkS3Prefix(ok), ok).toBeNull();
+    for (const bad of ["/lead", "trail/", "a//b", "a/./b", "a/../b", "a b", "a?x=1", "s3://x", "é"]) expect(checkS3Prefix(bad), bad).not.toBeNull();
+    expect(checkS3Prefix("a".repeat(1022))).toBeNull();
+    expect(checkS3Prefix("a".repeat(1023))).not.toBeNull();
   });
   it("GitHub App IDs are positive 64-bit decimals", () => {
     expect(checkGithubAppId("12345")).toBeNull();

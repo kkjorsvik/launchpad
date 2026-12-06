@@ -11,6 +11,7 @@ import { buildHash, parseHash, type Route } from "./lib/router";
 import { renderDeployments } from "./pages/deployments";
 import { renderDestinations } from "./pages/destinations";
 import { renderMachines } from "./pages/machines";
+import { renderOnboarding } from "./pages/onboarding";
 import { renderProviders } from "./pages/providers";
 import { renderServices } from "./pages/services";
 
@@ -21,7 +22,7 @@ const legacyPages = new Set(["overview", "catalog", "delivery", "organization"])
 const sharedPages = new Set(["deployments", "services"]);
 // Platform engineering pages. Their endpoints are administrator-only on the server; hiding them for
 // members only avoids offering a page that would answer 403.
-const adminPages = new Set(["destinations", "providers", "machines"]);
+const adminPages = new Set(["destinations", "providers", "machines", "onboarding"]);
 const defaultBrandContext = "Platform";
 
 function element(id: string): HTMLElement {
@@ -137,6 +138,7 @@ async function enter(session: Ready): Promise<() => void> {
   const destinationsHost = element("destinations-root");
   const providersHost = element("providers-root");
   const machinesHost = element("machines-root");
+  const onboardingHost = element("onboarding-root");
   let dispose: () => void = () => undefined;
   let suppressNavigationEvent = false;
 
@@ -167,6 +169,8 @@ async function enter(session: Ready): Promise<() => void> {
       dispose = renderDestinations(destinationsHost, { directory, role, navigate, refreshDirectory }, requested);
     } else if (page === "providers") {
       dispose = renderProviders(providersHost, { directory, role, navigate, refreshDirectory }, requested);
+    } else if (page === "onboarding") {
+      dispose = renderOnboarding(onboardingHost, { directory, role, navigate, refreshDirectory }, requested);
     } else if (page === "machines") {
       dispose = renderMachines(machinesHost, { directory, role, navigate, refreshDirectory }, requested);
     }

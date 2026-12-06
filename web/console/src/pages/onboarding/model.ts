@@ -1,94 +1,131 @@
-// The checklist behind the guided "observed mode" onboarding (design: docs/web-console.md).
-// It is a pure function from records Launchpad already returns to an ordered list
-// of steps, so the future workflow page and any readiness summary can share it and
-// it can be tested without a browser. Nothing here calls the API, writes, or
-// guesses: a step is "done" only when a record proves it.
+// The checklist behind guided observed-mode onboarding. It is a pure function from
+// records Launchpad already returns to an ordered list of steps for ONE service and
+// ONE environment, so the workflow page, a readiness summary and the tests can
+// share it without a browser. Nothing here calls the API, writes, or guesses: a
+// step is "done" only when a persisted record proves it, which is what makes the
+// workflow resumable from any browser and keeps a revisit from creating duplicates.
 import type { DestinationBinding, MachineCredential, MachineGrant, MachineIdentity, ObservationRun, ServiceSummary } from "../../api/contract";
 import type { Step } from "../../ui/steps";
+
+export interface IdentityFacts {
+  identity: MachineIdentity;
+  grants: readonly MachineGrant[];
+  credentials: readonly MachineCredential[];
+}
 
 export interface OnboardingFacts {
   /** The service being onboarded, or null before one is chosen. */
   service: ServiceSummary | null;
-  /** Destination bindings of that service (any state). */
+  /** The environment being onboarded, or null before one is chosen. */
+  environmentId: string | null;
+  /** Administrator destination bindings of that service (any state, full locator). */
   bindings: readonly DestinationBinding[];
-  /** Machine identities, with their grants and credential metadata, keyed by identity ID. */
-  identities: readonly { identity: MachineIdentity; grants: readonly MachineGrant[]; credentials: readonly MachineCredential[] }[];
-  /** Reported deployments for that service (a first page is enough to see that one exists). */
+  /** Machine identities with their grants and credential metadata. */
+  identities: readonly IdentityFacts[];
+  /** The identity the person chose to continue with (from the address), if any. */
+  selectedIdentityId?: string | null;
+  /** Reported deployments for the service (a first page is enough to see that one exists). */
   observations: readonly ObservationRun[];
 }
 
 const reportCapability = "deployment.observation.report";
+const releaseCapability = "release.register";
+
+export type DestinationState = "none" | "disabled" | "enabled";
+
+export interface OnboardingProgress {
+  steps: Step[];
+  /** The id of the step that is next, or null when everything is done. */
+  currentStepId: string | null;
+  destinationState: DestinationState;
+  destination: DestinationBinding | null;
+  /** The identity the workflow continues with: the chosen one, else the one that already reports for this pair. */
+  activeIdentity: IdentityFacts | null;
+  /** Active identities with a source that already hold an active report grant for the pair. */
+  reporters: readonly IdentityFacts[];
+  reportGrant: MachineGrant | null;
+  releaseGrant: MachineGrant | null;
+  /** Active, unexpired credentials that carry the report grant. Their secrets are unrecoverable by design. */
+  credentials: readonly MachineCredential[];
+  /** True when the service has no environment to choose from: the one thing this workflow cannot fix. */
+  noEnvironments: boolean;
+  firstObservation: ObservationRun | null;
+}
+
+function usable(entry: IdentityFacts): boolean {
+  return entry.identity.status === "active" && entry.identity.source !== null;
+}
+
+function activeGrant(entry: IdentityFacts, capability: string, serviceId: string, environmentId: string | null): MachineGrant | null {
+  return entry.grants.find((grant) => grant.revokedAt === null && grant.capability === capability && grant.serviceId === serviceId && grant.environmentId === environmentId) ?? null;
+}
 
 function isActiveCredential(credential: MachineCredential, now: Date): boolean {
   return credential.revokedAt === null && Date.parse(credential.expiresAt) > now.getTime();
 }
 
-/**
- * The environments of the service for which something is still missing at each stage.
- * Returned alongside the steps so the UI can say *which* environment is missing a
- * destination rather than only that one is.
- */
-export interface OnboardingProgress {
-  steps: Step[];
-  environmentsWithoutDestination: string[];
-  environmentsWithoutReporter: string[];
-}
-
 export function onboardingProgress(facts: OnboardingFacts, now: Date = new Date()): OnboardingProgress {
   const { service } = facts;
   const environmentIds = service?.environmentIds ?? [];
-  const enabled = new Set(facts.bindings.filter((binding) => binding.enabled).map((binding) => binding.environmentId));
-  const withoutDestination = environmentIds.filter((id) => !enabled.has(id));
+  const environmentId = service && facts.environmentId && environmentIds.includes(facts.environmentId) ? facts.environmentId : null;
 
-  const reporters = facts.identities.filter(({ identity }) => identity.status === "active" && identity.source !== null);
-  // An environment can be reported for when an active reporter holds an active report grant for it and an active credential carries that grant.
-  const covered = new Set<string>();
-  let hasScopedGrant = false;
-  let hasCredential = false;
-  for (const { grants, credentials } of reporters) {
-    for (const grant of grants) {
-      if (grant.revokedAt !== null || grant.capability !== reportCapability || grant.serviceId !== service?.id || grant.environmentId === null) continue;
-      hasScopedGrant = true;
-      if (credentials.some((credential) => credential.grantIds.includes(grant.id) && isActiveCredential(credential, now))) {
-        hasCredential = true;
-        covered.add(grant.environmentId);
-      }
-    }
-  }
-  const withoutReporter = environmentIds.filter((id) => !covered.has(id));
-  const firstObservation = facts.observations.length > 0;
+  const destination = service && environmentId ? (facts.bindings.find((binding) => binding.serviceId === service.id && binding.environmentId === environmentId) ?? null) : null;
+  const destinationState: DestinationState = destination === null ? "none" : destination.enabled ? "enabled" : "disabled";
+
+  const reporters = service && environmentId ? facts.identities.filter((entry) => usable(entry) && activeGrant(entry, reportCapability, service.id, environmentId) !== null) : [];
+  const chosen = facts.identities.find((entry) => entry.identity.id === facts.selectedIdentityId) ?? null;
+  // The chosen identity wins. Without a choice, resuming picks the identity that already reports for this pair, but only when that is unambiguous.
+  const activeIdentity = chosen ?? (reporters.length === 1 ? reporters[0]! : null);
+
+  const reportGrant = service && environmentId && activeIdentity ? activeGrant(activeIdentity, reportCapability, service.id, environmentId) : null;
+  const releaseGrant = service && activeIdentity ? activeGrant(activeIdentity, releaseCapability, service.id, null) : null;
+  const credentials = reportGrant && activeIdentity ? activeIdentity.credentials.filter((credential) => credential.grantIds.includes(reportGrant.id) && isActiveCredential(credential, now)) : [];
+  const firstObservation = service && environmentId ? (facts.observations.find((run) => run.derived.serviceId === service.id && run.derived.environmentId === environmentId) ?? null) : null;
 
   const done = {
     service: service !== null,
-    environments: environmentIds.length > 0,
-    destinations: environmentIds.length > 0 && withoutDestination.length === 0,
-    identity: reporters.length > 0,
-    grants: hasScopedGrant,
-    credential: hasCredential,
+    environment: environmentId !== null,
+    destination: destinationState === "enabled",
+    identity: activeIdentity !== null && usable(activeIdentity),
+    grants: reportGrant !== null,
+    credential: credentials.length > 0,
     // The pipeline's own configuration is invisible to Launchpad. The only proof it exists is that a report arrived.
-    reporting: firstObservation,
-    observation: firstObservation,
+    reporting: firstObservation !== null,
+    observation: firstObservation !== null,
   };
 
-  const order: [keyof typeof done, string, string][] = [
-    ["service", "Choose the service", "An existing service in the catalog."],
-    ["environments", "Associate its environments", "Environments are chosen when a service is registered. The API cannot add one to an existing service."],
-    ["destinations", "Register a destination for each environment", "Where deployments to each environment are expected to go. Registered configuration, not checked."],
-    ["identity", "Create a machine identity with a source", "What the pipeline authenticates as, and which CI/CD system it reports from."],
-    ["grants", "Grant it reporting for exactly those environments", "One grant per service and environment pair. Never a wildcard."],
-    ["credential", "Issue a scoped credential", "The secret is shown once and stored in your CI/CD system's secret store."],
-    ["reporting", "Configure the pipeline to report", "Done in your CI/CD system, where Launchpad cannot see it. Confirmed by the first report."],
-    ["observation", "Confirm the first reported deployment", "Launchpad has received a report for this service. It does not mean the deployment succeeded."],
-  ];
+  const noEnvironments = service !== null && environmentIds.length === 0;
+  const detail: Record<keyof typeof done, string> = {
+    service: "An existing service in the catalog.",
+    environment: noEnvironments ? "This service has no environments, and the API cannot add one to an existing service." : "One of the service's associated environments.",
+    destination: destinationState === "disabled" ? "A destination is registered but disabled. Enable it by revising it." : "Where deployments to this environment are expected to go. Registered configuration, not checked.",
+    identity: "What the pipeline authenticates as, and which CI/CD system it reports from.",
+    grants: "One grant for exactly this service and environment. Never a wildcard.",
+    credential: "The secret is shown once and stored in your CI/CD system's secret store.",
+    reporting: "Done in your CI/CD system, where Launchpad cannot see it. Confirmed by the first report.",
+    observation: "Launchpad has received a report for this service and environment. It does not mean the deployment succeeded.",
+  };
+  const labels: Record<keyof typeof done, string> = {
+    service: "Choose the service",
+    environment: "Choose an environment",
+    destination: "Register a destination",
+    identity: "Choose a machine identity",
+    grants: "Grant it reporting for this environment",
+    credential: "Issue a reporting credential",
+    reporting: "Configure the pipeline to report",
+    observation: "Confirm the first reported deployment",
+  };
+  const order = Object.keys(labels) as (keyof typeof done)[];
   let currentSet = false;
-  const steps: Step[] = order.map(([id, label, detail]) => {
+  const steps: Step[] = order.map((id) => {
     let state: Step["state"];
     if (done[id]) state = "done";
     else if (!currentSet) {
-      state = "current";
       currentSet = true;
+      state = id === "environment" && noEnvironments ? "blocked" : "current";
     } else state = "todo";
-    return { id, label, detail, state };
+    return { id, label: labels[id], detail: detail[id], state };
   });
-  return { steps, environmentsWithoutDestination: withoutDestination, environmentsWithoutReporter: withoutReporter };
+  const current = steps.find((step) => step.state === "current" || step.state === "blocked");
+  return { steps, currentStepId: current?.id ?? null, destinationState, destination, activeIdentity, reporters, reportGrant, releaseGrant, credentials, noEnvironments, firstObservation };
 }

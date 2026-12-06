@@ -129,8 +129,8 @@ export interface FormOptions {
   cancel?: { label: string; onClick: () => void };
   /** Called with the form when it is valid. Throw to report a server error under the form. */
   onSubmit: () => Promise<void>;
-  /** Fields to validate before submitting. */
-  fields?: readonly Field<HTMLElement>[];
+  /** Fields to validate before submitting. A function, for forms whose fields change (a destination's locator depends on its type). */
+  fields?: readonly Field<HTMLElement>[] | (() => readonly Field<HTMLElement>[]);
   /** Extra checks that are not attached to one field; return a message to block submission. */
   validate?: () => string | null;
   context?: WriteContext;
@@ -170,7 +170,7 @@ export function formBlock(options: FormOptions): FormHandle {
     event.preventDefault();
     if (busy) return;
     clearError();
-    if (options.fields && !validateFields(options.fields)) return;
+    if (options.fields && !validateFields(typeof options.fields === "function" ? options.fields() : options.fields)) return;
     const blocked = options.validate?.();
     if (blocked) {
       showError(blocked);

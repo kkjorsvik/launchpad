@@ -241,11 +241,11 @@ describe("console shell", () => {
     });
 
     it("cannot open the platform pages, which would only answer 403", async () => {
-      for (const page of ["destinations", "providers", "machines"]) {
+      for (const page of ["destinations", "providers", "machines", "onboarding"]) {
         window.location.hash = `#/${page}`;
         const calls = await boot(member);
         expect(activePage()).toBe("deployments");
-        expect(paths(calls).filter((p) => /destination-bindings|provider-connections|machine-identities/.test(p))).toEqual([]);
+        expect(paths(calls).filter((p) => /destination-bindings|provider-connections|machine-identities|onboarding/.test(p))).toEqual([]);
         stop();
       }
     });
@@ -349,7 +349,7 @@ describe("console shell", () => {
   describe("administrator", () => {
     it("keeps the existing administration pages and adds Deployments", async () => {
       const calls = await boot(admin);
-      expect(navLabels()).toEqual(["Overview", "Services", "Deployments", "Catalog", "Delivery", "Destinations", "Providers", "Machine identities", "Organization & access"]);
+      expect(navLabels()).toEqual(["Overview", "Services", "Deployments", "Catalog", "Delivery", "Onboarding", "Destinations", "Providers", "Machine identities", "Organization & access"]);
       expect(activePage()).toBe("overview");
       expect(document.getElementById("role-badge")!.textContent).toBe("Administrator");
       for (const path of ["/v1/me", "/v1/environment-metadata", "/v1/users", "/v1/invitations", "/v1/teams", "/v1/projects", "/v1/services"]) expect(paths(calls)).toContain(`GET ${path}`);
