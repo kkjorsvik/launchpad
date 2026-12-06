@@ -157,3 +157,7 @@ removes everything it started.
 Visual verification in a browser needs a signed-in session. This branch was
 checked with a disposable stack (real `launchpad-platform` + PostgreSQL + a
 mock OIDC provider on localhost) in admin and member sessions.
+
+## Backend contract follow-up
+
+The additive [console context API handoff](../platform/api/console-context.md) addresses the first, second and fifth API gaps above. The assessment describes the frontend as shipped in PR #96; frontend adoption is separate.
