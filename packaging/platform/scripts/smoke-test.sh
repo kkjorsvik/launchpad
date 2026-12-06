@@ -23,6 +23,19 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 repo="$(cd ../.. && pwd)"
+# Optional verified native reporter and manifest metadata from the archive
+# acceptance runner. Default remains the self-contained checkout smoke.
+archive_reporter=""
+smoke_version=v0.1.0
+smoke_revision=0123456789abcdef0123456789abcdef01234567
+if (( $# != 0 )); then
+  [[ $# == 3 && -x "$1" && "$1" == /* && "$2" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ && "$3" =~ ^[a-f0-9]{40}$ ]] || {
+    echo "usage: $0 [absolute-reporter-path version revision]" >&2; exit 64;
+  }
+  archive_reporter="$1"
+  smoke_version="$2"
+  smoke_revision="$3"
+fi
 
 project="lp-smoke-$(date +%s)-$$"
 # Compose gives an exported shell variable precedence over --env-file.
@@ -273,8 +286,6 @@ port="$(free_port)" || die "no free port found"
 base="http://127.0.0.1:$port"
 worker_token="$(openssl rand -hex 32)"
 # Version labels and linker values are synthetic, not a real release/tag.
-smoke_version=v0.1.0
-smoke_revision=0123456789abcdef0123456789abcdef01234567
 export LAUNCHPAD_VERSION="$smoke_version" LAUNCHPAD_REVISION="$smoke_revision"
 
 cat >"$work/smoke.env" <<EOF
@@ -348,7 +359,11 @@ a_version_metadata() {
 check "platform version command and image labels agree" a_version_metadata
 
 a_reporting_evaluation() {
-  (cd "$repo/platform" && CGO_ENABLED=0 go build -trimpath -buildvcs=false     -ldflags="-X github.com/kkjorsvik/launchpad/platform/version.Version=$smoke_version -X github.com/kkjorsvik/launchpad/platform/version.Revision=$smoke_revision"     -o "$work/launchpad-report" ./cmd/launchpad-report) || return 1
+  if [[ -n "$archive_reporter" ]]; then
+    cp -- "$archive_reporter" "$work/launchpad-report" || return 1
+  else
+    (cd "$repo/platform" && CGO_ENABLED=0 go build -trimpath -buildvcs=false     -ldflags="-X github.com/kkjorsvik/launchpad/platform/version.Version=$smoke_version -X github.com/kkjorsvik/launchpad/platform/version.Revision=$smoke_revision"     -o "$work/launchpad-report" ./cmd/launchpad-report) || return 1
+  fi
   "$work/launchpad-report" version | python3 -c 'import json,sys; x=json.load(sys.stdin); assert x["version"] == sys.argv[1] and x["revision"] == sys.argv[2]' "$smoke_version" "$smoke_revision" || return 1
   LAUNCHPAD_SMOKE_ADMIN_TOKEN="$admin_token" python3 scripts/reporting-evaluation.py --url "$base" --reporter "$work/launchpad-report"
 }

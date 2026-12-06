@@ -11,6 +11,7 @@ on:
     paths:
       - ".dockerignore"
       - "packaging/platform/**"
+      - "packaging/release/**"
       - "packaging/kubernetes/**"
       - "examples/reporting/**"
       - "platform/**"
@@ -22,6 +23,7 @@ on:
     paths:
       - ".dockerignore"
       - "packaging/platform/**"
+      - "packaging/release/**"
       - "packaging/kubernetes/**"
       - "examples/reporting/**"
       - "platform/**"
@@ -97,10 +99,9 @@ jobs:
       - name: Exercise reporting templates with synthetic commands
         run: python3 examples/reporting/test_reporting.py
 
-      - name: Run disposable smoke test
-        working-directory: packaging/platform
+      - name: Install verified distribution and run disposable smoke test
         timeout-minutes: 15
-        run: ./scripts/smoke-test.sh
+        run: ./packaging/release/acceptance.sh
 
       - name: Rehearse generic OIDC login against disposable Keycloak
         timeout-minutes: 10
