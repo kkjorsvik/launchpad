@@ -102,6 +102,8 @@ func newHandler(organizationID domain.OrganizationID, repository Repository, aut
 	h.sourceRouter = router
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /health", h.health)
+	mux.Handle("GET /v1/me", RequireAuthentication(authenticator, http.HandlerFunc(h.currentUser)))
+	mux.Handle("GET /v1/environment-metadata", RequireAuthentication(authenticator, http.HandlerFunc(h.listEnvironmentMetadata)))
 	mux.Handle("GET /v1/services", RequireAuthentication(authenticator, http.HandlerFunc(h.listServices)))
 	mux.Handle("GET /v1/deployment-requests/{requestID}/approval-status", RequireAuthentication(authenticator, http.HandlerFunc(h.requestApprovalStatus)))
 	h.registerManagementRoutes(mux, authenticator)
