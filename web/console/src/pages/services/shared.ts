@@ -1,9 +1,10 @@
 import type { ObservationRun, RegisteredRelease } from "../../api/contract";
+import { listReleasePage } from "../../api/data";
 import type { Directory } from "../../api/directory";
 import { h, mount, type Child } from "../../lib/dom";
 import { buildHash } from "../../lib/router";
 import { identifier, releaseClaimSummary, statePill, time } from "../../ui/components";
-import { errorBlock, loadingBlock } from "../../ui/states";
+import { emptyBlock, errorBlock, loadingBlock } from "../../ui/states";
 import { matchLabel } from "../deployments/labels";
 import { artifactSummary } from "./artifacts";
 
@@ -11,6 +12,8 @@ export interface ServicesContext {
   directory: Directory;
   role: "admin" | "member";
   navigate: (hash: string) => void;
+  /** Re-reads services and display names after an administrator changed the catalog. */
+  refreshDirectory: () => Promise<void>;
 }
 
 export const servicesHash = (query?: Record<string, string | undefined>): string => buildHash(["services"], query);
@@ -67,56 +70,66 @@ export function sourceSummary(release: RegisteredRelease): HTMLElement {
   return h("span", { class: "muted-text", text: "—" });
 }
 
-/** Newest first; releases are immutable so the registration time is a stable key. */
-export function newestFirst(releases: readonly RegisteredRelease[]): RegisteredRelease[] {
-  return [...releases].sort((a, b) => (a.createdAt < b.createdAt ? 1 : a.createdAt > b.createdAt ? -1 : a.id < b.id ? 1 : -1));
-}
-
-const releasePage = 10;
-
-/** Registered releases of one service, with the first few shown and the rest a click away. */
-export function releaseTable(releases: readonly RegisteredRelease[], serviceId: string): HTMLElement {
-  const sorted = newestFirst(releases);
+/**
+ * Release history of one service, fetched a page at a time from the server. The
+ * server orders it (newest first) and hands back an opaque `next_after` cursor,
+ * which is followed only while it is non-null and reused unchanged. Nothing is
+ * sorted or sliced here, and a new history starts again from the first page.
+ */
+export function releaseHistory(serviceId: string, signal: AbortSignal): HTMLElement {
   const tbody = h("tbody");
   const footer = h("div", { class: "list-footer" });
+  const tableWrap = h(
+    "div",
+    { class: "table-wrap" },
+    h(
+      "table",
+      { class: "data-table releases-table" },
+      h("caption", { class: "visually-hidden", text: "Registered releases, newest first" }),
+      h("thead", null, h("tr", null, ...["Registered", "Release", "Source", "Artifacts", "Registered by"].map((column) => h("th", { text: column, attrs: { scope: "col" } })))),
+      tbody,
+    ),
+  );
+  // The table stays out of sight until there is a first row, so a failed first page can show its error and retry in place.
+  tableWrap.hidden = true;
+  const wrap = h("div", { class: "release-history" }, tableWrap, footer);
   let shown = 0;
-  const showMore = (): void => {
-    for (const release of sorted.slice(shown, shown + releasePage)) {
-      tbody.append(
-        h(
-          "tr",
-          { class: "release-row" },
-          h("td", null, time(release.createdAt, { relative: true })),
-          h("td", null, h("a", { class: "row-link", attrs: { href: releaseHash(serviceId, release.id), "aria-label": `Open release ${release.id}` }, text: release.id })),
-          h("td", null, sourceSummary(release)),
-          h("td", null, artifactSummary(release.artifacts)),
-          h("td", null, registeredBy(release)),
-        ),
-      );
-    }
-    shown = Math.min(sorted.length, shown + releasePage);
-    footer.replaceChildren(h("span", { class: "muted-text", text: `${shown} of ${sorted.length} release${sorted.length === 1 ? "" : "s"} shown, newest first` }));
-    if (shown < sorted.length) {
-      footer.append(h("button", { class: "button button-secondary", attrs: { type: "button" }, text: "Show more", on: { click: showMore } }));
+
+  const fetchPage = async (after: string | null): Promise<void> => {
+    footer.replaceChildren(loadingBlock(after ? "Loading more releases…" : "Loading releases…"));
+    try {
+      const page = await listReleasePage(serviceId, after, signal);
+      if (signal.aborted) return;
+      if (shown === 0 && page.items.length === 0) {
+        wrap.replaceChildren(emptyBlock("No releases registered for this service", "Releases are registered by your CI/CD systems using a machine credential, or by an administrator in Delivery."));
+        return;
+      }
+      for (const release of page.items) tbody.append(releaseRow(release, serviceId));
+      shown += page.items.length;
+      tableWrap.hidden = false;
+      footer.replaceChildren(h("span", { class: "muted-text", text: `${shown} release${shown === 1 ? "" : "s"} shown, newest first${page.nextAfter ? "" : ". That is all of them."}` }));
+      if (page.nextAfter) {
+        const cursor = page.nextAfter;
+        footer.append(h("button", { class: "button button-secondary", attrs: { type: "button" }, text: "Show more", on: { click: () => void fetchPage(cursor) } }));
+      }
+    } catch (error) {
+      if (signal.aborted || isAbort(error)) return;
+      footer.replaceChildren(errorBlock(error, () => void fetchPage(after)));
     }
   };
-  showMore();
-  const columns = ["Registered", "Release", "Source", "Artifacts", "Registered by"];
+  void fetchPage(null);
+  return wrap;
+}
+
+function releaseRow(release: RegisteredRelease, serviceId: string): HTMLElement {
   return h(
-    "div",
-    null,
-    h(
-      "div",
-      { class: "table-wrap" },
-      h(
-        "table",
-        { class: "data-table releases-table" },
-        h("caption", { class: "visually-hidden", text: "Registered releases, newest first" }),
-        h("thead", null, h("tr", null, ...columns.map((column) => h("th", { text: column, attrs: { scope: "col" } })))),
-        tbody,
-      ),
-    ),
-    footer,
+    "tr",
+    { class: "release-row" },
+    h("td", null, time(release.createdAt, { relative: true })),
+    h("td", null, h("a", { class: "row-link", attrs: { href: releaseHash(serviceId, release.id), "aria-label": `Open release ${release.id}` }, text: release.id })),
+    h("td", null, sourceSummary(release)),
+    h("td", null, artifactSummary(release.artifacts)),
+    h("td", null, registeredBy(release)),
   );
 }
 

@@ -37,7 +37,7 @@ export function serviceDestinations(service: ServiceSummary, bindings: readonly 
               null,
               binding
                 ? h("span", null, h("a", { class: "row-link", attrs: { href: destinationHash(binding.id) }, text: binding.destinationType }), " ", locatorText(binding.locator))
-                : h("span", { class: "muted-text", text: "No destination registered" }),
+                : h("span", null, h("span", { class: "muted-text", text: "No destination registered. " }), h("a", { attrs: { href: `#/destinations/new?service_id=${encodeURIComponent(service.id)}&environment_id=${encodeURIComponent(environmentId)}`, "aria-label": `Register a destination for ${directory.environmentName(environmentId)}` }, text: "Register one" })),
             ),
             h("td", null, binding ? statePill(binding.enabled, "Enabled", "Disabled") : h("span", { class: "muted-text", text: "—" })),
           );

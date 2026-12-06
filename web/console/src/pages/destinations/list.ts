@@ -1,7 +1,7 @@
 import type { DestinationBinding } from "../../api/contract";
 import { listDestinationBindings } from "../../api/data";
 import { h, mount } from "../../lib/dom";
-import { replaceHash } from "../../lib/router";
+import { buildHash, replaceHash } from "../../lib/router";
 import { time } from "../../ui/components";
 import { emptyBlock, errorBlock, loadingBlock } from "../../ui/states";
 import { isAbort, section } from "../services/shared";
@@ -22,7 +22,7 @@ export function renderDestinationList(root: HTMLElement, context: PlatformContex
     try {
       const bindings = await listDestinationBindings({}, controller.signal);
       if (disposed) return;
-      mount(root, pageIntro("Where an administrator has registered that a service's deployments to an environment are expected to go."), registeredBanner("destination"), body(bindings, context, query));
+      mount(root, pageIntro("Where an administrator has registered that a service's deployments to an environment are expected to go."), registeredBanner("destination"), h("p", { class: "page-actions" }, h("a", { class: "button button-primary", attrs: { href: "#/destinations/new" }, text: "Register a destination" })), body(bindings, context, query));
     } catch (error) {
       if (disposed || isAbort(error)) return;
       mount(root, errorBlock(error, () => void load()));
@@ -40,7 +40,7 @@ function body(bindings: DestinationBinding[], context: PlatformContext, query: U
   const { directory } = context;
   const wrap = h("div", { class: "platform-body" });
   if (bindings.length === 0) {
-    wrap.append(emptyBlock("No destinations are registered", h("span", null, "Register one for a service and environment in ", h("a", { attrs: { href: "#/delivery" }, text: "Delivery" }), ". Until then, deployment reports for it cannot be compared with a registered destination.")));
+    wrap.append(emptyBlock("No destinations are registered", "Until one is registered, deployment reports for a service and environment cannot be compared with a registered destination."));
   } else {
     wrap.append(section("Registered destinations", "bindings", null, bindingsTable(bindings, context, query.get("q")?.trim() ?? "")));
   }
@@ -60,8 +60,8 @@ function body(bindings: DestinationBinding[], context: PlatformContext, query: U
               "table",
               { class: "data-table unbound-table" },
               h("caption", { class: "visually-hidden", text: "Service and environment pairs with no registered destination" }),
-              h("thead", null, h("tr", null, h("th", { text: "Service", attrs: { scope: "col" } }), h("th", { text: "Environment", attrs: { scope: "col" } }))),
-              h("tbody", null, ...unbound.map((pair) => h("tr", null, h("td", null, serviceLink(directory, pair.serviceId)), h("td", null, environmentLabel(directory, pair.environmentId))))),
+              h("thead", null, h("tr", null, h("th", { text: "Service", attrs: { scope: "col" } }), h("th", { text: "Environment", attrs: { scope: "col" } }), h("th", { text: "Action", attrs: { scope: "col" } }))),
+              h("tbody", null, ...unbound.map((pair) => h("tr", null, h("td", null, serviceLink(directory, pair.serviceId)), h("td", null, environmentLabel(directory, pair.environmentId)), h("td", null, h("a", { attrs: { href: buildHash(["destinations", "new"], { service_id: pair.serviceId, environment_id: pair.environmentId }), "aria-label": `Register a destination for ${directory.serviceName(pair.serviceId)} in ${directory.environmentName(pair.environmentId)}` }, text: "Register destination" }))))),
             ),
           ),
     ),

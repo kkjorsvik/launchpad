@@ -1,4 +1,4 @@
-import { bestEffort, listProjects, listTeams } from "./data";
+import { bestEffort, getCatalogMetadata, listEnvironmentMetadata, listServices } from "./data";
 import type { EnvironmentLabel, NamedRecord, ServiceSummary } from "./contract";
 
 /** Optional name sources. `null` means "this caller could not read them", which is not the same as empty. */
@@ -9,9 +9,8 @@ export interface DirectoryNames {
 
 /**
  * Resolves IDs to names. Observations and services reference environments,
- * teams and projects only by ID, and the API restricts who may read each list:
- * projects are administrator-only, and a member's team list
- * contains only the teams they belong to. Where a name cannot be resolved the UI
+ * teams and projects only by ID, and the server scopes every name list to what
+ * the caller may see (see loadDirectory). Where a name cannot be resolved the UI
  * shows the ID and says why, instead of guessing.
  */
 export class Directory {
@@ -19,10 +18,19 @@ export class Directory {
   private readonly environments = new Map<string, EnvironmentLabel>();
   private readonly teams = new Map<string, NamedRecord>();
   private readonly projects = new Map<string, NamedRecord>();
-  readonly environmentNamesAvailable: boolean;
-  readonly projectNamesAvailable: boolean;
+  environmentNamesAvailable = false;
+  projectNamesAvailable = false;
 
   constructor(services: readonly ServiceSummary[], environments: readonly EnvironmentLabel[] | null, names: DirectoryNames = {}) {
+    this.update(services, environments, names);
+  }
+
+  /** Replaces everything in place, so pages holding this directory see fresh data after an administrator changes the catalog. */
+  update(services: readonly ServiceSummary[], environments: readonly EnvironmentLabel[] | null, names: DirectoryNames = {}): void {
+    this.services.clear();
+    this.environments.clear();
+    this.teams.clear();
+    this.projects.clear();
     for (const service of services) this.services.set(service.id, service);
     for (const environment of environments ?? []) this.environments.set(environment.id, environment);
     for (const team of names.teams ?? []) this.teams.set(team.id, team);
@@ -80,11 +88,20 @@ export class Directory {
 }
 
 /**
- * Environment labels come from GET /v1/environment-metadata, which the server
- * already scopes to the caller (administrators: all; members: those of services
- * they can view). Teams are scoped the same way. Projects are administrator-only.
+ * Environment labels come from GET /v1/environment-metadata (loaded with the
+ * session) and team and project labels from GET /v1/catalog-metadata. Both are
+ * scoped by the server to what this caller may see: administrators get every
+ * environment but only the teams and projects their services reference, and a
+ * member gets those of the services they can view. A name the server did not
+ * return stays an ID.
  */
-export async function loadDirectory(role: "admin" | "member", services: readonly ServiceSummary[], environments: readonly EnvironmentLabel[] | null, signal?: AbortSignal): Promise<Directory> {
-  const [teams, projects] = await Promise.all([bestEffort(() => listTeams(signal)), role === "admin" ? bestEffort(() => listProjects(signal)) : null]);
-  return new Directory(services, environments, { teams, projects });
+export async function loadDirectory(services: readonly ServiceSummary[], environments: readonly EnvironmentLabel[] | null, signal?: AbortSignal): Promise<Directory> {
+  const catalog = await bestEffort(() => getCatalogMetadata(signal));
+  return new Directory(services, environments, { teams: catalog?.teams ?? null, projects: catalog?.projects ?? null });
+}
+
+/** Re-reads services and names after an administrator changed the catalog. A failed refresh keeps what was already known. */
+export async function reloadDirectory(directory: Directory, signal?: AbortSignal): Promise<void> {
+  const [services, environments, catalog] = await Promise.all([listServices(signal), bestEffort(() => listEnvironmentMetadata(signal)), bestEffort(() => getCatalogMetadata(signal))]);
+  directory.update(services, environments, { teams: catalog?.teams ?? null, projects: catalog?.projects ?? null });
 }

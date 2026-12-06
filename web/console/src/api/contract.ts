@@ -263,18 +263,20 @@ export interface ServiceSummary {
   environmentIds: string[];
 }
 
+export function parseService(value: unknown, path = "service"): ServiceSummary {
+  const s = rec(value, path);
+  return {
+    id: str(s.id, `${path}.id`),
+    slug: str(s.slug, `${path}.slug`),
+    name: str(s.name, `${path}.name`),
+    owningTeamId: str(s.owning_team_id, `${path}.owning_team_id`),
+    projectId: optStr(s.project_id, `${path}.project_id`) || undefined,
+    environmentIds: strList(optArr(s.environment_ids, `${path}.environment_ids`), `${path}.environment_ids`),
+  };
+}
+
 export function parseServices(value: unknown): ServiceSummary[] {
-  return arr(value, "services").map((item, i) => {
-    const s = rec(item, `services[${i}]`);
-    return {
-      id: str(s.id, `services[${i}].id`),
-      slug: str(s.slug, `services[${i}].slug`),
-      name: str(s.name, `services[${i}].name`),
-      owningTeamId: str(s.owning_team_id, `services[${i}].owning_team_id`),
-      projectId: optStr(s.project_id, `services[${i}].project_id`) || undefined,
-      environmentIds: strList(optArr(s.environment_ids, `services[${i}].environment_ids`), `services[${i}].environment_ids`),
-    };
-  });
+  return arr(value, "services").map((item, i) => parseService(item, `services[${i}]`));
 }
 
 /** A team or project: the API returns just an identity and a display name. */
@@ -295,6 +297,12 @@ export function parseTeams(value: unknown): NamedRecord[] {
 
 export function parseProjects(value: unknown): NamedRecord[] {
   return arr(value, "projects").map((item, i) => parseNamed(item, `projects[${i}]`));
+}
+
+/** GET /v1/catalog-metadata: labels for the teams and projects referenced by the services this caller can see. */
+export function parseCatalogMetadata(value: unknown): { teams: NamedRecord[]; projects: NamedRecord[] } {
+  const m = rec(value, "catalog-metadata");
+  return { teams: parseTeams(m.teams), projects: parseProjects(m.projects) };
 }
 
 // ---- release registry ----------------------------------------------------------
@@ -341,40 +349,37 @@ export interface RegisteredRelease {
   createdAt: string;
 }
 
-export function parseRegisteredReleases(value: unknown): RegisteredRelease[] {
-  return arr(value, "releases").map((item, i) => {
-    const path = `releases[${i}]`;
-    const r = rec(item, path);
-    return {
-      id: str(r.id, `${path}.id`),
-      serviceId: str(r.service_id, `${path}.service_id`),
-      sourceCommit: optStr(r.source_commit, `${path}.source_commit`) || undefined,
-      sources: optArr(r.sources, `${path}.sources`).map((source, j) => {
-        const sp = `${path}.sources[${j}]`;
-        const s = rec(source, sp);
-        return {
-          id: str(s.id, `${sp}.id`),
-          serviceRepositoryId: str(s.service_repository_id, `${sp}.service_repository_id`),
-          repositoryId: str(s.repository_id, `${sp}.repository_id`),
-          repositoryUrl: str(s.repository_url, `${sp}.repository_url`),
-          sourcePath: str(s.source_path, `${sp}.source_path`),
-          commit: str(s.commit, `${sp}.commit`),
-        };
-      }),
-      imageDigest: optStr(r.image_digest, `${path}.image_digest`) ?? "",
-      artifacts: optArr(r.artifacts, `${path}.artifacts`).map((artifact, j) => {
-        const ap = `${path}.artifacts[${j}]`;
-        const a = rec(artifact, ap);
-        const locator: Record<string, string> = {};
-        for (const [key, entry] of Object.entries(a.locator === undefined || a.locator === null ? {} : rec(a.locator, `${ap}.locator`))) locator[key] = str(entry, `${ap}.locator.${key}`);
-        return { id: str(a.id, `${ap}.id`), name: str(a.name, `${ap}.name`), type: str(a.type, `${ap}.type`), digest: str(a.digest, `${ap}.digest`), mediaType: optStr(a.media_type, `${ap}.media_type`) ?? "", locator };
-      }),
-      createdBy: optStr(r.created_by, `${path}.created_by`) ?? "",
-      createdByMachineId: optStr(r.created_by_machine_id, `${path}.created_by_machine_id`) || undefined,
-      createdByCredentialId: optStr(r.created_by_credential_id, `${path}.created_by_credential_id`) || undefined,
-      createdAt: str(r.created_at, `${path}.created_at`),
-    };
-  });
+export function parseRegisteredRelease(item: unknown, path = "release"): RegisteredRelease {
+  const r = rec(item, path);
+  return {
+    id: str(r.id, `${path}.id`),
+    serviceId: str(r.service_id, `${path}.service_id`),
+    sourceCommit: optStr(r.source_commit, `${path}.source_commit`) || undefined,
+    sources: optArr(r.sources, `${path}.sources`).map((source, j) => {
+      const sp = `${path}.sources[${j}]`;
+      const s = rec(source, sp);
+      return {
+        id: str(s.id, `${sp}.id`),
+        serviceRepositoryId: str(s.service_repository_id, `${sp}.service_repository_id`),
+        repositoryId: str(s.repository_id, `${sp}.repository_id`),
+        repositoryUrl: str(s.repository_url, `${sp}.repository_url`),
+        sourcePath: str(s.source_path, `${sp}.source_path`),
+        commit: str(s.commit, `${sp}.commit`),
+      };
+    }),
+    imageDigest: optStr(r.image_digest, `${path}.image_digest`) ?? "",
+    artifacts: optArr(r.artifacts, `${path}.artifacts`).map((artifact, j) => {
+      const ap = `${path}.artifacts[${j}]`;
+      const a = rec(artifact, ap);
+      const locator: Record<string, string> = {};
+      for (const [key, entry] of Object.entries(a.locator === undefined || a.locator === null ? {} : rec(a.locator, `${ap}.locator`))) locator[key] = str(entry, `${ap}.locator.${key}`);
+      return { id: str(a.id, `${ap}.id`), name: str(a.name, `${ap}.name`), type: str(a.type, `${ap}.type`), digest: str(a.digest, `${ap}.digest`), mediaType: optStr(a.media_type, `${ap}.media_type`) ?? "", locator };
+    }),
+    createdBy: optStr(r.created_by, `${path}.created_by`) ?? "",
+    createdByMachineId: optStr(r.created_by_machine_id, `${path}.created_by_machine_id`) || undefined,
+    createdByCredentialId: optStr(r.created_by_credential_id, `${path}.created_by_credential_id`) || undefined,
+    createdAt: str(r.created_at, `${path}.created_at`),
+  };
 }
 
 // ---- console context (GET /v1/me, GET /v1/environment-metadata) -------------------
@@ -527,29 +532,30 @@ function referenceKind(reference: string): string {
   return colon > 0 ? reference.slice(0, colon) : "unknown";
 }
 
+export function parseProviderConnection(item: unknown, path = "provider-connection"): ProviderConnection {
+  const r = rec(item, path);
+  const configuration: Record<string, string> = {};
+  for (const [key, v] of Object.entries(r.configuration === undefined || r.configuration === null ? {} : rec(r.configuration, `${path}.configuration`))) configuration[key] = str(v, `${path}.configuration.${key}`);
+  const references = r.credential_references === undefined || r.credential_references === null ? {} : rec(r.credential_references, `${path}.credential_references`);
+  return {
+    id: str(r.id, `${path}.id`),
+    name: str(r.name, `${path}.name`),
+    providerType: str(r.provider_type, `${path}.provider_type`),
+    enabled: bool(r.enabled, `${path}.enabled`),
+    capabilities: strList(optArr(r.capabilities, `${path}.capabilities`), `${path}.capabilities`),
+    configuration,
+    credentialSlots: Object.keys(references)
+      .sort()
+      .map((slot) => ({ slot, referenceKind: referenceKind(str(references[slot], `${path}.credential_references.${slot}`)) })),
+    createdBy: optStr(r.created_by, `${path}.created_by`) ?? "",
+    createdAt: str(r.created_at, `${path}.created_at`),
+    updatedBy: optStr(r.updated_by, `${path}.updated_by`) ?? "",
+    updatedAt: str(r.updated_at, `${path}.updated_at`),
+  };
+}
+
 export function parseProviderConnections(value: unknown): ProviderConnection[] {
-  return arr(value, "provider-connections").map((item, i) => {
-    const path = `provider-connections[${i}]`;
-    const r = rec(item, path);
-    const configuration: Record<string, string> = {};
-    for (const [key, v] of Object.entries(r.configuration === undefined || r.configuration === null ? {} : rec(r.configuration, `${path}.configuration`))) configuration[key] = str(v, `${path}.configuration.${key}`);
-    const references = r.credential_references === undefined || r.credential_references === null ? {} : rec(r.credential_references, `${path}.credential_references`);
-    return {
-      id: str(r.id, `${path}.id`),
-      name: str(r.name, `${path}.name`),
-      providerType: str(r.provider_type, `${path}.provider_type`),
-      enabled: bool(r.enabled, `${path}.enabled`),
-      capabilities: strList(optArr(r.capabilities, `${path}.capabilities`), `${path}.capabilities`),
-      configuration,
-      credentialSlots: Object.keys(references)
-        .sort()
-        .map((slot) => ({ slot, referenceKind: referenceKind(str(references[slot], `${path}.credential_references.${slot}`)) })),
-      createdBy: optStr(r.created_by, `${path}.created_by`) ?? "",
-      createdAt: str(r.created_at, `${path}.created_at`),
-      updatedBy: optStr(r.updated_by, `${path}.updated_by`) ?? "",
-      updatedAt: str(r.updated_at, `${path}.updated_at`),
-    };
-  });
+  return arr(value, "provider-connections").map((item, i) => parseProviderConnection(item, `provider-connections[${i}]`));
 }
 
 // ---- machine identities (administrator-only) -------------------------------------
@@ -595,12 +601,13 @@ export interface MachineGrant {
   revokedAt: string | null;
 }
 
+export function parseMachineGrant(item: unknown, path = "machine-grant"): MachineGrant {
+  const r = rec(item, path);
+  return { id: str(r.id, `${path}.id`), capability: str(r.capability, `${path}.capability`), serviceId: str(r.service_id, `${path}.service_id`), environmentId: optStr(r.environment_id, `${path}.environment_id`) ?? null, grantedAt: str(r.granted_at, `${path}.granted_at`), revokedAt: optStr(r.revoked_at, `${path}.revoked_at`) ?? null };
+}
+
 export function parseMachineGrants(value: unknown): MachineGrant[] {
-  return arr(value, "machine-grants").map((item, i) => {
-    const path = `machine-grants[${i}]`;
-    const r = rec(item, path);
-    return { id: str(r.id, `${path}.id`), capability: str(r.capability, `${path}.capability`), serviceId: str(r.service_id, `${path}.service_id`), environmentId: optStr(r.environment_id, `${path}.environment_id`) ?? null, grantedAt: str(r.granted_at, `${path}.granted_at`), revokedAt: optStr(r.revoked_at, `${path}.revoked_at`) ?? null };
-  });
+  return arr(value, "machine-grants").map((item, i) => parseMachineGrant(item, `machine-grants[${i}]`));
 }
 
 /**
@@ -617,18 +624,36 @@ export interface MachineCredential {
   rotatedFrom: string | null;
 }
 
+export function parseMachineCredential(item: unknown, path = "machine-credential"): MachineCredential {
+  const r = rec(item, path);
+  return {
+    id: str(r.id, `${path}.id`),
+    grantIds: strList(optArr(r.grant_ids, `${path}.grant_ids`), `${path}.grant_ids`),
+    createdAt: str(r.created_at, `${path}.created_at`),
+    expiresAt: str(r.expires_at, `${path}.expires_at`),
+    lastUsedAt: optStr(r.last_used_at, `${path}.last_used_at`) ?? null,
+    revokedAt: optStr(r.revoked_at, `${path}.revoked_at`) ?? null,
+    rotatedFrom: optStr(r.rotated_from, `${path}.rotated_from`) ?? null,
+  };
+}
+
 export function parseMachineCredentials(value: unknown): MachineCredential[] {
-  return arr(value, "machine-credentials").map((item, i) => {
-    const path = `machine-credentials[${i}]`;
-    const r = rec(item, path);
-    return {
-      id: str(r.id, `${path}.id`),
-      grantIds: strList(optArr(r.grant_ids, `${path}.grant_ids`), `${path}.grant_ids`),
-      createdAt: str(r.created_at, `${path}.created_at`),
-      expiresAt: str(r.expires_at, `${path}.expires_at`),
-      lastUsedAt: optStr(r.last_used_at, `${path}.last_used_at`) ?? null,
-      revokedAt: optStr(r.revoked_at, `${path}.revoked_at`) ?? null,
-      rotatedFrom: optStr(r.rotated_from, `${path}.rotated_from`) ?? null,
-    };
-  });
+  return arr(value, "machine-credentials").map((item, i) => parseMachineCredential(item, `machine-credentials[${i}]`));
+}
+
+/**
+ * The response to issuing or rotating a credential: its metadata and, this one
+ * time, the secret. Callers must hand `secret` straight to the one-time display
+ * and keep it nowhere else.
+ */
+export interface IssuedCredential {
+  credential: MachineCredential;
+  secret: string;
+}
+
+export function parseIssuedCredential(value: unknown): IssuedCredential {
+  const r = rec(value, "issued-credential");
+  const secret = str(r.secret, "issued-credential.secret");
+  if (secret === "") throw new ContractError("issued-credential.secret", "a non-empty string");
+  return { credential: parseMachineCredential(r.credential, "issued-credential.credential"), secret };
 }

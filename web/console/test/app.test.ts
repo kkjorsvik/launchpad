@@ -36,7 +36,7 @@ const member: Record<string, Handler> = {
   "GET /v1/me": () => meJson("member"),
   "GET /v1/environment-metadata": () => [{ id: "env_dev", slug: "dev", name: "Development" }],
   "GET /v1/services": () => services,
-  "GET /v1/teams": () => [{ id: "team_a", slug: "platform", name: "Platform" }],
+  "GET /v1/catalog-metadata": () => ({ teams: [{ id: "team_a", slug: "platform", name: "Platform" }], projects: [] }),
   "GET /v1/deployment-observations": () => page([runJson()]),
   "GET /v1/deployment-observations/obs_example": () => runJson(),
   "GET /v1/deployment-observations/obs_example/events": () => page([]),
@@ -227,10 +227,10 @@ describe("console shell", () => {
 
     it("never calls administrator-only endpoints, and not even a role probe", async () => {
       const calls = await boot(member);
-      // /v1/teams is not administrator-only: the server returns just the caller's own teams.
       const adminOnly = ["/v1/users", "/v1/invitations", "/v1/projects", "/v1/environments", "/v1/destination-bindings", "/v1/provider-connections", "/v1/machine-identities"];
       for (const path of adminOnly) expect(paths(calls)).not.toContain(`GET ${path}`);
-      expect(paths(calls)).toContain("GET /v1/teams");
+      expect(paths(calls)).not.toContain("GET /v1/teams");
+      expect(paths(calls)).toContain("GET /v1/catalog-metadata");
       expect(paths(calls)).toContain("GET /v1/environment-metadata");
     });
 
@@ -286,7 +286,12 @@ describe("console shell", () => {
 
   describe("services", () => {
     const releasesRoute = "GET /v1/services/svc_catalog/releases";
-    const catalog = (base: Record<string, Handler>): Record<string, Handler> => ({ ...base, [releasesRoute]: () => [releaseJson()] });
+    const catalog = (base: Record<string, Handler>): Record<string, Handler> => ({
+      ...base,
+      "GET /v1/services/svc_catalog": () => services[0],
+      [releasesRoute]: () => ({ items: [releaseJson()], next_after: null }),
+      "GET /v1/services/svc_catalog/releases/rel_example": () => releaseJson(),
+    });
 
     it("lets a member open the service catalog, a service and a release from the address", async () => {
       window.location.hash = "#/services";

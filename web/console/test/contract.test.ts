@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseEnvironmentMetadata, parseObservationEvent, parseObservationRun, parsePage, parseProjects, parseRegisteredReleases, parseServices, parseTeams } from "../src/api/contract";
+import { parseEnvironmentMetadata, parseObservationEvent, parseObservationRun, parsePage, parseProjects, parseRegisteredRelease, parseServices, parseTeams } from "../src/api/contract";
 import { ContractError } from "../src/api/errors";
 import { environments, eventJson, finishEventJson, ociArtifactJson, page, releaseJson, runJson, services, staticArtifactJson } from "./fixtures";
 
@@ -115,31 +115,31 @@ describe("catalog lookups", () => {
 
 describe("release registry contract", () => {
   it("reads a typed release exactly as the API documents it", () => {
-    const [release] = parseRegisteredReleases([releaseJson({ image_digest: "", artifacts: [ociArtifactJson(), staticArtifactJson()], created_by: "", created_by_machine_id: "machine_ci", created_by_credential_id: "mcred_1" })]);
-    expect(release!.id).toBe("rel_example");
-    expect(release!.artifacts.map((a) => [a.name, a.type])).toEqual([["app", "oci-image"], ["site", "static-bundle"]]);
-    expect(release!.artifacts[1]!.locator).toEqual({ bucket: "acme-artifacts", key: "site/1.2.3/site.zip", version_id: "3sL4kqtJlcpXroDTDmJ" });
-    expect(release!.createdBy).toBe("");
-    expect(release!.createdByMachineId).toBe("machine_ci");
-    expect(release!.createdByCredentialId).toBe("mcred_1");
-    expect(release!.imageDigest).toBe("");
+    const release = parseRegisteredRelease(releaseJson({ image_digest: "", artifacts: [ociArtifactJson(), staticArtifactJson()], created_by: "", created_by_machine_id: "machine_ci", created_by_credential_id: "mcred_1" }));
+    expect(release.id).toBe("rel_example");
+    expect(release.artifacts.map((a) => [a.name, a.type])).toEqual([["app", "oci-image"], ["site", "static-bundle"]]);
+    expect(release.artifacts[1]!.locator).toEqual({ bucket: "acme-artifacts", key: "site/1.2.3/site.zip", version_id: "3sL4kqtJlcpXroDTDmJ" });
+    expect(release.createdBy).toBe("");
+    expect(release.createdByMachineId).toBe("machine_ci");
+    expect(release.createdByCredentialId).toBe("mcred_1");
+    expect(release.imageDigest).toBe("");
   });
 
   it("treats omitted optional fields as absent, as Go's omitempty produces", () => {
-    const [release] = parseRegisteredReleases([{ id: "rel_1", service_id: "svc_1", sources: null, artifacts: [{ id: "a", name: "image", type: "oci-image", digest: "sha256:x", media_type: "", locator: {} }], image_digest: "sha256:x", created_by: "usr_1", created_at: "2026-01-01T00:00:00Z" }]);
-    expect(release!.sourceCommit).toBeUndefined();
-    expect(release!.sources).toEqual([]);
-    expect(release!.createdByMachineId).toBeUndefined();
-    expect(release!.artifacts[0]!.mediaType).toBe("");
+    const release = parseRegisteredRelease({ id: "rel_1", service_id: "svc_1", sources: null, artifacts: [{ id: "a", name: "image", type: "oci-image", digest: "sha256:x", media_type: "", locator: {} }], image_digest: "sha256:x", created_by: "usr_1", created_at: "2026-01-01T00:00:00Z" });
+    expect(release.sourceCommit).toBeUndefined();
+    expect(release.sources).toEqual([]);
+    expect(release.createdByMachineId).toBeUndefined();
+    expect(release.artifacts[0]!.mediaType).toBe("");
   });
 
   it("rejects a release or artifact that is missing identity, naming the field", () => {
     const noId = releaseJson();
     delete noId.id;
-    expect(() => parseRegisteredReleases([noId])).toThrow(ContractError);
-    expect(() => parseRegisteredReleases([releaseJson({ artifacts: [{ name: "x", type: "oci-image" }] })])).toThrow(/artifacts\[0\]\.id/);
-    expect(() => parseRegisteredReleases({})).toThrow(ContractError);
-    expect(() => parseRegisteredReleases([releaseJson({ artifacts: [{ id: "a", name: "n", type: "oci-image", digest: "d", media_type: "", locator: { registry: 5 } }] })])).toThrow(/locator\.registry/);
+    expect(() => parseRegisteredRelease(noId)).toThrow(ContractError);
+    expect(() => parseRegisteredRelease(releaseJson({ artifacts: [{ name: "x", type: "oci-image" }] }))).toThrow(/artifacts\[0\]\.id/);
+    expect(() => parseRegisteredRelease({})).toThrow(ContractError);
+    expect(() => parseRegisteredRelease(releaseJson({ artifacts: [{ id: "a", name: "n", type: "oci-image", digest: "d", media_type: "", locator: { registry: 5 } }] }))).toThrow(/locator\.registry/);
   });
 
   it("reads teams, projects and a service's optional project", () => {

@@ -21,7 +21,7 @@ const navigate = vi.fn<(hash: string) => void>();
 
 function context(role: "admin" | "member" = "admin") {
   const directory = new Directory(parseServices(services), parseEnvironmentMetadata(environments), { teams: parseTeams(teams), projects: role === "admin" ? parseProjects(projects) : null });
-  return { directory, role, navigate };
+  return { directory, role, navigate, refreshDirectory: async () => undefined };
 }
 
 const text = () => root.textContent ?? "";
@@ -120,12 +120,12 @@ describe("destinations inventory", () => {
     expect(calls.filter((c) => c.url.pathname === "/v1/destination-bindings")).toHaveLength(1);
   });
 
-  it("has an empty state that points at the existing way to register one", async () => {
+  it("has an empty state that offers to register one", async () => {
     stubFetch({ [bindingsRoute]: () => [] });
     open();
     await settle();
     expect(text()).toContain("No destinations are registered");
-    expect(root.querySelector('a[href="#/delivery"]')).not.toBeNull();
+    expect(root.querySelector(`a[href="#/destinations/new"]`)).not.toBeNull();
   });
 
   it("shows loading first, then an error with a working retry", async () => {
@@ -289,7 +289,7 @@ describe("destination detail and revision history", () => {
 
 describe("provider connections", () => {
   const open = () => {
-    dispose = renderProviders(root, context());
+    dispose = renderProviders(root, context(), parseHash("#/providers"));
   };
 
   it("lists connections with type, state, capabilities and settings", async () => {
@@ -496,7 +496,8 @@ describe("services and deployments link to the platform views", () => {
   };
   const serviceRoutes = (extra = {}) => ({
     "GET /v1/services": () => services,
-    "GET /v1/services/svc_catalog/releases": () => [releaseJson()],
+    "GET /v1/services/svc_catalog": () => services[0],
+    "GET /v1/services/svc_catalog/releases": () => ({ items: [releaseJson()], next_after: null }),
     "GET /v1/deployment-observations": () => page([]),
     ...extra,
   });
