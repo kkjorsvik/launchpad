@@ -4,9 +4,9 @@ Management endpoints for trusted destination bindings (storage and domain model:
 `platform/destinations/README.md`). A binding is accepted catalog configuration
 that names, for one service in one logical environment, where a future
 deployment would go. **It is not executable and nothing here deploys anything.**
-No operation consumes bindings yet; cloud execution remains disabled.
+Observation correlation may reference immutable binding revisions; no execution operation consumes bindings. Cloud execution remains disabled.
 
-All endpoints are organization-scoped, require an authenticated **active
+All management endpoints documented here are organization-scoped, require an authenticated **active
 organization administrator** (the same capability as provider connections), and
 work with every supported credential: bearer access tokens, WorkOS sessions and
 generic OIDC sessions. Browser-session mutations also need the usual `Origin`
@@ -31,11 +31,12 @@ disabled binding is re-enabled by an explicit `PUT` with `"enabled": true`.
 - **Settings** (the closed, client-supplied part): `destination_type`,
   `locator`, `execution_connection_id`, `enabled`. Unknown fields are rejected,
   so clients cannot set IDs, organization, actors, timestamps or revision numbers.
-- **`destination_type`**: only `aws-ecs` today. Its `locator` has exactly four
+- **`destination_type`**: `aws-ecs`, `kubernetes`, and `aws-s3` are supported. The ECS `locator` has exactly four
   string keys: `account_id` (12 digits), `region`, `cluster`, `service`
   (resource names, not ARNs or URLs). These are syntactic checks only; they are
   not evidence that the cluster exists or that Launchpad can reach it. No
-  credentials belong in a locator.
+  credentials belong in a locator. See [destination types](../destinations/README.md)
+  for the Kubernetes and S3 locator contracts.
 - **`execution_connection_id`**: `null`, or the ID of an enabled provider
   connection in the same organization that has the `deployment-execution`
   capability. No registered provider has that capability yet, so today only
@@ -94,8 +95,8 @@ curl -sS -X POST "$API/v1/destination-bindings" \
   }'
 ```
 
-List with filters (`service_id`, `environment_id`, `enabled=true|false`; no
-pagination, as for the other management lists):
+List with filters (`service_id`, `environment_id`, `enabled=true|false`);
+add `limit` or `after` to opt into bounded pagination:
 
 ```sh
 curl -sS "$API/v1/destination-bindings?service_id=svc_checkout&enabled=true" -H "Authorization: Bearer $TOKEN"
@@ -169,11 +170,12 @@ A `409` does not say which revision is current: re-read the binding.
 
 ## Limitations and open contract points
 
-- The revision history endpoint reads one revision per storage call (storage has
-  no "list revisions" method), bounded by `limit` (max 200). A single
-  `ListDestinationBindingRevisions` storage method would make it one query.
-- `GET /v1/destination-bindings` is not paginated (the storage method returns
-  the whole organization); filters are applied after loading.
+- The PostgreSQL revision history endpoint reads a bounded contiguous range
+  in one admin-authorized transaction (max 200).
+- The legacy admin list returns a plain array; opt into keyset pagination
+  with limit/after. See the [service destination read handoff](service-destinations.md)
+  for both the paginated administrator contract and the separate reduced
+  member-visible service projection.
 - The API cannot distinguish "stale revision" from "connection disabled" because
   storage returns one `conflict` error for both.
 - "Cannot be used for new operations" is exposed as `enabled` plus the
@@ -181,3 +183,5 @@ A `409` does not say which revision is current: re-read the binding.
   there is nothing to enforce beyond that; future operations must pin the exact
   binding revision and re-check `enabled` themselves.
 - No existence or reachability check of the destination is performed.
+
+For service-scoped current and precise historical display reads, see the [service destination API](service-destinations.md). Full locator and management access remain restricted to administrators.

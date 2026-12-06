@@ -119,13 +119,15 @@ func (h *Handler) revisionIsSound(r domain.DestinationBindingRevision, id domain
 
 func (h *Handler) registerDestinationBindingRoutes(mux *http.ServeMux, authenticator Authenticator) {
 	for route, handler := range map[string]http.HandlerFunc{
-		"POST /v1/destination-bindings":                                 h.createDestinationBinding,
-		"GET /v1/destination-bindings":                                  h.listDestinationBindings,
-		"GET /v1/destination-bindings/{bindingID}":                      h.getDestinationBinding,
-		"PUT /v1/destination-bindings/{bindingID}":                      h.reviseDestinationBinding,
-		"POST /v1/destination-bindings/{bindingID}/disable":             h.disableDestinationBinding,
-		"GET /v1/destination-bindings/{bindingID}/revisions":            h.listDestinationBindingRevisions,
-		"GET /v1/destination-bindings/{bindingID}/revisions/{revision}": h.getDestinationBindingRevision,
+		"GET /v1/services/{serviceID}/destination-bindings":                                  h.listServiceDestinations,
+		"GET /v1/services/{serviceID}/destination-bindings/{bindingID}/revisions/{revision}": h.getServiceDestinationRevision,
+		"POST /v1/destination-bindings":                                                      h.createDestinationBinding,
+		"GET /v1/destination-bindings":                                                       h.listDestinationBindings,
+		"GET /v1/destination-bindings/{bindingID}":                                           h.getDestinationBinding,
+		"PUT /v1/destination-bindings/{bindingID}":                                           h.reviseDestinationBinding,
+		"POST /v1/destination-bindings/{bindingID}/disable":                                  h.disableDestinationBinding,
+		"GET /v1/destination-bindings/{bindingID}/revisions":                                 h.listDestinationBindingRevisions,
+		"GET /v1/destination-bindings/{bindingID}/revisions/{revision}":                      h.getDestinationBindingRevision,
 	} {
 		mux.Handle(route, RequireAuthentication(authenticator, handler))
 	}
@@ -149,6 +151,8 @@ func (h *Handler) bindingScope(w http.ResponseWriter, r *http.Request) (domain.U
 
 func writeBindingError(w http.ResponseWriter, err error) {
 	switch {
+	case errors.Is(err, domain.ErrInvalidDestinationPagination):
+		writeError(w, http.StatusBadRequest, "invalid_pagination")
 	case errors.Is(err, domain.ErrInvalidDestinationBinding):
 		writeError(w, http.StatusBadRequest, "invalid_destination_binding")
 	case errors.Is(err, domain.ErrUnsupportedExecutionConnection):
@@ -210,6 +214,15 @@ func (h *Handler) listDestinationBindings(w http.ResponseWriter, r *http.Request
 	if (service != "" && !identifierPattern.MatchString(service)) || (environment != "" && !identifierPattern.MatchString(environment)) ||
 		(enabled != "" && enabled != "true" && enabled != "false") {
 		writeError(w, http.StatusBadRequest, "invalid_filter")
+		return
+	}
+	pageQuery, paged, err := parseDestinationListPage(r.URL.RawQuery)
+	if err != nil {
+		writeBindingError(w, err)
+		return
+	}
+	if paged {
+		h.listDestinationBindingPage(w, r, actor, repository, pageQuery)
 		return
 	}
 	bindings, err := repository.ListDestinationBindings(r.Context(), actor, h.organizationID)
@@ -345,9 +358,8 @@ func (h *Handler) getDestinationBindingRevision(w http.ResponseWriter, r *http.R
 }
 
 // listDestinationBindingRevisions returns the immutable history oldest first.
-// Revisions are numbered contiguously from 1 to the current revision, so the
-// page is assembled from the existing per-revision reads. The cursor is the
-// last revision already seen.
+// PostgreSQL fetches the contiguous range in one transaction. Retain the
+// bounded per-revision fallback for adapters without the optional pager.
 func (h *Handler) listDestinationBindingRevisions(w http.ResponseWriter, r *http.Request) {
 	actor, repository, ok := h.bindingScope(w, r)
 	if !ok {
@@ -373,6 +385,15 @@ func (h *Handler) listDestinationBindingRevisions(w http.ResponseWriter, r *http
 		writeError(w, http.StatusBadRequest, "invalid_pagination")
 		return
 	}
+	if pager, ok := repository.(DestinationRevisionPager); ok {
+		page, err := pager.ListDestinationBindingRevisionPage(r.Context(), actor, h.organizationID, id, after, int(limit))
+		if err != nil {
+			writeBindingError(w, err)
+			return
+		}
+		h.writeRevisionPage(w, id, after, limit, page)
+		return
+	}
 	current, err := repository.GetDestinationBinding(r.Context(), actor, h.organizationID, id)
 	if err != nil {
 		writeBindingError(w, err)
@@ -384,6 +405,10 @@ func (h *Handler) listDestinationBindingRevisions(w http.ResponseWriter, r *http
 	}
 	last := current.Current.Revision
 	page := destinationBindingRevisionPage{Revisions: make([]destinationBindingRevisionResponse, 0)}
+	if after >= last {
+		writeJSON(w, http.StatusOK, page)
+		return
+	}
 	for number := after + 1; number <= last && int64(len(page.Revisions)) < limit; number++ {
 		item, err := repository.GetDestinationBindingRevision(r.Context(), actor, h.organizationID, id, number)
 		if err != nil {
@@ -395,6 +420,9 @@ func (h *Handler) listDestinationBindingRevisions(w http.ResponseWriter, r *http
 			return
 		}
 		page.Revisions = append(page.Revisions, revisionResponse(item))
+		if number == last {
+			break
+		}
 	}
 	if n := int64(len(page.Revisions)); n > 0 && page.Revisions[n-1].Revision < last {
 		next := page.Revisions[n-1].Revision
