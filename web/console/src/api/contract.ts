@@ -483,8 +483,43 @@ export function parseDestinationBinding(value: unknown, path = "destination-bind
   };
 }
 
-export function parseDestinationBindings(value: unknown): DestinationBinding[] {
-  return arr(value, "destination-bindings").map((item, i) => parseDestinationBinding(item, `destination-bindings[${i}]`));
+/**
+ * What a service's destination looks like to anyone who can view the service
+ * (GET /v1/services/{id}/destination-bindings and its exact-revision twin).
+ * `display` is a closed, deliberately incomplete set of workload labels: the
+ * account, cluster and bucket are withheld, so it is never an exact locator and
+ * never evidence that infrastructure matches.
+ */
+export interface ServiceDestination {
+  id: string;
+  serviceId: string;
+  environmentId: string;
+  revision: number;
+  destinationType: string;
+  /** The registered state of this one revision. Not health, and not authorization. */
+  enabled: boolean;
+  display: Record<string, string>;
+  revisionCreatedAt: string;
+}
+
+export function parseServiceDestination(value: unknown, path = "service-destination"): ServiceDestination {
+  const r = rec(value, path);
+  const display: Record<string, string> = {};
+  for (const [key, item] of Object.entries(rec(r.display, `${path}.display`))) display[key] = str(item, `${path}.display.${key}`);
+  return {
+    id: str(r.id, `${path}.id`),
+    serviceId: str(r.service_id, `${path}.service_id`),
+    environmentId: str(r.environment_id, `${path}.environment_id`),
+    revision: num(r.revision, `${path}.revision`),
+    destinationType: str(r.destination_type, `${path}.destination_type`),
+    enabled: bool(r.enabled, `${path}.enabled`),
+    display,
+    revisionCreatedAt: str(r.revision_created_at, `${path}.revision_created_at`),
+  };
+}
+
+export function parseServiceDestinations(value: unknown): ServiceDestination[] {
+  return arr(value, "service-destinations").map((item, i) => parseServiceDestination(item, `service-destinations[${i}]`));
 }
 
 export function parseBindingRevision(value: unknown, path: string): BindingRevision {

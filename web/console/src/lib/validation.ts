@@ -54,12 +54,71 @@ export function checkAccountId(value: string): Check {
   return /^[0-9]{12}$/.test(value) ? null : "Account ID must be exactly 12 digits.";
 }
 
-/** Destination locators hold resource names, never ARNs or URLs, and never credentials. */
-export function checkResourceName(value: string, label: string): Check {
+// ---- destination locators --------------------------------------------------------
+// These mirror platform/destinations/validate.go. They are syntactic checks only:
+// passing them says nothing about whether the account, cluster or bucket exists.
+
+const region = /^[a-z]{2}(?:-[a-z0-9]+){1,3}-[0-9]{1,2}$/;
+const resourceName = /^[A-Za-z0-9_-]{1,255}$/;
+const dnsLabel = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
+const prefixSegment = /^[A-Za-z0-9_.-]+$/;
+const ipv4Shape = /^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$/;
+
+export const workloadKinds = ["deployment", "statefulset", "daemonset", "cronjob"] as const;
+
+export function checkRegion(value: string): Check {
+  if (value === "") return "Region is required.";
+  return region.test(value) ? null : "Region looks like us-east-1 or eu-west-2.";
+}
+
+/** An ECS cluster or service name: 1 to 255 ASCII letters, digits, underscores and hyphens. */
+export function checkEcsName(value: string, label: string): Check {
   if (value === "") return `${label} is required.`;
-  if (/\s/.test(value)) return `${label} cannot contain spaces.`;
-  if (/^arn:/i.test(value) || value.includes("://")) return `${label} must be a resource name, not an ARN or URL.`;
+  if (/^arn:/i.test(value) || value.includes("://")) return `${label} must be a name, not an ARN or URL.`;
+  return resourceName.test(value) ? null : `${label} can use 1 to 255 letters, digits, underscores and hyphens.`;
+}
+
+function validDnsName(value: string, max: number): boolean {
+  return value.length > 0 && value.length <= max && value.split(".").every((label) => dnsLabel.test(label));
+}
+
+/** A Kubernetes cluster ID: an operator-assigned, lowercase DNS-subdomain name. It is never resolved as a host. */
+export function checkClusterId(value: string): Check {
+  if (value === "") return "Cluster ID is required.";
+  if (ipv4Shape.test(value)) return "Cluster ID cannot look like an IP address.";
+  return validDnsName(value, 253) ? null : "Cluster ID uses lowercase letters, digits, hyphens and dots, up to 253 characters, with labels of at most 63.";
+}
+
+export function checkNamespace(value: string): Check {
+  if (value === "") return "Namespace is required.";
+  return dnsLabel.test(value) ? null : "Namespace is a lowercase DNS label: letters, digits and hyphens, up to 63 characters.";
+}
+
+export function checkWorkloadName(value: string): Check {
+  if (value === "") return "Workload name is required.";
+  return validDnsName(value, 253) ? null : "Workload name uses lowercase letters, digits, hyphens and dots, up to 253 characters.";
+}
+
+export function checkWorkloadKind(value: string): Check {
+  return (workloadKinds as readonly string[]).includes(value) ? null : "Choose a workload kind.";
+}
+
+/** An ordinary DNS-compatible bucket name, excluding the special alias families the server rejects. */
+export function checkBucket(value: string): Check {
+  if (value === "") return "Bucket is required.";
+  if (value.length < 3) return "Bucket names have at least 3 characters.";
+  if (ipv4Shape.test(value)) return "Bucket cannot look like an IP address.";
+  if (!validDnsName(value, 63)) return "Bucket uses lowercase letters, digits, hyphens and dots, up to 63 characters.";
+  if (["xn--", "sthree-", "amzn-s3-demo-"].some((prefix) => value.startsWith(prefix)) || ["-s3alias", "--ol-s3", ".mrap", "--x-s3", "--table-s3"].some((suffix) => value.endsWith(suffix))) return "That bucket name is in a reserved family.";
   return null;
+}
+
+/** A website prefix is a directory path. Empty means the bucket root, which is a broader target. */
+export function checkS3Prefix(value: string): Check {
+  if (value === "") return null;
+  if (new TextEncoder().encode(value).length > 1022) return "Prefix can be at most 1022 bytes.";
+  const bad = value.split("/").some((segment) => segment === "." || segment === ".." || !prefixSegment.test(segment));
+  return bad ? "Prefix is slash-separated names of letters, digits, _ . and -, with no leading or trailing slash and no . or .. parts." : null;
 }
 
 /** GitHub App IDs are positive decimal integers that fit a signed 64-bit value. */

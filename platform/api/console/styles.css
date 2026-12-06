@@ -2116,5 +2116,145 @@ code {
     text-align: center;
   }
 }
+.onboarding-steps {
+  display: grid;
+  gap: 14px;
+  margin-top: 8px;
+}
+.onboarding-step {
+  padding: 16px;
+  background: #fff;
+  border: 1px solid var(--line);
+  border-left: 4px solid #d0d5dd;
+  border-radius: 10px;
+}
+.onboarding-step h3 {
+  margin: 0 0 8px;
+  font-size: 15px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.step-panel-done {
+  border-left-color: #12b76a;
+}
+.step-panel-current {
+  border-left-color: #2457d6;
+  box-shadow: 0 0 0 3px rgb(36 87 214 / 8%);
+}
+.step-panel-blocked {
+  border-left-color: #f04438;
+}
+.onboarding-notice.status-error {
+  color: #b42318;
+  background: #fef3f2;
+  border: 1px solid #fecdca;
+}
+.onboarding-notice {
+  margin: 0 0 14px;
+}
+.step-body {
+  display: grid;
+  gap: 14px;
+}
+.step-disclosure {
+  padding: 10px 12px;
+  background: #fafbfc;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+}
+.step-disclosure summary {
+  cursor: pointer;
+  font-weight: 650;
+  font-size: 13px;
+}
+.step-disclosure summary:focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: 2px;
+}
+.step-disclosure[open] summary {
+  margin-bottom: 10px;
+}
+.limitation {
+  padding: 12px 14px;
+  background: #fffaeb;
+  border: 1px solid #fec84b;
+  border-left: 4px solid #dc6803;
+  border-radius: 9px;
+  font-size: 13px;
+  line-height: 1.55;
+}
+.limitation p {
+  margin: 0 0 8px;
+}
+.reporting-config {
+  display: grid;
+  gap: 14px;
+}
+.config-steps {
+  display: grid;
+  gap: 6px;
+  padding-left: 20px;
+}
+.config-block {
+  display: grid;
+  gap: 6px;
+}
+.config-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.config-heading h4,
+.config-block > h4 {
+  margin: 0;
+  font-size: 13px;
+}
+.config-text {
+  margin: 0;
+  padding: 12px;
+  overflow-x: auto;
+  background: #101828;
+  color: #e4e7ec;
+  border-radius: 8px;
+  font-size: 12px;
+  line-height: 1.5;
+}
+.config-text code {
+  font-family:
+    ui-monospace,
+    SFMono-Regular,
+    Menlo,
+    monospace;
+  white-space: pre;
+}
+.config-text:focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: 2px;
+}
+.filter-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin: 0 0 12px;
+}
+.filter-row .field {
+  min-width: 180px;
+  flex: 1 1 180px;
+  max-width: 280px;
+}
+.registered-revision {
+  display: grid;
+  gap: 4px;
+}
+.revision-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
 
 /* src/styles/index.css */

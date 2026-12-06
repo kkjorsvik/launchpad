@@ -1,5 +1,5 @@
 import type { ServiceSummary } from "../../api/contract";
-import { getService, listDestinationBindings, listObservations } from "../../api/data";
+import { getService, listObservations, listServiceDestinations } from "../../api/data";
 import { ApiError } from "../../api/errors";
 import { h, mount } from "../../lib/dom";
 import { buildHash } from "../../lib/router";
@@ -54,7 +54,7 @@ export function renderServiceDetail(root: HTMLElement, context: ServicesContext,
       root,
       back,
       flashBanner(),
-      h("div", { class: "detail-header" }, h("div", null, h("p", { class: "eyebrow", text: "Service" }), h("h2", { text: service.name }))),
+      h("div", { class: "detail-header" }, h("div", null, h("p", { class: "eyebrow", text: "Service" }), h("h2", { text: service.name })), role === "admin" ? h("div", { class: "detail-admin" }, h("a", { class: "button button-secondary", attrs: { href: buildHash(["onboarding", service.id]) }, text: "Onboard into observed mode" })) : null),
       section("Details", "details", null, serviceFacts(service, context)),
       section(
         "Registered releases",
@@ -63,9 +63,7 @@ export function renderServiceDetail(root: HTMLElement, context: ServicesContext,
         releasesHost,
       ),
       section("Recent reported deployments", "deployments", observedNote(), deploymentsHost),
-      role === "admin"
-        ? section("Registered destinations", "destinations", "Where an administrator registered that this service's deployments to each environment are expected to go. This is registered configuration: Launchpad has not inspected the infrastructure it names.", destinationsHost)
-        : null,
+      section("Registered destinations", "destinations", h("span", null, h("strong", { text: "Registered, not verified." }), " Where an administrator registered that this service's deployments to each environment are expected to go. Launchpad has not inspected the infrastructure it names."), destinationsHost),
       role === "admin" ? adminNote() : null,
     );
 
@@ -80,9 +78,7 @@ export function renderServiceDetail(root: HTMLElement, context: ServicesContext,
           : h("div", null, deploymentsTable(page.items, directory), h("p", { class: "section-link" }, h("a", { attrs: { href: buildHash(["deployments"], { service_id: service.id }) }, text: page.nextAfter ? "View all reported deployments for this service →" : "Open in Deployments →" }))),
       controller.signal,
     );
-    if (role === "admin") {
-      asyncSection(destinationsHost, "Loading destinations…", () => listDestinationBindings({ service_id: service.id }, controller.signal), (bindings) => serviceDestinations(service, bindings, directory), controller.signal);
-    }
+    asyncSection(destinationsHost, "Loading destinations…", () => listServiceDestinations(service.id, controller.signal), (destinations) => serviceDestinations(service, destinations, directory, role), controller.signal);
   }
 
   void load();

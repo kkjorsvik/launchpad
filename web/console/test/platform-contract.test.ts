@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
   parseDestinationBinding,
-  parseDestinationBindings,
+  parseServiceDestination,
+  parseServiceDestinations,
   parseEnvironmentMetadata,
   parseMachineCredentials,
   parseMachineGrants,
@@ -12,7 +13,7 @@ import {
 } from "../src/api/contract";
 import { ContractError } from "../src/api/errors";
 import { changedFields } from "../src/pages/destinations/history";
-import { bindingJson, credentialJson, grantJson, machineJson, providerJson, revisionJson, secretReferencePath } from "./platform-fixtures";
+import { bindingJson, serviceDestinationJson, credentialJson, grantJson, machineJson, providerJson, revisionJson, secretReferencePath } from "./platform-fixtures";
 
 const me = { user_id: "usr_example", organization: { id: "org_example", slug: "personal", name: "Personal projects" }, organization_role: "member" };
 
@@ -60,10 +61,28 @@ describe("destination binding contract", () => {
     }
   });
 
-  it("reads the list as a plain array, including disabled bindings", () => {
-    expect(parseDestinationBindings([bindingJson(), bindingJson({ id: "b2", enabled: false })]).map((b) => b.enabled)).toEqual([true, false]);
-    expect(parseDestinationBindings([])).toEqual([]);
-    expect(() => parseDestinationBindings({ bindings: [] })).toThrow(ContractError);
+  it("reads the reduced service-scoped destination exactly as documented", () => {
+    const destination = parseServiceDestination(serviceDestinationJson());
+    expect(destination).toEqual({ id: "binding_example", serviceId: "svc_catalog", environmentId: "env_dev", revision: 2, destinationType: "aws-ecs", enabled: true, display: { region: "us-east-1", service: "checkout" }, revisionCreatedAt: "2026-12-02T09:30:00Z" });
+    expect(parseServiceDestinations([serviceDestinationJson(), serviceDestinationJson({ id: "b2", enabled: false })]).map((d) => d.enabled)).toEqual([true, false]);
+    expect(parseServiceDestinations([])).toEqual([]);
+  });
+
+  it("carries only the documented fields: a locator or connection in the response cannot get through", () => {
+    const parsed = parseServiceDestination(serviceDestinationJson({ locator: { account_id: "123456789012", cluster: "x" }, execution_connection_id: "pc_1", created_by: "usr_1" }));
+    expect(Object.keys(parsed).sort()).toEqual(["destinationType", "display", "enabled", "environmentId", "id", "revision", "revisionCreatedAt", "serviceId"]);
+    expect(JSON.stringify(parsed)).not.toContain("123456789012");
+  });
+
+  it("accepts an empty display value (an S3 prefix at the bucket root) and rejects a malformed record", () => {
+    expect(parseServiceDestination(serviceDestinationJson({ destination_type: "aws-s3", display: { region: "us-east-1", prefix: "" } })).display.prefix).toBe("");
+    for (const field of ["id", "service_id", "environment_id", "revision", "destination_type", "enabled", "display", "revision_created_at"]) {
+      const broken = serviceDestinationJson();
+      delete broken[field];
+      expect(() => parseServiceDestination(broken), field).toThrow(ContractError);
+    }
+    expect(() => parseServiceDestination(serviceDestinationJson({ display: { region: 5 } }))).toThrow(ContractError);
+    expect(() => parseServiceDestinations({ items: [] })).toThrow(ContractError);
   });
 
   it("reads a revision page with its cursor", () => {

@@ -112,3 +112,21 @@ export function credentialJson(overrides: Json = {}): Json {
     ...overrides,
   };
 }
+
+/** The paginated administrator inventory shape: `items` plus an opaque `next_after` cursor. */
+export const bindingPage = (items: Json[], next: string | null = null): Json => ({ items, next_after: next });
+
+/** A destination as GET /v1/services/{id}/destination-bindings returns it: reduced labels only. */
+export function serviceDestinationJson(overrides: Json = {}): Json {
+  return {
+    id: "binding_example",
+    service_id: "svc_catalog",
+    environment_id: "env_dev",
+    revision: 2,
+    destination_type: "aws-ecs",
+    enabled: true,
+    display: { region: "us-east-1", service: "checkout" },
+    revision_created_at: "2026-12-02T09:30:00Z",
+    ...overrides,
+  };
+}

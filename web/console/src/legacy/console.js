@@ -23,6 +23,7 @@ const consolePages = {
   deployments: ["Deployments", "What your CI/CD systems have reported deploying. Launchpad records and correlates these reports; it did not run the deployments."],
   catalog: ["Catalog", "Browse services and group related work into projects."],
   delivery: ["Delivery", "Manage releases, deployment requests, environments, and capabilities."],
+  onboarding: ["Onboarding", "Bring an existing service into observed mode: Launchpad records what your pipeline reports. It never runs, approves or verifies a deployment."],
   destinations: ["Destinations", "Registered deployment destinations and how services and environments are associated with them. This is configuration Launchpad holds, not an inspection of the infrastructure."],
   providers: ["Providers", "External providers registered with Launchpad and whether their configuration is complete. Registration is not a connection test."],
   machines: ["Machine identities", "Automation identities that report deployments to Launchpad, and when they last reported."],

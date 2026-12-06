@@ -1,5 +1,5 @@
 import type { DestinationBinding, ProviderConnection } from "../../api/contract";
-import { bestEffort, listDestinationBindings, listProviderConnections } from "../../api/data";
+import { bestEffort, listAllDestinationBindings, listProviderConnections } from "../../api/data";
 import { h, mount } from "../../lib/dom";
 import { humanize } from "../../lib/format";
 import { identifier, time } from "../../ui/components";
@@ -28,9 +28,11 @@ export function renderProviderList(root: HTMLElement, context: PlatformContext):
       const connections = await listProviderConnections(controller.signal);
       if (disposed) return;
       // Which destinations use a connection is a nicety: failing to load it must not hide the inventory.
-      const bindings = connections.length > 0 ? await bestEffort(() => listDestinationBindings({}, controller.signal)) : null;
+      const loaded = connections.length > 0 ? await bestEffort(() => listAllDestinationBindings({}, controller.signal)) : null;
+      const bindings = loaded?.items ?? null;
+      const partial = loaded !== null && !loaded.complete;
       if (disposed) return;
-      mount(root, flashBanner(), pageIntro("External providers an administrator has registered with Launchpad, such as the source-control provider used to verify release commits."), registeredBanner("provider"), h("p", { class: "page-actions" }, h("a", { class: "button button-primary", attrs: { href: "#/providers/new" }, text: "Register a provider connection" })), connections.length === 0 ? empty() : list(connections, bindings, context));
+      mount(root, flashBanner(), pageIntro("External providers an administrator has registered with Launchpad, such as the source-control provider used to verify release commits."), registeredBanner("provider"), h("p", { class: "page-actions" }, h("a", { class: "button button-primary", attrs: { href: "#/providers/new" }, text: "Register a provider connection" })), connections.length === 0 ? empty() : list(connections, bindings, context, partial));
     } catch (error) {
       if (disposed || isAbort(error)) return;
       mount(root, errorBlock(error, () => void load()));
@@ -48,8 +50,8 @@ function empty(): HTMLElement {
   return emptyBlock("No provider connections are registered", "Without one, features that need a provider (for example verifying source commits at release registration) are not available.");
 }
 
-function list(connections: ProviderConnection[], bindings: DestinationBinding[] | null, context: PlatformContext): HTMLElement {
-  return h("ul", { class: "provider-list plain-list" }, ...[...connections].sort((a, b) => a.name.localeCompare(b.name)).map((connection) => h("li", null, card(connection, bindings, context))));
+function list(connections: ProviderConnection[], bindings: DestinationBinding[] | null, context: PlatformContext, partial: boolean): HTMLElement {
+  return h("ul", { class: "provider-list plain-list" }, ...[...connections].sort((a, b) => a.name.localeCompare(b.name)).map((connection) => h("li", null, card(connection, bindings, context, partial))));
 }
 
 function configurationStatus(connection: ProviderConnection): HTMLElement {
@@ -63,7 +65,7 @@ function configurationStatus(connection: ProviderConnection): HTMLElement {
   );
 }
 
-function card(connection: ProviderConnection, bindings: DestinationBinding[] | null, context: PlatformContext): HTMLElement {
+function card(connection: ProviderConnection, bindings: DestinationBinding[] | null, context: PlatformContext, partial: boolean): HTMLElement {
   const configuration = Object.entries(connection.configuration).sort(([a], [b]) => a.localeCompare(b));
   const used = bindings?.filter((binding) => binding.executionConnectionId === connection.id) ?? [];
   return h(
@@ -86,7 +88,7 @@ function card(connection: ProviderConnection, bindings: DestinationBinding[] | n
       h("dt", { text: "Credential references" }),
       h("dd", null, connection.credentialSlots.length === 0 ? h("span", { class: "muted-text", text: "None" }) : h("ul", { class: "plain-list" }, ...connection.credentialSlots.map((slot) => h("li", null, h("code", { text: slot.slot }), h("span", { class: "muted-text", text: ` ${slot.referenceKind} reference configured (not shown)` })))), h("p", { class: "field-hint", text: "Only the slot and kind are shown. Launchpad never returns secret values, and does not display where they are read from." })),
       h("dt", { text: "Used by destinations" }),
-      h("dd", null, usedBy(used, bindings === null, context)),
+      h("dd", null, usedBy(used, bindings === null, context, partial)),
       h("dt", { text: "Last changed" }),
       h("dd", null, time(connection.updatedAt, { relative: true }), h("span", { class: "muted-text", text: ` by ${connection.updatedBy || "unknown"}` })),
     ),
@@ -138,8 +140,9 @@ function actions(connection: ProviderConnection, used: DestinationBinding[], con
   return h("div", { class: "detail-admin" }, bar, problem);
 }
 
-function usedBy(used: DestinationBinding[], unknown: boolean, context: PlatformContext): HTMLElement {
+function usedBy(used: DestinationBinding[], unknown: boolean, context: PlatformContext, partial: boolean): HTMLElement {
   if (unknown) return h("span", { class: "muted-text", text: "Could not be loaded." });
-  if (used.length === 0) return h("span", { class: "muted-text", text: "No destination references this connection." });
-  return h("ul", { class: "plain-list" }, ...used.map((binding) => h("li", null, h("a", { attrs: { href: destinationHash(binding.id) }, text: `${context.directory.serviceName(binding.serviceId)} · ${context.directory.environmentName(binding.environmentId)}` }))));
+  const caveat = partial ? h("p", { class: "field-hint", text: "Only the first destinations were checked; there are more." }) : null;
+  if (used.length === 0) return h("span", null, h("span", { class: "muted-text", text: partial ? "None of the destinations checked reference this connection." : "No destination references this connection." }), caveat);
+  return h("div", null, h("ul", { class: "plain-list" }, ...used.map((binding) => h("li", null, h("a", { attrs: { href: destinationHash(binding.id) }, text: `${context.directory.serviceName(binding.serviceId)} · ${context.directory.environmentName(binding.environmentId)}` })))), caveat);
 }

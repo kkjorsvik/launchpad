@@ -47,6 +47,13 @@ export function locatorText(locator: Record<string, string>): HTMLElement {
   return h("span", { class: "locator-list" }, ...entries.map(([key, value]) => h("span", { class: "locator-entry" }, h("span", { class: "muted-text", text: `${key} ` }), h("code", { class: "locator-value", text: value }))));
 }
 
+/** The server's reduced workload labels. Never the exact locator: the account, cluster and bucket are withheld. */
+export function displayLabels(display: Record<string, string>): HTMLElement {
+  const entries = Object.entries(display).sort(([a], [b]) => a.localeCompare(b));
+  if (entries.length === 0) return h("span", { class: "muted-text", text: "No labels" });
+  return h("span", { class: "locator-list" }, ...entries.map(([key, value]) => h("span", { class: "locator-entry" }, h("span", { class: "muted-text", text: `${key} ` }), value === "" ? h("span", { class: "muted-text", text: "(bucket root)" }) : h("code", { class: "locator-value", text: value }))));
+}
+
 export function destinationSummary(settings: DestinationSettings): HTMLElement {
   return h("span", { class: "destination" }, h("span", { class: "destination-type", text: settings.destinationType }), locatorText(settings.locator));
 }
