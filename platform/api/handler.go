@@ -104,6 +104,9 @@ func newHandler(organizationID domain.OrganizationID, repository Repository, aut
 	mux.HandleFunc("GET /health", h.health)
 	mux.Handle("GET /v1/me", RequireAuthentication(authenticator, http.HandlerFunc(h.currentUser)))
 	mux.Handle("GET /v1/environment-metadata", RequireAuthentication(authenticator, http.HandlerFunc(h.listEnvironmentMetadata)))
+	mux.Handle("GET /v1/services/{serviceID}", RequireAuthentication(authenticator, http.HandlerFunc(h.getService)))
+	mux.Handle("GET /v1/services/{serviceID}/releases/{releaseID}", RequireAuthentication(authenticator, http.HandlerFunc(h.getServiceRelease)))
+	mux.Handle("GET /v1/catalog-metadata", RequireAuthentication(authenticator, http.HandlerFunc(h.listCatalogMetadata)))
 	mux.Handle("GET /v1/services", RequireAuthentication(authenticator, http.HandlerFunc(h.listServices)))
 	mux.Handle("GET /v1/deployment-requests/{requestID}/approval-status", RequireAuthentication(authenticator, http.HandlerFunc(h.requestApprovalStatus)))
 	h.registerManagementRoutes(mux, authenticator)
@@ -155,10 +158,7 @@ func (h *Handler) listServices(w http.ResponseWriter, r *http.Request) {
 		}) != nil {
 			continue
 		}
-		visible = append(visible, serviceResponse{ID: service.ID, Slug: service.Slug, Name: service.Name,
-			OwningTeamID: service.OwningTeamID, ProjectID: service.ProjectID,
-			Environments:              serviceEnvironmentIDs(snapshot, service.ID),
-			RequestableEnvironmentIDs: serviceRequestableEnvironmentIDs(snapshot, service.ID)})
+		visible = append(visible, formatService(snapshot, service))
 	}
 	writeJSON(w, http.StatusOK, visible)
 }

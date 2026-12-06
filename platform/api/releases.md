@@ -9,7 +9,8 @@ are no endpoints to modify or delete a release or an artifact.
 | Method and path | Purpose | Who |
 | --- | --- | --- |
 | `POST /v1/services/{serviceID}/releases` | Register a release (`201`) | Active owner/developer of the owning team, or organization admin (`manage_service`) |
-| `GET /v1/services/{serviceID}/releases` | List releases with artifacts (`200`) | Anyone who can view the service |
+| `GET /v1/services/{serviceID}/releases` | List releases with artifacts (`200`); opt-in pagination | Anyone who can view the service |
+| `GET /v1/services/{serviceID}/releases/{releaseID}` | Release detail (`200`) | Anyone who can view the service |
 | `POST /v1/machine/services/{serviceID}/releases` | Machine register (`201`) | Machine credential with exact service `release.register` grant |
 
 ## Registering a release
@@ -152,7 +153,8 @@ curl -sS -X POST "$API/v1/services/$SVC/releases" -H "Authorization: Bearer $TOK
 
 - Existence, reachability and authenticity of artifacts are not checked.
 - Only `oci-image` and `static-bundle` exist; new types need domain validators.
-- There is no endpoint to fetch a single release; list and filter client-side.
+- Fetch a single release with GET /v1/services/{serviceID}/releases/{releaseID};
+  opt into bounded list pagination with limit/after. See [catalog reads](catalog-reads.md).
 - Typed releases other than a single OCI image have no execution path. Future
   execution must pin artifact IDs and digests and require a trusted destination
   binding (`destination-bindings.md`); nothing here infers authority from a locator.
@@ -245,3 +247,5 @@ access_denied. Missing adapter yields 503 machine_releases_unavailable.
 Other validation, provider and duplicate errors follow the existing table.
 No input values, credential material or provider diagnostics are echoed.
 Distributed and pre-authentication ingress limits are an operator concern.
+
+For direct release reads and opt-in bounded history pagination, see [Catalog read API](catalog-reads.md). The no-query list remains unchanged.

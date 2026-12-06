@@ -650,6 +650,15 @@ func normalizeRepositoryPath(value string) (string, bool) {
 }
 
 func (h *Handler) listServiceReleases(w http.ResponseWriter, r *http.Request) {
+	query, paged, err := parseReleasePage(r.URL.RawQuery)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_query")
+		return
+	}
+	if paged {
+		h.listReleaseHistoryPage(w, r, query)
+		return
+	}
 	serviceID := domain.ServiceID(r.PathValue("serviceID"))
 	_, _, ok := h.authorizedSnapshot(w, r, domain.AuthorizationRequest{
 		Capability: domain.CapabilityViewService,
