@@ -163,27 +163,6 @@ func (h *Handler) listServices(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, visible)
 }
 
-func serviceRequestableEnvironmentIDs(snapshot domain.AuthorizationContext, serviceID domain.ServiceID) []domain.EnvironmentID {
-	ids := make([]domain.EnvironmentID, 0)
-	for _, environmentID := range serviceEnvironmentIDs(snapshot, serviceID) {
-		if domain.Authorize(snapshot, domain.AuthorizationRequest{Capability: domain.CapabilityRequestDeployment,
-			ServiceID: serviceID, EnvironmentID: environmentID}) == nil {
-			ids = append(ids, environmentID)
-		}
-	}
-	return ids
-}
-
-func serviceEnvironmentIDs(snapshot domain.AuthorizationContext, serviceID domain.ServiceID) []domain.EnvironmentID {
-	ids := make([]domain.EnvironmentID, 0)
-	for _, binding := range snapshot.ServiceEnvironments {
-		if binding.ServiceID == serviceID {
-			ids = append(ids, binding.EnvironmentID)
-		}
-	}
-	return ids
-}
-
 func (h *Handler) requestApprovalStatus(w http.ResponseWriter, r *http.Request) {
 	principal, ok := principalFromContext(r.Context())
 	if !ok || principal.UserID == "" {

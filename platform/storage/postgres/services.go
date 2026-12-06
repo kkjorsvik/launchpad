@@ -55,7 +55,7 @@ func (store *Store) CreateService(ctx context.Context, actorID domain.UserID, or
 	if err != nil {
 		return domain.Service{}, err
 	}
-	service := domain.Service{ID: domain.ServiceID(id), OrganizationID: organizationID, OwningTeamID: owningTeamID,
+	service := domain.Service{ID: domain.ServiceID(id), Revision: 1, OrganizationID: organizationID, OwningTeamID: owningTeamID,
 		ProjectID: projectID, Slug: slug, Name: name, CreatedAt: time.Now().UTC()}
 	if _, err := tx.Exec(ctx, `INSERT INTO services(id, organization_id, owning_team_id, project_id, slug, name, created_at)
 		VALUES ($1,$2,$3,$4,$5,$6,$7)`, service.ID, organizationID, owningTeamID, projectID, slug, name, service.CreatedAt); err != nil {
