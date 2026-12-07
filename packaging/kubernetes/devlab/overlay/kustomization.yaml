@@ -1,0 +1,25 @@
+# Rendered by devlab.sh: __TAG__ is replaced with the image tag it just built and loaded. Edit this file so it matches how
+# YOUR devlab Launchpad was installed (it must produce the same Deployment you applied the first time).
+#
+# This one is the operator guide's base overlay plus a private CA: the CA that signed the devlab database and ingress
+# certificates is mounted from the launchpad-db-ca ConfigMap and also trusted for the identity provider (SSL_CERT_FILE).
+# Production uses public CA roots already in the image and should not need the SSL_CERT_FILE patch.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../pk/base
+images:
+  - name: launchpad-platform
+    newTag: __TAG__
+patches:
+  - target: {kind: Deployment, name: launchpad}
+    patch: |-
+      - op: add
+        path: /spec/template/spec/volumes/-
+        value: {name: db-ca, configMap: {name: launchpad-db-ca}}
+      - op: add
+        path: /spec/template/spec/containers/0/volumeMounts/-
+        value: {name: db-ca, mountPath: /db-ca, readOnly: true}
+      - op: add
+        path: /spec/template/spec/containers/0/env/-
+        value: {name: SSL_CERT_FILE, value: /db-ca/ca.crt}

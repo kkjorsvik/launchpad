@@ -162,8 +162,8 @@ jobs:
           echo "$RUNNER_TEMP/kube-tools" >>"$GITHUB_PATH"
       - name: Lint and render Kustomize variants
         run: |
-          bash -n packaging/kubernetes/scripts/smoke-test.sh
-          shellcheck -S warning packaging/kubernetes/scripts/smoke-test.sh
+          bash -n packaging/kubernetes/scripts/smoke-test.sh packaging/kubernetes/devlab/devlab.sh
+          shellcheck -S warning packaging/kubernetes/scripts/smoke-test.sh packaging/kubernetes/devlab/devlab.sh
           for variant in base bootstrap evaluation tests; do
             kubectl kustomize "packaging/kubernetes/$variant" >/dev/null
           done
