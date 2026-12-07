@@ -6343,6 +6343,84 @@
     };
   }
 
+  // src/lib/theme.ts
+  var THEME_STORAGE_KEY = "launchpad.console.theme";
+  var ORDER = ["system", "light", "dark"];
+  var LABELS = { system: "Auto", light: "Light", dark: "Dark" };
+  var THEME_COLORS = { light: "#f4f6f8", dark: "#0b1220" };
+  function browserStorage() {
+    try {
+      return window.localStorage;
+    } catch {
+      return null;
+    }
+  }
+  function readPreference(storage) {
+    try {
+      const value = storage?.getItem(THEME_STORAGE_KEY);
+      return value === "light" || value === "dark" ? value : "system";
+    } catch {
+      return "system";
+    }
+  }
+  function writePreference(storage, preference) {
+    try {
+      if (preference === "system") storage?.removeItem(THEME_STORAGE_KEY);
+      else storage?.setItem(THEME_STORAGE_KEY, preference);
+    } catch {
+    }
+  }
+  function nextPreference(current) {
+    return ORDER[(ORDER.indexOf(current) + 1) % ORDER.length];
+  }
+  function preferenceLabel(preference) {
+    return LABELS[preference];
+  }
+  function applyPreference(root, preference) {
+    if (preference === "system") root.removeAttribute("data-theme");
+    else root.setAttribute("data-theme", preference);
+  }
+  function prefersDark(media) {
+    return media?.("(prefers-color-scheme: dark)").matches ?? false;
+  }
+  function initTheme(options = {}) {
+    const doc = options.document ?? document;
+    const storage = options.storage === void 0 ? browserStorage() : options.storage;
+    const media = options.matchMedia === void 0 ? typeof window.matchMedia === "function" ? window.matchMedia.bind(window) : null : options.matchMedia;
+    const root = doc.documentElement;
+    const button = doc.getElementById("theme-toggle");
+    const meta = doc.querySelector('meta[name="theme-color"]');
+    let preference = readPreference(storage);
+    const render2 = () => {
+      applyPreference(root, preference);
+      const dark = preference === "dark" || preference === "system" && prefersDark(media);
+      meta?.setAttribute("content", dark ? THEME_COLORS.dark : THEME_COLORS.light);
+      if (!button) return;
+      const label = preferenceLabel(preference);
+      const upcoming = preferenceLabel(nextPreference(preference));
+      button.textContent = `Theme: ${label}`;
+      button.setAttribute("aria-label", `Color theme: ${label}${preference === "system" ? " (follows your device)" : ""}. Switch to ${upcoming}.`);
+      button.setAttribute("title", `Switch to ${upcoming}`);
+    };
+    const onClick = () => {
+      preference = nextPreference(preference);
+      writePreference(storage, preference);
+      render2();
+    };
+    const onSystemChange = () => {
+      if (preference === "system") render2();
+    };
+    const query = media?.("(prefers-color-scheme: dark)") ?? null;
+    render2();
+    button?.addEventListener("click", onClick);
+    query?.addEventListener?.("change", onSystemChange);
+    return () => {
+      button?.removeEventListener("click", onClick);
+      query?.removeEventListener?.("change", onSystemChange);
+    };
+  }
+
   // src/main.ts
+  initTheme();
   void start();
 })();

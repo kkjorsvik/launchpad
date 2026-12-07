@@ -1,0 +1,74 @@
+/* Color tokens for the console. Every value is light-dark(light, dark): light-dark() picks by the
+   element's used color-scheme, which follows the OS by default and is pinned by data-theme on <html>. */
+:root { color-scheme: light dark; }
+:root[data-theme="light"] { color-scheme: light; }
+:root[data-theme="dark"] { color-scheme: dark; }
+
+:root {
+  --blue: light-dark(#2457d6, #3b6ae0);
+  --blue-dark: light-dark(#1945b1, #2f58c4);
+  --green: light-dark(#137a53, #3dd68c);
+  --red: light-dark(#b42318, #f97066);
+  --nav-active-bg: light-dark(#ffffff, #26324a);
+  --page-bg: light-dark(#f4f6f8, #0b1220);
+  --surface: light-dark(#ffffff, #121a2b);
+  --surface-2: light-dark(#f8fafc, #182236);
+  --hover-danger: light-dark(#fff5f4, #2d1311);
+  --ink: light-dark(#182230, #e6eaf2);
+  --ink-strong: light-dark(#101828, #f2f4f8);
+  --ink-strong-2: light-dark(#1d2939, #e6eaf2);
+  --text-2: light-dark(#344054, #c3cbd8);
+  --text-3: light-dark(#475467, #a3aebf);
+  --nav-text: light-dark(#596579, #a3aebf);
+  --muted: light-dark(#667085, #8793a6);
+  --eyebrow: light-dark(#64748b, #8793a6);
+  --faint: light-dark(#98a2b3, #818da2);
+  --line: light-dark(#e4e7ec, #263147);
+  --line-strong: light-dark(#d0d5dd, #38455e);
+  --line-soft: light-dark(#f0f2f5, #1c2639);
+  --chip: light-dark(#f2f4f7, #222d42);
+  --nav-bg: light-dark(#e9edf3, #172033);
+  --nav-active-fg: light-dark(#183b91, #d6e2ff);
+  --code-bg: light-dark(#101828, #070b14);
+  --code-fg: light-dark(#e4e7ec, #d5dbe6);
+  --popover-bg: light-dark(#182230, #26324a);
+  --link: light-dark(#2457d6, #8aaaff);
+  --blue-tint: light-dark(#edf2ff, #1b2a52);
+  --blue-line: light-dark(#dbe5ff, #2d447f);
+  --blue-line-hover: light-dark(#c6d4f4, #3a5599);
+  --ok-fg: light-dark(#067647, #6ce9a6);
+  --ok-bg: light-dark(#ecfdf3, #0f2b1f);
+  --ok-line: light-dark(#abefc6, #1d5a3d);
+  --info-fg: light-dark(#1849a9, #84caff);
+  --info-fg-alt: light-dark(#175cd3, #84caff);
+  --info-bg: light-dark(#eff8ff, #0d2236);
+  --info-line: light-dark(#b2ddff, #1e4a6e);
+  --warn-fg: light-dark(#b54708, #fec84b);
+  --warn-fg-strong: light-dark(#93370d, #fdb022);
+  --warn-bg: light-dark(#fffaeb, #2a2008);
+  --warn-bg-soft: light-dark(#fffcf5, #241b07);
+  --warn-line: light-dark(#fedf89, #5c4511);
+  --warn-line-strong: light-dark(#fec84b, #8a6414);
+  --danger-fg: light-dark(#b42318, #fda29b);
+  --danger-solid: light-dark(#b42318, #d92d20);
+  --danger-solid-hover: light-dark(#912018, #b42318);
+  --danger-bg: light-dark(#fef3f2, #2d1311);
+  --danger-bg-soft: light-dark(#fffbfa, #251110);
+  --danger-line: light-dark(#fecdca, #5c2420);
+  --danger-line-strong: light-dark(#fda29b, #7a2e27);
+  --purple-fg: light-dark(#6941c6, #b9a4f5);
+  --purple-bg: light-dark(#f5f3ff, #211a3a);
+  --purple-bg-2: light-dark(#f4f3ff, #241d3d);
+  --purple-line: light-dark(#d9d6fe, #443a7a);
+  --cyan-fg: light-dark(#155e75, #67e3f9);
+  --cyan-bg: light-dark(#ecfeff, #0b2a33);
+  --cyan-line: light-dark(#a5f3fc, #1b5560);
+  --reg-bg: light-dark(#f0f9ff, #0c2231);
+  --reg-line: light-dark(#b9e6fe, #1d4b63);
+  --teal-fg: light-dark(#0e7569, #5fe9d0);
+  --teal-bg: light-dark(#f0fdf9, #0b2b27);
+  --teal-line: light-dark(#99f6e0, #1a5a50);
+  --shadow: light-dark(0 10px 26px rgb(16 24 40 / 5%), 0 10px 26px rgb(0 0 0 / 35%));
+  --nav-hover: light-dark(rgb(255 255 255 / 55%), rgb(255 255 255 / 6%));
+  --ink-on-accent: #fff;
+}
