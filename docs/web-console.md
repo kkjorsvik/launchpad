@@ -513,6 +513,27 @@ erasure; resume at each of six states; a service with no environment; completion
 manual check and by the ten-second poll; a member; and the server refusing the
 administrator reads.
 
+## Light and dark theme
+
+The console follows the operating system's light/dark setting. A **Theme** button in
+the top bar cycles Auto (follow the OS, the default), Light and Dark. A Light or Dark
+choice is remembered in the browser's `localStorage` (`launchpad.console.theme`);
+choosing Auto again removes it. Nothing about the choice is sent to the server.
+
+- Palette: `src/styles/theme.css` defines every color as a `light-dark(light, dark)`
+  token. `color-scheme` selects the side: it follows the OS by default and is pinned
+  by `data-theme="light|dark"` on `<html>`. Stylesheets use the tokens, not hex values;
+  a few decorative accent stripes are the exception. Add a color as a token with both values.
+- Logic: `src/lib/theme.ts`, started first in `main.ts`. It also keeps the
+  `theme-color` meta tag in step. `test/theme.test.ts` covers it and checks that every
+  `var(--token)` is defined and carries both schemes.
+- Limitation: the CSP forbids inline script and the Go server embeds exactly three
+  files, so the stored choice is applied when `app.js` runs. Someone who pinned a theme
+  that differs from their OS may see a brief flash of the other theme on load.
+  Removing it needs a small blocking script served as a fourth embedded file.
+- Browser support: `light-dark()` needs a 2024-or-later browser (Chrome/Edge 123,
+  Firefox 120, Safari 17.5).
+
 ## Verifying
 
 Local checks (from `web/console`): `npm ci && npm run check`.

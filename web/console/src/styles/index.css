@@ -1,3 +1,4 @@
+@import "./theme.css";
 @import "./legacy.css";
 @import "./components.css";
 @import "./deployments.css";
