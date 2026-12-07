@@ -417,6 +417,9 @@ explicitly here.
 
 See the [first installation runbook](../../docs/first-installation.md) and [pipeline examples](../../examples/reporting/README.md) for end-to-end onboarding.
 
+To test a change on an existing local k3d/kind installation, see the
+[local development loop](devlab/README.md).
+
 The existing [Compose smoke test](../platform/README.md) remains available
 and is run independently by packaging CI. No live cluster, release
 publication, cloud credentials or deployment execution is involved.
