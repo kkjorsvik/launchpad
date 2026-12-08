@@ -206,3 +206,5 @@ PostgreSQL routing/migration/persistence/tests, and control-plane startup wiring
 No `packaging/platform/` or GitHub Actions workflow files are modified. Packaging
 may optionally document/pass the operator allowlist and secret environment variables
 later; that work is outside this PR and is not required for legacy compatibility.
+
+See also [self-hosted Forgejo/Gitea SCM routing](SELF_HOSTED_SCM.md), including mandatory installation-root credential pinning.

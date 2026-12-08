@@ -5,15 +5,20 @@ package providers
 
 import (
 	"strconv"
+	"strings"
 
 	"github.com/kkjorsvik/launchpad/platform/domain"
 	"github.com/kkjorsvik/launchpad/platform/sourcecontrol"
+	"github.com/kkjorsvik/launchpad/platform/sourcecontrol/forgejo"
 	"github.com/kkjorsvik/launchpad/platform/sourcecontrol/githubapp"
 )
 
 var _ sourcecontrol.Verifier = (*githubapp.Client)(nil)
+var _ sourcecontrol.Verifier = (*forgejo.Client)(nil)
 
 type registration struct {
+	credentialSlot          string
+	pinsBaseURL             bool
 	constructSourceVerifier func(domain.ProviderConnectionSettings, []byte) (sourcecontrol.Verifier, error)
 	implementation          any
 	validate                func(domain.ProviderConnectionSettings) error
@@ -22,9 +27,28 @@ type registration struct {
 // A typed nil is sufficient for interface discovery. No provider methods are
 // invoked here. Future capabilities must have their own small interfaces.
 var registry = map[domain.ProviderType]registration{
-	"github": {implementation: (*githubapp.Client)(nil), validate: validateGitHub, constructSourceVerifier: func(s domain.ProviderConnectionSettings, key []byte) (sourcecontrol.Verifier, error) {
+	"github": {credentialSlot: "private_key", implementation: (*githubapp.Client)(nil), validate: validateGitHub, constructSourceVerifier: func(s domain.ProviderConnectionSettings, key []byte) (sourcecontrol.Verifier, error) {
 		return githubapp.NewWithPrivateKey(s.Configuration["app_id"], key)
 	}},
+	"forgejo": selfHostedRegistration(),
+	"gitea":   selfHostedRegistration(),
+}
+
+func selfHostedRegistration() registration {
+	return registration{credentialSlot: "access_token", pinsBaseURL: true, implementation: (*forgejo.Client)(nil), validate: validateSelfHosted, constructSourceVerifier: func(s domain.ProviderConnectionSettings, token []byte) (sourcecontrol.Verifier, error) {
+		return forgejo.New(string(s.ProviderType), s.Configuration["base_url"], token)
+	}}
+}
+
+func validateSelfHosted(s domain.ProviderConnectionSettings) error {
+	if len(s.Configuration) != 1 || forgejo.ValidateBaseURL(s.Configuration["base_url"]) != nil || len(s.CredentialReferences) != 1 {
+		return domain.ErrInvalidProviderConnection
+	}
+	ref := s.CredentialReferences["access_token"]
+	if ref.Validate() != nil || !strings.HasPrefix(string(ref), "env:") {
+		return domain.ErrInvalidProviderConnection
+	}
+	return nil
 }
 
 func Capabilities(providerType domain.ProviderType) []domain.ProviderCapability {

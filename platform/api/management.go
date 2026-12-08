@@ -7,6 +7,7 @@ import (
 	"net/mail"
 	"net/url"
 	"path"
+	"strconv"
 	"strings"
 	"time"
 
@@ -613,15 +614,18 @@ func canonicalRepositoryURL(raw string) (string, bool) {
 	if err != nil || !strings.EqualFold(parsed.Scheme, "https") || parsed.Hostname() == "" || parsed.User != nil || parsed.RawQuery != "" || parsed.ForceQuery || parsed.Fragment != "" || strings.ContainsAny(raw, "?#") {
 		return "", false
 	}
-	if parsed.Port() != "" && parsed.Port() != "443" {
-		return "", false
+	if port := parsed.Port(); port != "" {
+		n, e := strconv.Atoi(port)
+		if e != nil || n < 1 || n > 65535 || strconv.Itoa(n) != port || (strings.EqualFold(parsed.Hostname(), "github.com") && port != "443") {
+			return "", false
+		}
 	}
 	host := strings.ToLower(parsed.Hostname())
 	if strings.Contains(host, ":") {
 		host = "[" + host + "]"
 	}
-	if parsed.Port() == "443" {
-		host += ":443"
+	if parsed.Port() != "" {
+		host += ":" + parsed.Port()
 	}
 	repositoryPath := strings.TrimSuffix(strings.TrimSuffix(parsed.EscapedPath(), "/"), ".git")
 	if strings.EqualFold(host, "github.com") {

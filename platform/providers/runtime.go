@@ -51,7 +51,7 @@ func (r *Runtime) SourceVerifier(ctx context.Context, org domain.OrganizationID,
 	if registered.constructSourceVerifier == nil {
 		return nil, state, sourcecontrol.ErrNotConfigured
 	}
-	key, err := r.credentials.resolve(c, "private_key")
+	key, err := r.credentials.resolve(c, registered.credentialSlot)
 	if err != nil {
 		return nil, state, sourcecontrol.ErrNotConfigured
 	}

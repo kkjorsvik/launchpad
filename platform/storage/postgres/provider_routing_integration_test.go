@@ -246,3 +246,32 @@ func TestMigrationTwelvePreservesLegacyAndConnections(t *testing.T) {
 		t.Fatal("repeat migration failed", err)
 	}
 }
+
+func TestSelfHostedProviderInstanceIdentity(t *testing.T) {
+	f := newLifecycleFixture(t)
+	for i, base := range []string{"https://forgejo-one.example.test", "https://forgejo-two.example.test:8443", "https://gitea.example.test/git"} {
+		kind := domain.ProviderType("forgejo")
+		if i == 2 {
+			kind = "gitea"
+		}
+		c, err := f.store.CreateProviderConnection(f.ctx, f.admin.ID, f.organization, domain.ProviderConnectionSettings{Name: base, ProviderType: kind, Enabled: true, Configuration: map[string]string{"base_url": base}, CredentialReferences: map[string]domain.CredentialReference{"access_token": "env:TEST_SCM_TOKEN"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		link, err := f.store.LinkServiceRepository(f.ctx, f.admin.ID, f.organization, f.service.ID, base+"/owner/repo", ".")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := f.store.SetServiceRepositoryConnection(f.ctx, f.admin.ID, f.organization, f.service.ID, link.ID, c.ID); err != nil {
+			t.Fatal(err)
+		}
+		state := &domain.SourceVerificationState{ConnectionID: c.ID, ConnectionRevision: c.Revision, RoutingRevision: 1}
+		verified, err := f.store.RecordServiceRepositoryVerification(f.ctx, f.admin.ID, f.organization, f.service.ID, link.ID, sourcecontrol.RepositoryVerification{Provider: string(kind), ExternalID: base + "#77", DefaultBranch: "main", VerifiedAt: time.Now().UTC(), VerificationState: state})
+		if err != nil || verified.VerifiedAt == nil {
+			t.Fatalf("verification %v", err)
+		}
+		if _, err := f.store.LoadProviderConnection(f.ctx, "other", c.ID); !errors.Is(err, domain.ErrNotFound) {
+			t.Fatalf("cross-org access: %v", err)
+		}
+	}
+}

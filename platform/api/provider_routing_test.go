@@ -176,3 +176,18 @@ func TestRuntimeFailuresAtHTTPBoundary(t *testing.T) {
 		})
 	}
 }
+
+func TestSelfHostedRepositoryLocator(t *testing.T) {
+	for _, tc := range []struct{ raw, want string }{
+		{"https://SCM.example.test:8443/git/Team/Repo.git", "https://scm.example.test:8443/git/Team/Repo"},
+		{"https://github.com:8443/Team/Repo", ""},
+		{"https://scm.example.test:65536/Team/Repo", ""},
+		{"https://scm.example.test:08443/Team/Repo", ""},
+		{"https://github.com/Team/Repo.git", "https://github.com/team/repo"},
+	} {
+		got, ok := canonicalRepositoryURL(tc.raw)
+		if ok != (tc.want != "") || (ok && got != tc.want) {
+			t.Errorf("locator %s: %q %v", tc.raw, got, ok)
+		}
+	}
+}
