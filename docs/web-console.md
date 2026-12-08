@@ -382,6 +382,63 @@ installed credential.
 expiry), so expiry is covered by unit tests. The diagnostic lists one page of up to 100 credentials and says when more
 exist; the counts always cover all of them.
 
+## External pipelines, service workspace and accessibility (v0.2)
+
+### Pipeline references
+
+A report can carry `reported.run.reference` ([API](../platform/api/deployment-observations.md#external-pipeline-navigation-v02)):
+repository, run number, optional workflow, label and link. The console shows it wherever a deployment appears and the data is
+available:
+
+- **Deployment list and a service's deployment table**: the pipeline's name (its label, or `repository #number`), then workflow and
+  attempt, the reporting system, and an explicit link whose text names the host (`Open on ci.example.test ↗`). The complete opaque
+  run ID is the tooltip of the name.
+- **Deployment detail**: every field (pipeline, repository, run number, workflow, attempt, job, link), the complete opaque run ID
+  with a copy control, and a plain statement of what none of it proves.
+- **Overview recent activity and a service's environment cards**: the summary APIs do not carry the reference, so the console
+  reads the same runs once (one bounded list for the Overview window, at most one read per environment on a service page) and adds
+  the pipeline to the rows it finds. A row it does not find, or a read that fails, simply shows no pipeline and never an error.
+- **Reports without a reference** (anything reported before the field existed, and pipelines that do not send it) look exactly as
+  they did, and the detail page says the report carries none.
+
+Everything about a pipeline is **reported evidence**. The console never fetches, previews, embeds or navigates to the address on
+its own, and it does not say a run exists, succeeded or is running. A link is offered only when the address is HTTPS, has no
+credentials, query, fragment, escapes, dot or empty segments or non-default port, **and is on exactly the host the reporting
+system was registered with** (`identity.source.instance`). Anything else, including an address on another host, is shown as
+text with the reason and never as a link. The anchor opens a new tab with `noopener noreferrer`, and its accessible name says it
+leaves for an external site. Labels are text, never markup. The run number is display metadata and is never used to infer
+identity: a run's identity is its run ID plus its attempt, so a retry is a separate observation with its own outcome.
+
+### Service page as a workspace
+
+The sections follow the day-to-day order: at a glance, environments, deployments, releases, source repositories, destinations,
+then details and management. A row of buttons under the title (**On this page**) moves the reader and keyboard focus to a section
+(buttons, because the address is the router's); each section heading takes focus without becoming a tab stop. Environment cards
+carry the latest reported deployment with its pipeline, the expected destination and the correlation, side by side but labelled
+apart; an account that may manage destinations also gets **Reporting setup and checks**, which opens the guided onboarding
+(whose configuration check is the diagnostic) for that environment. Repeated disclaimers were reduced to one short statement per
+region.
+
+### Accessibility and browsers
+
+Checked with axe-core on 107 pages (every README and review screenshot: administrator, developer and viewer, light and dark,
+desktop, tablet and 390 px) and for horizontal overflow; the run is `demo.sh audit --axe path/to/axe.min.js` and adds nothing to
+the repository. What it found and what changed:
+
+| Finding | Change |
+| --- | --- |
+| Colour contrast on secondary text in 101 pages (336 elements): the "faint" and "muted" tokens, the eyebrow and the footer were 2.4 to 4.4 : 1 | Tokens darkened (light) and lightened (dark) to at least 4.5 : 1 on every page and card surface, with a test that computes it |
+| Heading levels skipped (Providers cards, Destinations, the allowlist entry) | Levels corrected |
+| Empty table headers in the older administrator tables | Action columns are named "Actions" for assistive technology |
+| A table that scrolls sideways could not be reached by keyboard | A table wider than its container becomes a focusable, named region while it overflows, and is released when it fits |
+| After **Show more** the pressed button was replaced and focus was lost | Focus moves to the first new row (services and deployments) |
+| The browser asked for `/favicon.ico` and got a 404 | The page declares an inline icon (the CSP allows `data:` images) |
+
+Firefox 161 and Chromium were driven through the same walkthrough (25 checks: roles, filters and history, pipeline links, the service
+workspace, providers, the narrow layout and the drawer with its focus handling, dark mode, axe), and both pass. **WebKit was not
+exercised**: the only WebKit build available needs system libraries this machine does not have, and no WebKit-based browser is
+installed. It is the one engine not covered, and there was no screen-reader testing and no real phone.
+
 ## Route inventory and API mapping
 
 | Screen / route | Endpoints used | Who | Status |
@@ -390,7 +447,7 @@ exist; the counts always cover all of them.
 | Sign out | existing logout control | signed in | done (legacy) |
 | Accept invitation | `POST /v1/invitations/accept` | unlinked | done; now re-detects role afterwards |
 | Deployments list | `GET /v1/deployment-observations` (+ filters, `next_after`), `GET /v1/services` | member, admin | **done** |
-| Deployment detail | `GET /v1/deployment-observations/{id}` | member, admin | **done** |
+| Deployment detail | `GET /v1/deployment-observations/{id}` (including the optional `reported.run.reference`) | member, admin | **done** |
 | Event timeline | `GET /v1/deployment-observations/{id}/events` | member, admin | **done** |
 | Console context | `GET /v1/me`, `GET /v1/environment-metadata` | member, admin | **done** (increment 3); replaces the `/v1/users` probe and the administrator-only environment list |
 | Overview, people, teams, invitations | `/v1/users`, `/v1/invitations`, `/v1/teams`, `/v1/projects` | admin | existing, unchanged |

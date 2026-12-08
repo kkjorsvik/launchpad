@@ -74,7 +74,7 @@ function card(connection: ProviderConnection, bindings: DestinationBinding[] | n
   return h(
     "article",
     { class: "artifact-card provider-card", attrs: { "aria-labelledby": `provider-${connection.id}`, "data-provider-id": connection.id } },
-    h("div", { class: "artifact-card-header" }, h("h3", { class: "artifact-card-title", text: connection.name, attrs: { id: `provider-${connection.id}` } }), statePill(connection.enabled, "Enabled", "Disabled")),
+    h("div", { class: "artifact-card-header" }, h("h2", { class: "artifact-card-title", text: connection.name, attrs: { id: `provider-${connection.id}` } }), statePill(connection.enabled, "Enabled", "Disabled")),
     h(
       "dl",
       { class: "facts" },

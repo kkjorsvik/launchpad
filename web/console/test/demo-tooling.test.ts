@@ -106,8 +106,24 @@ describe("demonstration data plan", () => {
   });
 
   it("gives every run its own identity", () => {
-    const runIds = plan.observations.map((o) => plan.runIdFor(plan.services.find((s) => s.slug === o.service)!, o.run));
-    expect(new Set(runIds).size).toBe(runIds.length);
+    // A run is its ID and its attempt: a retry of the same pipeline run is a different observation.
+    const runs = plan.observations.map((o) => `${plan.runIdFor(plan.services.find((s) => s.slug === o.service)!, o.run)}:${(o as { attempt?: number }).attempt ?? 1}`);
+    expect(new Set(runs).size).toBe(runs.length);
+  });
+
+  it("includes pipeline links for both CI systems, runs without a reference, and a run tried more than once", () => {
+    const obs = plan.observations as unknown as { service: string; run: number; reference?: boolean; attempt?: number }[];
+    const requests = obs.map((o, i) => ({ o, request: plan.observationRequest(o as never, i, { services: Object.fromEntries(plan.services.map((s) => [s.slug, `svc_${s.slug}`])), environments: { dev: "e1", staging: "e2", production: "e3" }, bindings: Object.fromEntries(plan.onboardedServices().flatMap((s) => s.envs.map((e) => [`${s.slug}/${e}`, { id: `b_${s.slug}_${e}`, revision: 1 }]))) } as never, new Date("2026-12-08T10:00:00Z")) }));
+    const withRef = requests.filter((r) => (r.request.run as { reference?: unknown }).reference);
+    const hosts = new Set(withRef.map((r) => new URL((r.request.run as { reference: { url: string } }).reference.url).hostname));
+    expect([...hosts].sort()).toEqual(["ci.example.test", "github.com"]);
+    expect(requests.some((r) => !(r.request.run as { reference?: unknown }).reference)).toBe(true);
+    expect(obs.some((o) => (o.attempt ?? 1) > 1)).toBe(true);
+    // Every link is on the host its reporting system was registered with, which is what the server requires.
+    for (const r of withRef) {
+      const service = plan.services.find((s) => s.slug === r.o.service)!;
+      expect(new URL((r.request.run as { reference: { url: string } }).reference.url).hostname).toBe(plan.sourceFor(service).instance);
+    }
   });
 
   it("keeps credential lifetimes inside the platform's 90 day limit", () => {
@@ -233,6 +249,10 @@ describe("screenshot specs", () => {
     teams: Object.fromEntries(plan.teams.map((t) => [t.slug, `team_${t.slug}`])),
     scenarios: Object.fromEntries(plan.diagnosticScenarios.map((x) => [x.key, `machine_${x.key}`])),
     machines: Object.fromEntries(plan.onboardedServices().map((s) => [s.slug, `machine_${s.slug}`])),
+    retriedObservation: "obs_retried",
+    firstAttemptObservation: "obs_first",
+    historicalObservation: "obs_historical",
+    githubObservation: "obs_github",
     rolledBackObservation: "obs_rolled",
     failedObservation: "obs_failed",
     disputedObservation: "obs_disputed",
@@ -243,7 +263,7 @@ describe("screenshot specs", () => {
     expect(specs.map((s) => s.name)).toEqual([
       "console-overview", "console-overview-dark", "console-services", "console-services-filtered", "console-service-detail", "console-deployments",
       "console-deployment-detail", "console-deployment-timeline", "console-destinations", "console-onboarding-complete", "console-deployment-detail-dark",
-      "console-deployment-disputed", "console-machine-diagnostics", "console-diagnostics-scope", "console-repositories", "console-providers", "console-provider-forgejo", "console-sidebar-collapsed", "console-mobile-navigation", "console-mobile-overview", "console-mobile-deployments",
+      "console-deployment-disputed", "console-machine-diagnostics", "console-diagnostics-scope", "console-repositories", "console-providers", "console-provider-forgejo", "console-deployment-pipeline", "console-mobile-pipelines", "console-sidebar-collapsed", "console-mobile-navigation", "console-mobile-overview", "console-mobile-deployments",
     ]);
     // One desktop viewport for the gallery, and one phone viewport for the phone images.
     expect(new Set(specs.filter((s) => !s.mobile).map((s) => `${s.w}x${s.h}`))).toEqual(new Set(["1280x800"]));

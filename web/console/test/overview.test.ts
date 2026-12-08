@@ -36,7 +36,7 @@ describe("operational overview", () => {
     const calls = stubFetch({ [route]: () => dashboardJson() });
     open();
     await settle();
-    expect(calls).toHaveLength(1);
+    expect(calls.filter((c) => c.url.pathname === "/v1/dashboard/summary")).toHaveLength(1);
     expect(calls[0]!.url.searchParams.get("range")).toBe("7d");
     const metrics = Object.fromEntries([...root.querySelectorAll(".metric-card")].map((c) => [c.querySelector(".metric-label")!.textContent, c.querySelector(".metric-value")!.textContent]));
     expect(metrics).toMatchObject({ Services: "2", Environments: "2", "Registered destinations": "1", "Never reported": "1", "Reports received": "6", "Reported succeeded": "3", "Reported failed": "1", "In progress": "1" });

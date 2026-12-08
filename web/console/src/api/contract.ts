@@ -134,13 +134,40 @@ export function parseEventData(value: unknown, path: string): EventData {
   };
 }
 
+/**
+ * What the pipeline reported about itself (`reported.run.reference`): display metadata and an optional link. It is
+ * reported evidence, never checked by Launchpad, and absent on observations from before the field existed.
+ */
+export interface PipelineReference {
+  repository: string;
+  /** The run number as the CI system shows it (a string of digits). Display only: not the stable run ID. */
+  number: string;
+  workflow: string | undefined;
+  label: string | undefined;
+  url: string | undefined;
+}
+
+/**
+ * Lenient on purpose: this is an optional enhancement to a record that must always render, so an unexpected shape is
+ * treated as "no reference", never as an error that hides the observation.
+ */
+export function parsePipelineReference(value: unknown): PipelineReference | undefined {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return undefined;
+  const r = value as Record<string, unknown>;
+  const text = (v: unknown): string | undefined => (typeof v === "string" && v !== "" ? v : undefined);
+  const repository = text(r.repository);
+  const number = text(r.number);
+  if (!repository || !number) return undefined;
+  return { repository, number, workflow: text(r.workflow), label: text(r.label), url: text(r.url) };
+}
+
 export interface ObservationRun {
   id: string;
   provenance: string;
   authorizationAssessment: string;
   identity: { reporterId: string; source: { system: string; instance: string } };
   reported: {
-    run: { id: string; attempt: number | undefined; job: string | undefined };
+    run: { id: string; attempt: number | undefined; job: string | undefined; reference: PipelineReference | undefined };
     kind: string;
     release: ReleaseClaim;
     previousRelease: ReleaseClaim | undefined;
@@ -182,7 +209,7 @@ export function parseObservationRun(value: unknown, path = "observation"): Obser
     authorizationAssessment: str(o.authorization_assessment, `${path}.authorization_assessment`),
     identity: { reporterId: str(identity.reporter_id, `${path}.identity.reporter_id`), source: { system: str(source.system, `${path}.identity.source.system`), instance: str(source.instance, `${path}.identity.source.instance`) } },
     reported: {
-      run: { id: str(run.id, `${path}.reported.run.id`), attempt: run.attempt === undefined || run.attempt === null ? undefined : num(run.attempt, `${path}.reported.run.attempt`), job: optStr(run.job, `${path}.reported.run.job`) },
+      run: { id: str(run.id, `${path}.reported.run.id`), attempt: run.attempt === undefined || run.attempt === null ? undefined : num(run.attempt, `${path}.reported.run.attempt`), job: optStr(run.job, `${path}.reported.run.job`), reference: parsePipelineReference(run.reference) },
       kind: str(reported.kind, `${path}.reported.kind`),
       release: parseRelease(reported.release, `${path}.reported.release`),
       previousRelease: reported.previous_release === undefined || reported.previous_release === null ? undefined : parseRelease(reported.previous_release, `${path}.reported.previous_release`),

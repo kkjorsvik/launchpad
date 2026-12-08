@@ -6,7 +6,8 @@ import { h, mount } from "../../lib/dom";
 import { localInputToUtc } from "../../lib/format";
 import { buildHash } from "../../lib/router";
 import { releaseHash, serviceHash } from "../services/shared";
-import { destinationBrief, flagPills, observationStates, releaseBrief, shortRun, stateLabel, statePill, time } from "../../ui/components";
+import { pipelineCell } from "../../ui/pipeline";
+import { destinationBrief, flagPills, observationStates, releaseBrief, stateLabel, statePill, time } from "../../ui/components";
 import { correlationChip, evidenceChip, evidenceLegend, type Evidence } from "../../ui/evidence";
 import { emptyBlock, errorBlock, loadingBlock } from "../../ui/states";
 import { filtersFromQuery, hasFilters, queryFromFilters, utcToLocalInput } from "./filters";
@@ -73,8 +74,11 @@ export function renderDeploymentList(root: HTMLElement, context: ListContext, qu
     try {
       const page = await listObservations(filters, cursor, controller.signal);
       if (disposed) return;
+      const before = rows.length;
       appendRows(page.items);
       renderFooter(page);
+      // The button that was pressed is gone or replaced: hand focus to the first new row so a keyboard user continues from there.
+      tbody?.querySelectorAll<HTMLElement>("tr.observation-row")[before]?.querySelector<HTMLElement>("a")?.focus();
     } catch (error) {
       if (disposed || isAbort(error)) return;
       button.disabled = false;
@@ -171,7 +175,7 @@ function rowFor(run: ObservationRun, context: ListContext): HTMLElement {
     cell("service", h("span", { class: "obs-service" }, service, environment)),
     cell("release", h("span", { class: "obs-release" }, releaseBrief(run.reported.release), correlationChip(run.derived.release.match, matchLabel(run.derived.release.match)))),
     cell("destination", destinationBrief(run.reported.destination)),
-    cell("reporter", h("span", { class: "obs-reporter" }, h("span", { text: run.identity.source.system }), shortRun(run.reported.run.id, run.reported.run.attempt))),
+    cell("reporter", pipelineCell(run)),
     cell("flags", run.derived.flags.length ? flagPills(run.derived.flags, 2) : h("span", { class: "muted-text", text: "None" })),
     cell("received", time(run.derived.firstReceivedAt, { compact: true })),
   );

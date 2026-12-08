@@ -3,6 +3,7 @@ import { listReleasePage } from "../../api/data";
 import type { Directory } from "../../api/directory";
 import { h, mount, type Child } from "../../lib/dom";
 import { buildHash } from "../../lib/router";
+import { pipelineCell } from "../../ui/pipeline";
 import { identifier, releaseClaimSummary, statePill, time } from "../../ui/components";
 import { emptyBlock, errorBlock, loadingBlock } from "../../ui/states";
 import { matchLabel } from "../deployments/labels";
@@ -47,9 +48,9 @@ export function asyncSection<T>(host: HTMLElement, loadingLabel: string, fetchDa
 }
 
 /** A titled region of a page. */
-export function section(title: string, id: string, intro: Child, body: Child): HTMLElement {
+export function section(title: string, id: string, intro: Child, body: Child, level: "h2" | "h3" = "h3"): HTMLElement {
   const headingId = `section-${id}`;
-  return h("section", { class: "catalog-section", attrs: { "aria-labelledby": headingId } }, h("h3", { text: title, attrs: { id: headingId } }), intro ? h("div", { class: "section-intro" }, intro) : null, body);
+  return h("section", { class: "catalog-section", attrs: { "aria-labelledby": headingId } }, h(level, { text: title, attrs: { id: headingId, tabindex: "-1" } }), intro ? h("div", { class: "section-intro" }, intro) : null, body);
 }
 
 /** Who registered a release. A registration is not a deployment: this is never "deployed by". */
@@ -156,7 +157,7 @@ export function deploymentsTable(runs: readonly ObservationRun[], directory: Dir
             h("td", null, h("a", { class: "row-link", attrs: { href: buildHash(["deployments", run.id]), "aria-label": `Open deployment ${run.id}` } }, statePill(run.derived.state, run.derived.stale)), run.reported.kind === "rollback" ? h("span", { class: "kind-tag", text: "rollback" }) : null),
             h("td", null, h("span", { text: directory.environmentName(run.derived.environmentId), attrs: { title: run.derived.environmentId } })),
             h("td", null, releaseClaimSummary(run.reported.release), h("span", { class: `match match-${/^[a-z_]{1,32}$/.test(run.derived.release.match) ? run.derived.release.match : "unknown"}`, text: matchLabel(run.derived.release.match) })),
-            h("td", null, h("span", { text: run.identity.source.system }), h("span", { class: "muted-text", text: ` · run ${run.reported.run.id}` })),
+            h("td", null, pipelineCell(run)),
             h("td", null, time(run.derived.firstReceivedAt, { relative: true })),
           ),
         ),
@@ -167,5 +168,5 @@ export function deploymentsTable(runs: readonly ObservationRun[], directory: Dir
 
 /** The honest framing for any list of deployments on a catalog page. */
 export function observedNote(): HTMLElement {
-  return h("span", null, "Reported by your CI/CD systems. Launchpad did not run or approve these deployments, and the outcomes are claims it has not independently verified.");
+  return h("span", null, "Reported by your CI/CD systems. Outcomes are claims; Launchpad did not run these deployments and has not verified them.");
 }

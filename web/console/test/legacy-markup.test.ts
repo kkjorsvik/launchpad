@@ -87,6 +87,19 @@ describe("navigation", () => {
     expect(doc.querySelector("#overview-recent-root")!.hasAttribute("data-admin-only")).toBe(false);
   });
 
+  it("gives every table header a name: an action column is announced as Actions, never as an empty header", () => {
+    const empty = [...doc.querySelectorAll("th")].filter((th) => (th.textContent ?? "").trim() === "");
+    expect(empty).toHaveLength(0);
+    expect(doc.querySelectorAll("th .visually-hidden").length).toBeGreaterThan(0);
+  });
+
+  it("declares its own icon, so no browser asks the server for /favicon.ico and is answered with a 404", () => {
+    const icon = doc.querySelector('head link[rel="icon"]');
+    expect(icon).not.toBeNull();
+    // The content security policy allows img-src 'self' data:, and the console is three files, so the icon is inline.
+    expect(icon!.getAttribute("href")).toMatch(/^data:image\/svg\+xml,/);
+  });
+
   it("keeps the footer inside the content column, so the sticky sidebar is never pushed up at the end of a page", () => {
     const footer = doc.querySelector(".page-footer")!;
     expect(footer.closest(".app-content")).not.toBeNull();

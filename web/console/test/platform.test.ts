@@ -278,7 +278,7 @@ describe("destination detail and revision history", () => {
     expect(call.url.searchParams.get("service_id")).toBe("svc_catalog");
     expect(call.url.searchParams.get("environment_id")).toBe("env_dev");
     const section = root.querySelector('section[aria-labelledby="section-deployments"]')!;
-    expect(section.textContent).toContain("Launchpad did not run or approve these deployments");
+    expect(section.textContent).toContain("Launchpad did not run these deployments");
     expect(section.querySelector('a[href="#/deployments/obs_example"]')).not.toBeNull();
   });
 

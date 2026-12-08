@@ -1,9 +1,11 @@
-import type { ActivityRun, DashboardSummary, SummaryRange } from "../../api/contract";
-import { getDashboardSummary } from "../../api/data";
+import type { ActivityRun, DashboardSummary, ObservationRun, SummaryRange } from "../../api/contract";
+import { bestEffort, getDashboardSummary, listObservations } from "../../api/data";
 import type { Directory } from "../../api/directory";
 import { h, mount } from "../../lib/dom";
 import { buildHash, replaceHash, type Route } from "../../lib/router";
 import { statePill, time } from "../../ui/components";
+import { pipelineAnchor } from "../../ui/pipeline";
+import { pipelineTitle } from "../../lib/pipeline";
 import { activityList, dashPanel, metricCard, metricGrid, statusSummary } from "../../ui/dashboard";
 import { correlationChip, evidenceChip } from "../../ui/evidence";
 import { barList, correlationSegments, dailyChart, dayWindow, outcomeSegments, parseRange, rangeLabels, rangeTabs, share, summaryProblem, windowText } from "../../ui/operational";
@@ -39,6 +41,13 @@ export function renderOverview(root: HTMLElement, context: OverviewContext, rout
       const summary = await getDashboardSummary(range, controller.signal);
       if (disposed) return;
       mount(body, ...render(summary, range, context));
+      // The summary's activity rows carry no pipeline reference. One bounded read of the same window supplies it for the rows it
+      // returns; a row it does not return, or a failed read, simply shows no pipeline, and the summary is unaffected.
+      void bestEffort(() => listObservations({ since: summary.window.since, until: summary.window.asOf }, null, controller.signal, 10)).then((page) => {
+        const host = body.querySelector<HTMLElement>(".recent-host");
+        if (disposed || !page || !host) return;
+        host.replaceChildren(recentList(summary.recentActivity, context.directory, new Map(page.items.map((run) => [run.id, run]))));
+      });
     } catch (error) {
       if (disposed || (error instanceof DOMException && error.name === "AbortError")) return;
       mount(body, describedErrorBlock(summaryProblem(error, "Operational summaries"), () => void load()));
@@ -112,7 +121,7 @@ export function render(summary: DashboardSummary, range: SummaryRange, context: 
     scope,
     catalog,
     activity,
-    h("div", { class: "dash-grid dash-spaced" }, dashPanel("Needs attention", attention), dashPanel("Recent deployment reports", recent, { href: buildHash(["deployments"]), label: "All deployments" })),
+    h("div", { class: "dash-grid dash-spaced" }, dashPanel("Needs attention", attention), dashPanel("Recent deployment reports", h("div", { class: "recent-host" }, recent), { href: buildHash(["deployments"]), label: "All deployments" })),
     h("div", { class: "dash-grid" }, dashPanel("Outcomes", o.total === 0 ? emptyBlock("No reports in this window", "Reports appear here once a pipeline sends one.") : outcomes), dashPanel("Release correlation", o.total === 0 ? emptyBlock("No reports in this window", "Nothing to correlate yet.") : correlation)),
     h("div", { class: "dash-grid dash-single" }, dashPanel("Activity by day", daily)),
     h(
@@ -150,17 +159,24 @@ function dayLink(day: string, window: { since: string; asOf: string }): string {
   return buildHash(["deployments"], { since: bounds.since, until: bounds.until });
 }
 
-function recentList(runs: readonly ActivityRun[], directory: Directory): HTMLElement {
+function recentList(runs: readonly ActivityRun[], directory: Directory, observations: ReadonlyMap<string, ObservationRun> = new Map()): HTMLElement {
   if (runs.length === 0) return emptyBlock("No reports in this window", "The newest reports appear here, newest first.");
   return activityList(
     runs.map((run) => ({
       id: run.id,
       href: buildHash(["deployments", run.id]),
       title: `${directory.serviceName(run.serviceId)} → ${directory.environmentName(run.environmentId)}`,
-      detail: h("span", null, evidenceChip("reported"), ` ${run.sourceSystem} · ${run.destinationType} `, correlationChip(run.releaseMatch, matchLabel(run.releaseMatch))),
+      detail: h("span", null, evidenceChip("reported"), ` ${run.sourceSystem} · ${run.destinationType} `, correlationChip(run.releaseMatch, matchLabel(run.releaseMatch)), pipelineNote(observations.get(run.id))),
       badge: statePill(run.state, run.stale),
       time: time(run.firstReceivedAt, { compact: true }),
     })),
     { label: "Most recent deployment reports" },
   );
+}
+
+/** The pipeline the run reported, when its full record is at hand: its name and an explicit link, after the other evidence. */
+function pipelineNote(run: ObservationRun | undefined): HTMLElement | null {
+  const reference = run?.reported.run.reference;
+  if (!run || !reference) return null;
+  return h("span", { class: "pipeline-note" }, " · ", h("span", { text: pipelineTitle(reference) }), " ", pipelineAnchor(run));
 }

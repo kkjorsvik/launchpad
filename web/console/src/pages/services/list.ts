@@ -70,11 +70,14 @@ export function renderServiceList(root: HTMLElement, context: ServicesContext, q
     try {
       const page = await listServiceSummaryPage(serverQuery(view, range), more ? nextAfter : null, signal);
       if (disposed || ours !== generation) return;
+      const before = rows.length;
       rows = more ? [...rows, ...page.items] : page.items;
       total = page.total;
       nextAfter = page.nextAfter;
       everLoaded = true;
       paint();
+      // After "Show more" the pressed button is replaced: hand focus to the first new row so a keyboard user continues from there.
+      if (more) tbody.querySelectorAll<HTMLElement>("tr.service-row")[before]?.querySelector<HTMLElement>("a")?.focus();
     } catch (error) {
       if (disposed || ours !== generation || isAbort(error)) return;
       if (!everLoaded && !more) {
