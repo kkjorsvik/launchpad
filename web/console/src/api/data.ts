@@ -3,6 +3,7 @@ import {
   parseDashboardSummary,
   parseReportingDiagnostics,
   parseServiceSummaryPage,
+  parseRepositoryLinks,
   parseDestinationBinding,
   parseServiceDestination,
   parseServiceDestinations,
@@ -27,6 +28,7 @@ import {
   type DashboardSummary,
   type ReportingDiagnostics,
   type ServiceSummaryPage,
+  type RepositoryLink,
   type SummaryRange,
   type ServiceOperationalSummary,
   type DestinationBinding,
@@ -58,9 +60,15 @@ export interface ObservationFilters {
   stale?: "true" | "false";
   /** RFC 3339 instant; inclusive lower bound on first receipt. */
   since?: string;
+  /** RFC 3339 instant; EXCLUSIVE upper bound on first receipt. With `since` it reproduces a summary window exactly. */
+  until?: string;
+  /** What the reported destination type was, as the report said (kubernetes, aws-s3, aws-ecs). Not the current configuration. */
+  destination_type?: string;
+  /** Historical release correlation: matched, not_matched (the aggregate), or one of artifacts_only, reference_only, ambiguous, unmatched. */
+  release_match?: string;
 }
 
-export const observationFilterKeys = ["service_id", "environment_id", "release_id", "state", "kind", "source_system", "stale", "since"] as const;
+export const observationFilterKeys = ["service_id", "environment_id", "release_id", "state", "kind", "source_system", "destination_type", "release_match", "stale", "since", "until"] as const;
 
 export async function listObservations(filters: ObservationFilters, after?: string | null, signal?: AbortSignal, limit?: number): Promise<Page<ObservationRun>> {
   const query: Record<string, string | number | undefined> = { ...filters, after: after ?? undefined, limit };
@@ -272,12 +280,45 @@ export async function getDashboardSummary(range: SummaryRange, signal?: AbortSig
   return parseDashboardSummary(await get("/v1/dashboard/summary", { range }, signal));
 }
 
-export const serviceSummaryPageSize = 100;
+export const serviceSummaryPageSize = 25;
 
-/** One page of service summaries in service-ID order. `after` is the previous page's opaque `next_after`. */
-export async function listServiceSummaryPage(range: SummaryRange, after?: string | null, signal?: AbortSignal, limit = serviceSummaryPageSize): Promise<ServiceSummaryPage> {
-  const query: Record<string, string | number | undefined> = { range, limit, after: after ?? undefined };
-  return parseServiceSummaryPage(await get("/v1/service-summaries", query, signal));
+/** The sort orders GET /v1/service-summaries documents. `id` is the server's default and uses a plain service-ID cursor. */
+export const serviceSummarySorts = ["id", "name_asc", "name_desc", "owner_asc", "owner_desc", "last_received_asc", "last_received_desc", "failed_asc", "failed_desc"] as const;
+export type ServiceSummarySort = (typeof serviceSummarySorts)[number];
+
+export interface ServiceSummaryQuery {
+  range: SummaryRange;
+  limit?: number;
+  /** Search the display name or slug: a literal substring, trimmed, 1 to 200 bytes. */
+  search?: string;
+  teamId?: string;
+  /** A project ID, or the reserved value `none` for services without a project. */
+  projectId?: string;
+  environmentId?: string;
+  /** `ever` or `never` received a report, over all time and independent of the range. */
+  reporting?: "ever" | "never";
+  sort?: ServiceSummarySort;
+}
+
+/**
+ * One page of the service catalog, filtered and ordered by the server. `after` is the previous page's opaque `next_after`:
+ * it is sent back unchanged and never inspected, and it is only valid with the same filters, sort and range, so a caller
+ * starts again without one whenever the query changes. The page carries the exact `total` of matching services.
+ */
+export async function listServiceSummaryPage(query: ServiceSummaryQuery, after?: string | null, signal?: AbortSignal): Promise<ServiceSummaryPage> {
+  const search = query.search?.trim();
+  const params: Record<string, string | number | undefined> = {
+    range: query.range,
+    limit: query.limit ?? serviceSummaryPageSize,
+    after: after ?? undefined,
+    search: search ? search : undefined,
+    team_id: query.teamId || undefined,
+    project_id: query.projectId || undefined,
+    environment_id: query.environmentId || undefined,
+    reporting: query.reporting,
+    sort: query.sort && query.sort !== "id" ? query.sort : undefined,
+  };
+  return parseServiceSummaryPage(await get("/v1/service-summaries", params, signal));
 }
 
 /** GET /v1/service-summaries?service_id=: one service without paging the catalog. The server answers 404 for a missing and a hidden service alike. */
@@ -286,23 +327,10 @@ export async function getServiceOperationalSummary(serviceId: string, range: Sum
   return page.items[0] ?? null;
 }
 
-/**
- * Reads every page by following the server's cursor, so a filter or sort over the result covers the whole catalog.
- * The server has no team, project or environment filter and one fixed order (service ID), so those are applied here,
- * and only to a complete read. When `maxPages` is reached the result says it is incomplete.
- */
-export async function listAllServiceSummaries(range: SummaryRange, signal?: AbortSignal, maxPages = 50): Promise<{ items: ServiceOperationalSummary[]; complete: boolean; window: ServiceSummaryPage["window"] }> {
-  const items: ServiceOperationalSummary[] = [];
-  let after: string | null = null;
-  let window: ServiceSummaryPage["window"] | null = null;
-  for (let n = 0; n < maxPages; n += 1) {
-    const page: ServiceSummaryPage = await listServiceSummaryPage(range, after, signal);
-    window ??= page.window;
-    items.push(...page.items);
-    if (!page.nextAfter) return { items, complete: true, window };
-    after = page.nextAfter;
-  }
-  return { items, complete: false, window: window as ServiceSummaryPage["window"] };
+// ---- repository links ---------------------------------------------------------------------------------------------
+
+export async function listServiceRepositories(serviceId: string, signal?: AbortSignal): Promise<RepositoryLink[]> {
+  return parseRepositoryLinks(await get(`/v1/services/${encodeURIComponent(serviceId)}/repositories`, undefined, signal));
 }
 
 // ---- reporting diagnostics (administrator-only) -----------------------------------------

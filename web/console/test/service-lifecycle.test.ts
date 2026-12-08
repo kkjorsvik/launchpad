@@ -8,7 +8,7 @@ import { bodies } from "../src/api/writes";
 import { parseHash } from "../src/lib/router";
 import { renderServices } from "../src/pages/services";
 import { takeFlash } from "../src/ui/flash";
-import { environments, page, releaseJson, services } from "./fixtures";
+import { adminCapabilities, developerCapabilities, environments, page, releaseJson, serviceSummaryJson, services, summaryPage, viewerCapabilities } from "./fixtures";
 import { apiError, jsonResponse, resetDom, settle, stubFetch, type Handler, type Recorded } from "./helpers";
 
 type Rec = Record<string, any>;
@@ -24,11 +24,13 @@ function context(role: "admin" | "member" = "admin", withEnvironments = true) {
 }
 
 /** A service that keeps its revision, like the server: stale revision -> 409; identical -> 200 without a bump. */
-function backend(initial: Rec = web) {
-  const state = { service: { ...initial }, fail: new Set<string>() };
+function backend(initial: Rec = web, capabilities: Rec = adminCapabilities) {
+  const state = { service: { ...initial }, fail: new Set<string>(), capabilities };
   const body = (request: Recorded): Rec => JSON.parse(request.body!);
   const routes: Record<string, Handler> = {
     "GET /v1/services/svc_web": () => state.service,
+    // The capability projection is what decides which controls are offered, not the role.
+    "GET /v1/service-summaries": () => summaryPage([serviceSummaryJson({ service: { id: "svc_web", name: state.service.name, slug: "web", owning_team_id: "team_a", project_id: null, revision: state.service.revision }, capabilities: state.capabilities })]),
     "GET /v1/services/svc_web/releases": () => ({ items: [releaseJson()], next_after: null }),
     "GET /v1/services/svc_web/destination-bindings": () => [],
     "GET /v1/deployment-observations": () => page([]),
@@ -220,16 +222,35 @@ describe("rename", () => {
     expect(root.querySelector(".manage-rename > .field-hint")).toBeNull();
   });
 
-  it("offers a member the rename with an honest note, because the console cannot tell a developer from a viewer", async () => {
-    stubFetch(backend().routes);
+  it("offers a developer of the owning team the rename, because the server's projection allows it", async () => {
+    stubFetch(backend(web, developerCapabilities).routes);
     open("member");
     await settle(15);
-    expect(root.querySelector(".manage-rename")!.textContent).toContain("Allowed for administrators and for owners and developers of the owning team");
-    expect(root.querySelector(".manage-rename")!.textContent).toContain("Launchpad will refuse it and nothing changes");
+    expect(root.querySelector(".manage-rename")).not.toBeNull();
+    expect(root.querySelector(".manage-associate")).toBeNull();
   });
 
-  it("explains a refusal from the server for a member who may not rename", async () => {
+  it("offers a viewer nothing to change, and says so, rather than guessing from the role", async () => {
+    stubFetch(backend(web, viewerCapabilities).routes);
+    open("member");
+    await settle(15);
+    expect(root.querySelector(".manage-rename")).toBeNull();
+    expect(root.querySelector(".manage-associate")).toBeNull();
+    expect(text()).toContain("You can view this service but not change it");
+  });
+
+  it("offers nothing, and says why, when the capabilities could not be read, even to an administrator", async () => {
     const b = backend();
+    b.routes["GET /v1/service-summaries"] = () => apiError(503, "operational_summary_unavailable");
+    stubFetch(b.routes);
+    open("admin");
+    await settle(15);
+    expect(root.querySelector(".manage-rename")).toBeNull();
+    expect(text()).toContain("could not be determined");
+  });
+
+  it("still explains a refusal from the server when the permission changed after the page was read", async () => {
+    const b = backend(web, developerCapabilities);
     b.state.fail.add("PUT");
     stubFetch(b.routes);
     open("member");
@@ -245,12 +266,13 @@ describe("rename", () => {
 describe("associate an environment", () => {
   const associate = () => root.querySelector(".manage-associate")!;
 
-  it("is offered to administrators only, and never to a member", async () => {
+  it("is offered when the capability allows it, and not to a developer or viewer", async () => {
     stubFetch(backend().routes);
     open("admin");
     await settle(15);
     expect(associate()).not.toBeNull();
     dispose();
+    stubFetch(backend(web, developerCapabilities).routes);
     open("member");
     await settle(15);
     expect(root.querySelector(".manage-associate")).toBeNull();

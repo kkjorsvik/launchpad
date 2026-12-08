@@ -15,7 +15,7 @@ import { releaseHash } from "./shared";
  * outcome, and whether it has ever reported. Registration, destination configuration and reports stay in separate
  * places with separate labels: none of them says what is running now.
  */
-export function serviceGlance(item: ServiceOperationalSummary, directory: Directory, role: "admin" | "member", range: SummaryRange): HTMLElement {
+export function serviceGlance(item: ServiceOperationalSummary, directory: Directory, range: SummaryRange): HTMLElement {
   const { service } = item;
   const latest = latestReported(item);
   const team = directory.hasTeamName(service.owningTeamId) ? directory.teamName(service.owningTeamId) : `${service.owningTeamId} (team names are shown for teams you belong to)`;
@@ -51,7 +51,7 @@ export function serviceGlance(item: ServiceOperationalSummary, directory: Direct
     answer(
       "Has it ever reported",
       item.neverReported
-        ? h("span", null, h("strong", { text: "Never" }), h("br"), h("span", { class: "muted-text", text: role === "admin" ? "No report has been received. Onboarding connects a pipeline." : "No report has been received for this service." }))
+        ? h("span", null, h("strong", { text: "Never" }), h("br"), h("span", { class: "muted-text", text: item.capabilities?.manageTrustedDestinations ? "No report has been received. Onboarding connects a pipeline." : "No report has been received for this service." }))
         : h("span", null, h("strong", { text: "Yes" }), h("br"), h("span", { class: "muted-text" }, "Last report received ", time(item.lastReceivedAt, { relative: true }))),
       evidenceChip("reported"),
     ),
@@ -75,14 +75,16 @@ function answer(question: string, body: Node, chip?: Node): HTMLElement {
 }
 
 /** One card per associated environment: the current destination, the latest reported deployment, and links to the records behind them. */
-export function environmentCards(item: ServiceOperationalSummary, role: "admin" | "member"): HTMLElement {
+export function environmentCards(item: ServiceOperationalSummary): HTMLElement {
   if (item.environments.length === 0) return h("p", { class: "muted-text", text: "No environment is attached to this service." });
   const grid = h("div", { class: "env-cards" });
-  for (const env of item.environments) grid.append(environmentCard(item, env, role));
+  for (const env of item.environments) grid.append(environmentCard(item, env));
   return grid;
 }
 
-function environmentCard(item: ServiceOperationalSummary, env: EnvironmentSummary, role: "admin" | "member"): HTMLElement {
+function environmentCard(item: ServiceOperationalSummary, env: EnvironmentSummary): HTMLElement {
+  // Destination configuration is offered by capability, not role: the server says whether this account may manage it.
+  const manageDestinations = item.capabilities?.manageTrustedDestinations === true;
   const run = env.latestReportedDeployment;
   const destination = env.destination
     ? h("span", null, h("strong", { text: env.destination.type }), h("span", { class: "muted-text", text: ` · revision ${env.destination.revision} · ${env.destination.enabled ? "enabled" : "disabled"}` }))
@@ -93,8 +95,8 @@ function environmentCard(item: ServiceOperationalSummary, env: EnvironmentSummar
     h("a", { attrs: { href: buildHash(["deployments"], { service_id: item.service.id, environment_id: env.id }) }, text: "All reports for this environment" }),
     run ? h("a", { attrs: { href: buildHash(["deployments", run.id]) }, text: "Latest report" }) : null,
     run?.releaseId ? h("a", { attrs: { href: releaseHash(item.service.id, run.releaseId) }, text: "Reported release" }) : null,
-    role === "admin" && env.destination ? h("a", { attrs: { href: buildHash(["destinations", env.destination.id]) }, text: "Destination settings" }) : null,
-    role === "admin" && !env.destination ? h("a", { attrs: { href: buildHash(["destinations", "new"], { service_id: item.service.id, environment_id: env.id }) }, text: "Register a destination" }) : null,
+    manageDestinations && env.destination ? h("a", { attrs: { href: buildHash(["destinations", env.destination.id]) }, text: "Destination settings" }) : null,
+    manageDestinations && !env.destination ? h("a", { attrs: { href: buildHash(["destinations", "new"], { service_id: item.service.id, environment_id: env.id }) }, text: "Register a destination" }) : null,
   );
   return h(
     "section",

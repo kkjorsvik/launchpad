@@ -35,7 +35,8 @@ the Keycloak image (`quay.io/keycloak/keycloak`), so it needs network access onc
 | `down` | Removes everything, including the state directory and the image it built, and checks nothing is left. |
 | `selftest` | Runs the whole process on a separate compose project and state directory, verifies the result and cleans up. |
 
-Settings: `LAUNCHPAD_DEMO_DIR` (state directory, default
+Settings: `LAUNCHPAD_DEMO_FILLER_SERVICES` (0 to 200, default 0) adds quiet sandbox
+services so the catalog has more than one page (`selftest` uses 30); `LAUNCHPAD_DEMO_DIR` (state directory, default
 `${XDG_STATE_HOME:-~/.local/state}/launchpad-demo`) and `LAUNCHPAD_DEMO_PROJECT`
 (compose project name, default `lp-demo`).
 
@@ -45,13 +46,19 @@ All of it comes from [`lib/plan.mjs`](lib/plan.mjs) and is created through
 Launchpad's documented API, as an administrator or as a machine identity. Nothing
 is written to the database directly.
 
-- **An organization** "Acme Platform (demo)", with an administrator (`avery`) and
-  a team member (`morgan`, a developer on the Storefront team). The member is
+- **An organization** "Acme Platform (demo)", with an administrator (`avery`), a
+  team developer (`morgan`) and a team viewer (`riley`), both on the Storefront team, so
+  the controls each account is offered can be compared. The member is
   invited and accepts through the real invitation flow.
 - **Three teams, three projects, three environments** (development, staging,
   production) and **six services**.
 - **Destinations**: Kubernetes workloads across three clusters (`dev-k8s`,
   `staging-k8s`, `prod-east-k8s`) and an S3 website.
+- **Source control**: a GitHub, a Forgejo and a Gitea provider connection (reserved
+  `example.test` hosts, `env:` references to variables that are deliberately **not** set,
+  nothing on any allowlist) and four repository links, routed through each kind and one
+  left on the original GitHub routing. Verifying a link therefore answers "not
+  configured", which shows what an operator still has to do.
 - **Seven diagnostic identities** left in known states (a missing release grant, a release grant added after the
   credential was issued, a revoked credential, a revoked reporting grant, separate release and report credentials, a
   second identity for a pair another already reports for, and a disabled identity), so the reporting diagnostics and

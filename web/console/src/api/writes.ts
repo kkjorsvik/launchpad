@@ -11,6 +11,7 @@ import {
   parseMachineGrant,
   parseMachineIdentity,
   parseProviderConnection,
+  parseRepositoryLink,
   parseService,
   type DestinationBinding,
   type DestinationSettings,
@@ -19,6 +20,7 @@ import {
   type MachineGrant,
   type MachineIdentity,
   type ProviderConnection,
+  type RepositoryLink,
   type ServiceSummary,
 } from "./contract";
 
@@ -179,4 +181,25 @@ export async function rotateMachineCredential(id: string, credentialId: string, 
 
 function withSignal<T extends { body?: unknown }>(options: T, signal?: AbortSignal): T & { signal?: AbortSignal } {
   return signal ? { ...options, signal } : options;
+}
+
+// ---- repository links ------------------------------------------------------------------------------------------------
+
+/** Links a repository URL and source path to a service. It checks the URL's form only; nothing is contacted until Verify. */
+export async function linkServiceRepository(serviceId: string, repositoryUrl: string, sourcePath: string, signal?: AbortSignal): Promise<RepositoryLink> {
+  return parseRepositoryLink(await request("POST", `/v1/services/${enc(serviceId)}/repositories`, withSignal({ body: { repository_url: repositoryUrl, source_path: sourcePath } }, signal)));
+}
+
+export async function unlinkServiceRepository(serviceId: string, linkId: string, signal?: AbortSignal): Promise<void> {
+  await request("DELETE", `/v1/services/${enc(serviceId)}/repositories/${enc(linkId)}`, withSignal({}, signal));
+}
+
+/** Asks the link's provider (through its connection) to confirm the repository and source directory. The result is recorded on the link. */
+export async function verifyServiceRepository(serviceId: string, linkId: string, signal?: AbortSignal): Promise<RepositoryLink> {
+  return parseRepositoryLink(await request("POST", `/v1/services/${enc(serviceId)}/repositories/${enc(linkId)}/verify`, withSignal({}, signal)));
+}
+
+/** Administrators: routes a link through a registered provider connection. There is no call that removes the assignment again. */
+export async function setRepositoryProviderConnection(serviceId: string, linkId: string, connectionId: string, signal?: AbortSignal): Promise<void> {
+  await request("PUT", `/v1/services/${enc(serviceId)}/repositories/${enc(linkId)}/provider-connection`, withSignal({ body: { provider_connection_id: connectionId } }, signal));
 }

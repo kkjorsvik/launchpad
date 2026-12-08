@@ -191,6 +191,8 @@ that need an administrator are not shown to members.
 | ![Disputed deployment](docs/images/console-deployment-disputed.png)<br>**A disputed deployment:** reports that disagree are shown as evidence, with markers for what was reported and what Launchpad derived. No verdict is chosen. | ![Event timeline](docs/images/console-deployment-timeline.png)<br>**Event timeline:** two clocks per event, reported and received. |
 | ![Registered destinations](docs/images/console-destinations.png)<br>**Destinations:** registered configuration, not an inspection of infrastructure. | ![Guided onboarding](docs/images/console-onboarding-complete.png)<br>**Guided onboarding:** each step reads Launchpad's records, so it can be resumed. |
 | ![Reporting diagnostics, complete configuration](docs/images/console-machine-diagnostics.png)<br>**Reporting diagnostics:** current configuration and past reports, kept apart, for one identity, service and environment. A complete configuration does not mean the pipeline is healthy. | ![Credential scope issue](docs/images/console-diagnostics-scope.png)<br>**A credential that lacks a grant added later:** Launchpad says why, and links to the existing pages. It changes nothing itself. |
+| ![Source repositories routed through GitHub and Forgejo](docs/images/console-repositories.png)<br>**Source repositories:** each link shows how it is routed and when it was verified. What a person can do comes from the server's per-service capabilities, not their role. | ![Registering a Forgejo connection](docs/images/console-provider-forgejo.png)<br>**Forgejo and Gitea connections:** a base URL and an `env:` token reference, never the token, with what the operator must set up. Registering does not test anything. |
+| ![Provider connections](docs/images/console-providers.png)<br>**Providers:** GitHub, Forgejo and Gitea connections, one per installation. A registered connection is not evidence that it works. | |
 | ![Collapsed navigation](docs/images/console-sidebar-collapsed.png)<br>**Collapsed navigation:** icons only, remembered between visits. | ![Dark theme](docs/images/console-deployment-detail-dark.png)<br>**Dark theme:** follows the operating system, with a manual toggle. |
 
 On a phone the sidebar is a drawer, and the deployment list becomes cards that keep every column:
@@ -280,10 +282,13 @@ The feature set for v0.1 is frozen. Next:
   sidebar, a compact deployment list and one shared way of marking what was
   reported, derived, registered or verified (increment 1); an operational
   Overview and service pages built on the dashboard and service summary APIs,
-  with team, project, environment and reporting filters (increment 2); and
+  with team, project, environment and reporting filters (increment 2);
   reporting diagnostics that show what is missing before onboarding is called
-  complete (increment 3). Still to come: moving the remaining administrator
-  pages off the older code. The [v0.2 UX backlog](docs/v0.2-ux-backlog.md) records what is
+  complete (increment 3); and a server-paged, filterable service catalog,
+  controls offered by what the server says each account may do, and Forgejo and
+  Gitea provider connections with their operator prerequisites explained
+  (increment 4). Still to come: moving the remaining administrator pages off the
+  older code. The [v0.2 UX backlog](docs/v0.2-ux-backlog.md) records what is
   proposed, what is done and which items need backend work.
 - **Later, not scheduled.** The architecture documents describe managed
   execution, policy enforcement, infrastructure discovery, identity federation

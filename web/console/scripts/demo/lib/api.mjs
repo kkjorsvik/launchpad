@@ -104,7 +104,7 @@ export function client(base, { session, bearer } = {}) {
   return {
     get: (route) => call("GET", route),
     post: (route, json, ok) => call("POST", route, json, ok),
-    put: (route, json) => call("PUT", route, json),
+    put: (route, json, ok) => call("PUT", route, json, ok),
     items: async (route) => {
       const body = await call("GET", route);
       return Array.isArray(body) ? body : body.items ?? [];

@@ -1,13 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { parseDashboardSummary, parseServiceSummaryPage } from "../src/api/contract";
-import { listAllServiceSummaries } from "../src/api/data";
+import { listServiceSummaryPage } from "../src/api/data";
 import { Directory } from "../src/api/directory";
 import { ContractError } from "../src/api/errors";
 import { parseEnvironmentMetadata, parseServices } from "../src/api/contract";
 import { parseHash } from "../src/lib/router";
 import { renderOverview } from "../src/pages/overview";
-import { defaultView, filterOptions, latestReported, matches, sortItems, viewFromQuery, queryFromView } from "../src/pages/services/catalog-model";
-import { barList, correlationSegments, dailyChart, outcomeSegments, parseRange, share } from "../src/ui/operational";
+import { defaultView, latestReported, queryFromView, serverQuery, splitSort, viewFromQuery } from "../src/pages/services/catalog-model";
+import { barList, correlationSegments, dailyChart, dayWindow, outcomeSegments, parseRange, share } from "../src/ui/operational";
 import { activityJson, correlationJson, dashboardJson, envSummaryJson, environments, outcomesJson, serviceSummaries, serviceSummaryJson, services, summaryPage } from "./fixtures";
 import { apiError, resetDom, settle, stubFetch } from "./helpers";
 
@@ -59,14 +59,18 @@ describe("operational overview", () => {
     expect(inProgress.querySelector(".metric-detail")!.textContent).toContain("1 stale");
   });
 
-  it("lists what needs attention with links limited to the window, and says when a filter does not exist yet", async () => {
+  it("lists what needs attention with links that reproduce the window exactly, and a real filter for unmatched", async () => {
     stubFetch({ [route]: () => dashboardJson() });
     open();
     await settle();
     const hrefs = [...root.querySelectorAll(".attention-link")].map((a) => a.getAttribute("href"));
-    expect(hrefs).toContain("#/deployments?state=failed&since=2026-12-01T10%3A00%3A00Z");
-    expect(hrefs.some((h) => h?.includes("stale=true"))).toBe(true);
-    expect(text()).toContain("cannot filter on this yet");
+    const window = "since=2026-12-01T10%3A00%3A00Z&until=2026-12-08T10%3A00%3A00Z";
+    expect(hrefs).toContain(`#/deployments?state=failed&${window}`);
+    expect(hrefs.some((h) => h?.includes("stale=true") && h.includes("until="))).toBe(true);
+    // The aggregate "did not match" uses not_matched, never the single literal category.
+    expect(hrefs).toContain(`#/deployments?release_match=not_matched&${window}`);
+    expect(hrefs.join(" ")).not.toContain("release_match=unmatched");
+    expect(text()).not.toContain("cannot filter");
     expect(hrefs).toContain("#/services?reporting=never");
   });
 
@@ -190,13 +194,34 @@ describe("summary contract", () => {
     expect(page.items[0]!.environments[1]!.destination).toBeNull();
   });
 
-  it("follows the cursor until it is empty and reports a read cut short as incomplete", async () => {
-    let n = 0;
-    stubFetch({ "GET /v1/service-summaries": () => summaryPage([serviceSummaryJson({ service: { id: `svc_${n}`, name: "S", slug: "s", owning_team_id: "t", project_id: null, revision: 1 } })], ++n < 3 ? `svc_${n - 1}` : null) });
-    expect(await listAllServiceSummaries("7d")).toMatchObject({ complete: true, items: { length: 3 } });
-    n = -1000;
-    const cut = await listAllServiceSummaries("7d", undefined, 2);
-    expect(cut).toMatchObject({ complete: false, items: { length: 2 } });
+  it("sends the server-side catalog query, keeps the cursor opaque, and reads the exact total", async () => {
+    const calls = stubFetch({ "GET /v1/service-summaries": () => summaryPage([serviceSummaryJson()], "v1.opaque-cursor", "7d", 87) });
+    const first = await listServiceSummaryPage({ range: "30d", search: "  web ", teamId: "team_a", projectId: "none", environmentId: "env_dev", reporting: "never", sort: "last_received_desc", limit: 25 });
+    expect(first.total).toBe(87);
+    expect(first.nextAfter).toBe("v1.opaque-cursor");
+    const params = Object.fromEntries(calls[0]!.url.searchParams);
+    expect(params).toEqual({ range: "30d", limit: "25", search: "web", team_id: "team_a", project_id: "none", environment_id: "env_dev", reporting: "never", sort: "last_received_desc" });
+    // The next page sends the cursor back untouched, whatever it contains.
+    await listServiceSummaryPage({ range: "30d", sort: "last_received_desc" }, first.nextAfter);
+    expect(calls[1]!.url.searchParams.get("after")).toBe("v1.opaque-cursor");
+  });
+
+  it("leaves out the default sort and empty filters, so a plain request stays the legacy one", async () => {
+    const calls = stubFetch({ "GET /v1/service-summaries": () => summaryPage([]) });
+    await listServiceSummaryPage({ range: "7d", sort: "id", search: "   " });
+    expect(Object.fromEntries(calls[0]!.url.searchParams)).toEqual({ range: "7d", limit: "25" });
+  });
+
+  it("treats a missing total as unknown, not as zero", async () => {
+    stubFetch({ "GET /v1/service-summaries": () => ({ ...summaryPage([serviceSummaryJson()]), total: undefined }) });
+    expect((await listServiceSummaryPage({ range: "7d" })).total).toBeNull();
+  });
+
+  it("reads the capability projection, and keeps 'no projection' distinct from 'nothing allowed'", () => {
+    const items = parseServiceSummaryPage(summaryPage([serviceSummaryJson(), serviceSummaryJson({ capabilities: undefined })])).items;
+    expect(items[0]!.capabilities).toEqual({ rename: true, associateEnvironment: true, manageRepositoryAssociations: true, manageRepositoryProviderConnection: true, registerRelease: true, manageTrustedDestinations: true });
+    expect(items[1]!.capabilities).toBeNull();
+    expect(() => parseServiceSummaryPage(summaryPage([serviceSummaryJson({ capabilities: { rename: "yes" } })]))).toThrow(ContractError);
   });
 });
 
@@ -228,50 +253,59 @@ describe("operational presentation", () => {
   });
 });
 
-describe("catalog filtering and sorting", () => {
-  const items = parseServiceSummaryPage(summaryPage([
-    ...serviceSummaries(),
-    serviceSummaryJson({ service: { id: "svc_zeta", name: "Zeta", slug: "zeta", owning_team_id: "team_b", project_id: "proj_b", revision: 1 }, last_received_at: "2026-12-08T11:00:00Z", observations: outcomesJson({ total: 3, failed: 2, succeeded: 1 }) }),
-  ])).items;
-
-  it("filters by team, project (including none), environment and reporting", () => {
-    const d = directory();
-    const ids = (patch: Partial<typeof defaultView>) => items.filter((i) => matches(i, { ...defaultView, ...patch }, d)).map((i) => i.service.id);
-    expect(ids({ team: "team_b" })).toEqual(["svc_zeta"]);
-    expect(ids({ project: "none" })).toEqual(["svc_web"]);
-    expect(ids({ project: "proj_a" })).toEqual(["svc_catalog"]);
-    expect(ids({ environment: "env_prod" })).toEqual(["svc_catalog", "svc_zeta"]);
-    expect(ids({ reporting: "never" })).toEqual(["svc_web"]);
-    expect(ids({ reporting: "reported" })).toEqual(["svc_catalog", "svc_zeta"]);
-    expect(ids({ team: "team_a", reporting: "reported" })).toEqual(["svc_catalog"]);
+describe("catalog query from the address", () => {
+  it("builds the server query: filters, sort and range, and nothing the server does not take", () => {
+    const view = viewFromQuery(new URLSearchParams("q=web&team=team_a&project=none&environment=env_dev&reporting=never&sort=failed_desc"));
+    expect(view).toMatchObject({ q: "web", team: "team_a", project: "none", environment: "env_dev", reporting: "never", sort: "failed", dir: "desc" });
+    expect(serverQuery(view, "30d")).toEqual({ range: "30d", sort: "failed_desc", search: "web", teamId: "team_a", projectId: "none", environmentId: "env_dev", reporting: "never" });
+    expect(serverQuery(defaultView, "7d")).toEqual({ range: "7d", sort: "name_asc" });
   });
 
-  it("sorts with never-reported services last in both directions, and by failures", () => {
-    const d = directory();
-    const order = (patch: Partial<typeof defaultView>) => sortItems(items, { ...defaultView, ...patch }, d).map((i) => i.service.id);
-    expect(order({ sort: "received", dir: "desc" })).toEqual(["svc_zeta", "svc_catalog", "svc_web"]);
-    expect(order({ sort: "received", dir: "asc" })).toEqual(["svc_catalog", "svc_zeta", "svc_web"]);
-    expect(order({ sort: "failed", dir: "desc" })[0]).toBe("svc_zeta");
-    expect(order({ sort: "name", dir: "desc" })).toEqual(["svc_zeta", "svc_web", "svc_catalog"]);
+  it("round-trips the view and omits the defaults", () => {
+    const view = viewFromQuery(new URLSearchParams("reporting=ever&sort=last_received_desc&range=24h"));
+    expect(queryFromView(view, "24h")).toEqual({ q: undefined, team: undefined, project: undefined, environment: undefined, reporting: "ever", sort: "last_received_desc", range: "24h" });
+    expect(queryFromView(defaultView, "7d")).toEqual({ q: undefined, team: undefined, project: undefined, environment: undefined, reporting: undefined, sort: undefined, range: undefined });
   });
 
-  it("offers only the teams, projects and environments that exist in the catalog read", () => {
-    const options = filterOptions(items, directory());
-    expect(options.teams.map((o) => o.value)).toEqual(["team_a", "team_b"]);
-    expect(options.projects.at(-1)).toEqual({ value: "none", label: "No project" });
-    expect(options.environments.map((o) => o.value).sort()).toEqual(["env_dev", "env_prod"]);
-  });
-
-  it("round-trips the view through the address and ignores unknown values", () => {
-    const view = viewFromQuery(new URLSearchParams("team=team_a&reporting=never&sort=failed&dir=asc&q=%20web "));
-    expect(view).toMatchObject({ team: "team_a", reporting: "never", sort: "failed", dir: "asc", q: "web" });
-    expect(queryFromView(view)).toMatchObject({ team: "team_a", reporting: "never", sort: "failed", dir: "asc", q: "web" });
-    expect(viewFromQuery(new URLSearchParams("sort=evil&reporting=x&dir=up"))).toMatchObject({ sort: "name", reporting: "all", dir: "asc" });
-    expect(viewFromQuery(new URLSearchParams("sort=received")).dir).toBe("desc");
+  it("understands the addresses the earlier console wrote, and ignores unknown values", () => {
+    expect(viewFromQuery(new URLSearchParams("reporting=reported&sort=received"))).toMatchObject({ reporting: "ever", sort: "last_received", dir: "desc" });
+    expect(viewFromQuery(new URLSearchParams("sort=team&dir=desc"))).toMatchObject({ sort: "owner", dir: "desc" });
+    expect(viewFromQuery(new URLSearchParams("sort=evil&reporting=x"))).toMatchObject({ sort: "name", dir: "asc", reporting: "all" });
+    expect(splitSort("owner_desc")).toEqual({ sort: "owner", dir: "desc" });
+    expect(splitSort("id")).toBeNull();
   });
 
   it("finds the latest reported deployment across environments by first receipt", () => {
     const item = parseServiceSummaryPage(summaryPage([serviceSummaryJson({ environments: [envSummaryJson({ latest_reported_deployment: activityJson({ id: "a", first_received_at: "2026-12-08T09:00:00Z" }) }), envSummaryJson({ id: "env_prod", name: "Production", latest_reported_deployment: activityJson({ id: "b", first_received_at: "2026-12-08T10:00:00Z" }) })] })])).items[0]!;
     expect(latestReported(item)!.id).toBe("b");
+  });
+});
+
+describe("dashboard drill-down boundaries", () => {
+  const window = { since: "2026-12-01T10:00:00Z", asOf: "2026-12-08T10:00:00Z" };
+
+  it("clamps the first and last UTC days to the window, and leaves whole days whole", () => {
+    expect(dayWindow("2026-12-01", window)).toEqual({ since: "2026-12-01T10:00:00Z", until: "2026-12-02T00:00:00Z" });
+    expect(dayWindow("2026-12-04", window)).toEqual({ since: "2026-12-04T00:00:00Z", until: "2026-12-05T00:00:00Z" });
+    expect(dayWindow("2026-12-08", window)).toEqual({ since: "2026-12-08T00:00:00Z", until: "2026-12-08T10:00:00Z" });
+  });
+
+  it("links each non-empty day in the table to that day's reports, and leaves empty days plain", async () => {
+    stubFetch({ [route]: () => dashboardJson() });
+    open();
+    await settle();
+    const rows = [...root.querySelectorAll(".chart-table tbody tr")];
+    const links = rows.map((r) => r.querySelector("a")?.getAttribute("href") ?? null);
+    expect(links[0]).toBeNull(); // 2026-12-01 had no reports
+    expect(links[2]).toBe("#/deployments?since=2026-12-08T00%3A00%3A00Z&until=2026-12-08T10%3A00%3A00Z");
+  });
+
+  it("links destination types to the reported-type filter inside the window", async () => {
+    stubFetch({ [route]: () => dashboardJson() });
+    open();
+    await settle();
+    const href = root.querySelector('[aria-label="Reports by destination type"] a')!.getAttribute("href")!;
+    expect(href).toContain("destination_type=kubernetes");
+    expect(href).toContain("until=2026-12-08T10%3A00%3A00Z");
   });
 });

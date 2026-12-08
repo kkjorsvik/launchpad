@@ -11,6 +11,8 @@ import { disableProviderConnection } from "../../api/writes";
 import { emptyBlock, errorBlock, loadingBlock } from "../../ui/states";
 import { isAbort } from "../services/shared";
 import { destinationHash, pageIntro, registeredBanner, statePill, type PlatformContext } from "../platform/shared";
+import { isSelfHosted, providerLabel } from "../../lib/scm";
+import { operatorChecklist } from "./operator";
 
 /**
  * Provider connection inventory (administrators). Shows what is registered and
@@ -32,7 +34,7 @@ export function renderProviderList(root: HTMLElement, context: PlatformContext):
       const bindings = loaded?.items ?? null;
       const partial = loaded !== null && !loaded.complete;
       if (disposed) return;
-      mount(root, flashBanner(), pageIntro("External providers an administrator has registered with Launchpad, such as the source-control provider used to verify release commits."), registeredBanner("provider"), h("p", { class: "page-actions" }, h("a", { class: "button button-primary", attrs: { href: "#/providers/new" }, text: "Register a provider connection" })), connections.length === 0 ? empty() : list(connections, bindings, context, partial));
+      mount(root, flashBanner(), pageIntro("Source-control providers an administrator has registered with Launchpad, used to verify release commits and linked repositories. GitHub, Forgejo and Gitea are supported; register one connection per installation."), registeredBanner("provider"), h("p", { class: "page-actions" }, h("a", { class: "button button-primary", attrs: { href: "#/providers/new" }, text: "Register a provider connection" })), connections.length === 0 ? empty() : list(connections, bindings, context, partial));
     } catch (error) {
       if (disposed || isAbort(error)) return;
       mount(root, errorBlock(error, () => void load()));
@@ -47,11 +49,11 @@ export function renderProviderList(root: HTMLElement, context: PlatformContext):
 }
 
 function empty(): HTMLElement {
-  return emptyBlock("No provider connections are registered", "Without one, features that need a provider (for example verifying source commits at release registration) are not available.");
+  return emptyBlock("No provider connections are registered", "Without one, features that need a provider (for example verifying linked repositories and release commits) are not available. A connection is also useless until the operator sets up its credential.");
 }
 
 function list(connections: ProviderConnection[], bindings: DestinationBinding[] | null, context: PlatformContext, partial: boolean): HTMLElement {
-  return h("ul", { class: "provider-list plain-list" }, ...[...connections].sort((a, b) => a.name.localeCompare(b.name)).map((connection) => h("li", null, card(connection, bindings, context, partial))));
+  return h("ul", { class: "provider-list plain-list" }, ...[...connections].sort((a, b) => a.providerType.localeCompare(b.providerType) || a.name.localeCompare(b.name)).map((connection) => h("li", null, card(connection, bindings, context, partial))));
 }
 
 function configurationStatus(connection: ProviderConnection): HTMLElement {
@@ -62,6 +64,7 @@ function configurationStatus(connection: ProviderConnection): HTMLElement {
     h("li", { text: connection.enabled ? "Enabled: Launchpad may use it for the capabilities below." : "Disabled: kept for reference and not used." }),
     h("li", { text: slots === 0 ? "No credential references are registered." : `${slots} credential reference${slots === 1 ? "" : "s"} registered. Launchpad has not read or tested ${slots === 1 ? "it" : "them"} here.` }),
     h("li", { text: "Settings passed validation when they were saved. That is a check of form, not of connectivity or permissions." }),
+    isSelfHosted(connection.providerType) ? h("li", { text: "Whether the operator set the token, pinned this base URL in the credential allowlist and trusted its certificate authority is not visible here. A repository link routed through this connection shows the result when it is verified." }) : null,
   );
 }
 
@@ -76,7 +79,7 @@ function card(connection: ProviderConnection, bindings: DestinationBinding[] | n
       "dl",
       { class: "facts" },
       h("dt", { text: "Provider type" }),
-      h("dd", null, h("code", { text: connection.providerType })),
+      h("dd", null, providerLabel(connection.providerType), " ", h("code", { text: connection.providerType })),
       h("dt", { text: "Connection ID" }),
       h("dd", null, identifier(connection.id)),
       h("dt", { text: "Configuration status" }),
@@ -92,6 +95,7 @@ function card(connection: ProviderConnection, bindings: DestinationBinding[] | n
       h("dt", { text: "Last changed" }),
       h("dd", null, time(connection.updatedAt, { relative: true }), h("span", { class: "muted-text", text: ` by ${connection.updatedBy || "unknown"}` })),
     ),
+    isSelfHosted(connection.providerType) ? operatorChecklist({ providerType: connection.providerType, baseUrl: connection.configuration.base_url ?? "", connectionId: connection.id, organizationId: connection.organizationId }) : null,
     actions(connection, used, context),
   );
 }

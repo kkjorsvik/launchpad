@@ -49,3 +49,12 @@ export function replaceHash(hash: string): void {
   if (window.location.hash === hash) return;
   window.history.replaceState(null, "", `${window.location.pathname}${window.location.search}${hash}`);
 }
+
+/**
+ * Adds a history entry for a change made in place (a filter, a sort), without a route change. Back and Forward then
+ * move between those states: the router's hashchange handler re-reads the address and draws the page from it.
+ */
+export function pushHash(hash: string): void {
+  if (window.location.hash === hash) return;
+  window.history.pushState(null, "", `${window.location.pathname}${window.location.search}${hash}`);
+}

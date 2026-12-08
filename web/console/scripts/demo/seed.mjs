@@ -44,7 +44,16 @@ for (const s of plan.services) {
     slug: s.slug, name: s.name, owning_team_id: teamIds[s.team], project_id: projectIds[s.project], environment_ids: s.envs.map((e) => environmentIds[e]),
   });
 }
-log(`catalog: ${plan.teams.length} teams, ${plan.projects.length} projects, ${plan.environments.length} environments, ${plan.services.length} services`);
+const filler = plan.fillerServices(process.env.LAUNCHPAD_DEMO_FILLER_SERVICES);
+for (const f of filler) await created("/v1/services", { slug: f.slug, name: f.name, owning_team_id: teamIds[f.team], environment_ids: f.envs.map((e) => environmentIds[e]) });
+log(`catalog: ${plan.teams.length} teams, ${plan.projects.length} projects, ${plan.environments.length} environments, ${plan.services.length} services${filler.length ? ` and ${filler.length} filler services (to page the catalog)` : ""}`);
+
+// ---- source-control provider connections and repository links ---------------------------------------------------------------
+const connectionIds = {};
+for (const c of plan.providerConnections) {
+  connectionIds[c.key] = await created("/v1/provider-connections", { name: c.name, provider_type: c.type, enabled: true, configuration: c.configuration, credential_references: c.references });
+}
+log(`source control: ${plan.providerConnections.length} provider connections (GitHub, Forgejo, Gitea; their tokens are deliberately not configured)`);
 
 // ---- trusted destinations ------------------------------------------------------------------------------------------
 const bindings = {};
@@ -118,17 +127,30 @@ for (const [index, obs] of plan.observations.entries()) {
 }
 log(`observations: ${plan.observations.length} reported (${Object.entries(outcomes).map(([k, v]) => `${v} ${k}`).join(", ")})`);
 
+// ---- repository links, after the releases: once a service has a linked repository, a release must name it as a source ------------------
+let linked = 0;
+for (const l of plan.repositoryLinks) {
+  const link = await admin.post(`/v1/services/${serviceIds[l.service]}/repositories`, { repository_url: l.url, source_path: l.path });
+  if (l.via) await admin.put(`/v1/services/${serviceIds[l.service]}/repositories/${link.id}/provider-connection`, { provider_connection_id: connectionIds[l.via] }, [204]);
+  linked += 1;
+}
+log(`source control: ${linked} repository links, routed through GitHub (original), Forgejo and Gitea connections`);
+
 // ---- a team member, invited and accepted through the real invitation flow ----------------------------------------------------
-const member = plan.users.find((u) => u.role === "member");
-const memberPassword = randomBytes(12).toString("hex");
-await ensureKeycloakUser(state, member, memberPassword);
-const invitation = await admin.post("/v1/invitations", { email: member.email, organization_role: "member", team_id: teamIds[member.team], team_role: member.teamRole });
-const memberSession = await signIn({ ...state, passwords: { ...state.passwords, [member.username]: memberPassword } }, member.username);
-await client(state.base, { session: memberSession }).post("/v1/invitations/accept", { token: invitation.acceptance_token });
-state.write("passwords.json", { ...state.passwords, [member.username]: memberPassword });
-log(`people: 2 (an administrator and ${member.name}, a member of the ${member.team} team)`);
+const people = plan.users.filter((u) => u.role === "member");
+const passwords = { ...state.passwords };
+for (const member of people) {
+  const memberPassword = randomBytes(12).toString("hex");
+  await ensureKeycloakUser(state, member, memberPassword);
+  const invitation = await admin.post("/v1/invitations", { email: member.email, organization_role: "member", team_id: teamIds[member.team], team_role: member.teamRole });
+  const memberSession = await signIn({ ...state, passwords: { ...passwords, [member.username]: memberPassword } }, member.username);
+  await client(state.base, { session: memberSession }).post("/v1/invitations/accept", { token: invitation.acceptance_token });
+  passwords[member.username] = memberPassword;
+  state.write("passwords.json", passwords);
+}
+log(`people: ${1 + people.length} (an administrator, ${people.map((m) => `${m.name}, a ${m.teamRole} of the ${m.team} team`).join(" and ")})`);
 
 // ---- what later steps need ------------------------------------------------------------------------------------------------------
-state.write("seed-ids.json", { ids, machineIds, scenarioMachines, teamIds, projectIds, seededAt: now.toISOString() });
+state.write("seed-ids.json", { ids, machineIds, scenarioMachines, connectionIds, teamIds, projectIds, seededAt: now.toISOString() });
 state.write("machine-secrets.json", secrets);
 log("seeded. Throwaway reporting credentials are kept (mode 0600) in the state directory and are never printed.");

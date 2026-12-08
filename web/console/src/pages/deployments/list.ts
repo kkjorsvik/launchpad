@@ -191,7 +191,10 @@ function filterForm(context: ListContext, filters: ObservationFilters): HTMLForm
     kind: select("Kind", "kind", [["", "Deploy or rollback"], ["deploy", "Deploy"], ["rollback", "Rollback"]], filters.kind),
     stale: select("Staleness", "stale", [["", "Any"], ["true", "Stale only"], ["false", "Not stale"]], filters.stale),
     source_system: textField("Reporting system", "source_system", filters.source_system, "e.g. github-actions"),
+    release_match: select("Release correlation (as recorded)", "release_match", [["", "Any"], ["matched", "Matched a registered release"], ["not_matched", "Not matched (any reason)"], ["artifacts_only", "Artifacts only"], ["reference_only", "Release ID only"], ["ambiguous", "Ambiguous"], ["unmatched", "Unmatched"]], filters.release_match, "How the report compared with registered releases when it arrived. Not the current state."),
+    destination_type: select("Reported destination type", "destination_type", [["", "Any"], ["kubernetes", "Kubernetes"], ["aws-ecs", "AWS ECS"], ["aws-s3", "AWS S3"]], filters.destination_type, "What the report said, not the registered destination."),
     since: dateField("Received since", "since", filters.since),
+    until: dateField("Received before", "until", filters.until, "The instant itself is excluded."),
   };
 
   const form = h(
@@ -207,7 +210,10 @@ function filterForm(context: ListContext, filters: ObservationFilters): HTMLForm
     const next: ObservationFilters = filters.release_id ? { release_id: filters.release_id } : {};
     for (const [key, field] of Object.entries(fields)) {
       const raw = field.control.value.trim();
-      const value = key === "since" ? localInputToUtc(raw) : raw;
+      // A time the person did not touch keeps its exact value: the form shows minutes, a dashboard window has seconds.
+      const original = key === "since" || key === "until" ? filters[key] : undefined;
+      const untouched = original !== undefined && raw === utcToLocalInput(original);
+      const value = untouched ? original : key === "since" || key === "until" ? localInputToUtc(raw) : raw;
       if (value) (next as Record<string, string>)[key] = value;
     }
     context.navigate(buildHash(["deployments"], queryFromFilters(next)));
@@ -255,9 +261,9 @@ function textField(label: string, name: string, current: string | undefined, pla
   return { wrapper: h("div", { class: "field" }, h("label", { text: label, attrs: { for: id } }), control), control };
 }
 
-function dateField(label: string, name: string, current: string | undefined): Field {
+function dateField(label: string, name: string, current: string | undefined, hint?: string): Field {
   const id = fieldId(name);
   const control = h("input", { attrs: { id, name, type: "datetime-local" } });
   control.value = utcToLocalInput(current);
-  return { wrapper: h("div", { class: "field" }, h("label", { text: label, attrs: { for: id } }), control), control };
+  return { wrapper: h("div", { class: "field" }, h("label", { text: label, attrs: { for: id } }), control, hint ? h("small", { class: "field-hint", text: hint }) : null), control };
 }

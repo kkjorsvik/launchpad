@@ -3,21 +3,22 @@ import { parseEnvironmentMetadata, parseProjects, parseServices, parseTeams } fr
 import { Directory } from "../src/api/directory";
 import { parseHash } from "../src/lib/router";
 import { renderServices, type ServicesContext } from "../src/pages/services";
-import { environments, ociArtifactJson, page, projects, releaseJson, runJson, serviceSummaries, serviceSummaryJson, services, staticArtifactJson, summaryPage, teams } from "./fixtures";
+import { adminCapabilities, developerCapabilities, envSummaryJson, environments, ociArtifactJson, outcomesJson, page, projects, releaseJson, runJson, serviceSummaries, serviceSummaryJson, services, staticArtifactJson, summaryPage, teams, viewerCapabilities } from "./fixtures";
 import { apiError, resetDom, settle, stubFetch, type Recorded } from "./helpers";
 
 let root: HTMLElement;
 let navigate: ReturnType<typeof vi.fn<(hash: string) => void>>;
 let dispose: () => void = () => undefined;
 
+type Rec = Record<string, any>;
 const openAdminPanel = vi.fn<(panel: "releases" | "repositories", service: { id: string; name: string }) => void>();
 
 function context(role: "admin" | "member" = "admin", memberTeams = true): ServicesContext {
   const directory =
     role === "admin"
-      ? new Directory(parseServices(services), parseEnvironmentMetadata(environments), { teams: parseTeams(teams), projects: parseProjects(projects) })
-      : new Directory(parseServices(services), null, { teams: memberTeams ? parseTeams(teams) : [], projects: null });
-  return { directory, role, navigate, refreshDirectory: async () => undefined, ...(role === "admin" ? { openAdminPanel } : {}) };
+      ? new Directory(parseServices(services), parseEnvironmentMetadata(environments), { teams: parseTeams([...teams, { id: "team_b", slug: "data", name: "Data" }]), projects: parseProjects(projects) })
+      : new Directory(parseServices(services), null, { teams: memberTeams ? parseTeams([...teams, { id: "team_b", slug: "data", name: "Data" }]) : [], projects: null });
+  return { directory, role, navigate, refreshDirectory: async () => undefined, openAdminPanel };
 }
 
 function open(hash: string, role: "admin" | "member" = "admin", memberTeams = true): void {
@@ -46,15 +47,69 @@ afterEach(() => {
   resetDom();
 });
 
+/**
+ * A fake of GET /v1/service-summaries that behaves like the server: it filters, orders, pages and counts, returns an opaque
+ * cursor bound to the query that made it, and answers 400 invalid_query when a cursor is used with a different query.
+ */
+function catalogServer(all: Record<string, any>[]) {
+  const seen: URL[] = [];
+  const handler = (request: Recorded) => {
+    const q = request.url.searchParams;
+    seen.push(request.url);
+    const sort = q.get("sort") ?? "id";
+    const search = (q.get("search") ?? "").toLowerCase();
+    let rows = all.filter((item) => {
+      const svc = item.service;
+      if (search && !`${svc.name} ${svc.slug}`.toLowerCase().includes(search)) return false;
+      if (q.get("team_id") && svc.owning_team_id !== q.get("team_id")) return false;
+      if (q.get("project_id") === "none" ? svc.project_id !== null : q.get("project_id") && svc.project_id !== q.get("project_id")) return false;
+      if (q.get("environment_id") && !item.environments.some((e: Rec) => e.id === q.get("environment_id"))) return false;
+      if (q.get("reporting") === "never" && !item.never_reported) return false;
+      if (q.get("reporting") === "ever" && item.never_reported) return false;
+      return true;
+    });
+    const [key, dir] = sort === "id" ? ["id", "asc"] : (sort.match(/^(.*)_(asc|desc)$/)!.slice(1) as [string, string]);
+    const by = (item: Rec): string | number => (key === "name" ? item.service.name.toLowerCase() : key === "owner" ? item.service.owning_team_id : key === "failed" ? item.observations.failed : key === "last_received" ? (item.last_received_at ?? "") : item.service.id);
+    rows = [...rows].sort((a, b) => (by(a) < by(b) ? -1 : by(a) > by(b) ? 1 : a.service.id.localeCompare(b.service.id)) * (dir === "desc" ? -1 : 1));
+    const fingerprint = JSON.stringify([...q.entries()].filter(([name]) => !["after", "limit"].includes(name)).sort());
+    let start = 0;
+    const after = q.get("after");
+    if (after) {
+      const decoded = (() => { try { return JSON.parse(atob(after)); } catch { return null; } })();
+      if (!decoded || decoded.fingerprint !== fingerprint) return apiError(400, "invalid_query");
+      start = decoded.offset;
+    }
+    const limit = Number(q.get("limit") ?? 25);
+    const items = rows.slice(start, start + limit);
+    const next = start + limit < rows.length ? btoa(JSON.stringify({ fingerprint, offset: start + limit })) : null;
+    return summaryPage(items, next, q.get("range") ?? "7d", rows.length);
+  };
+  return { handler, seen };
+}
+
+const generated = (n: number): Record<string, any>[] =>
+  Array.from({ length: n }, (_, i) => {
+    const id = String(i + 1).padStart(2, "0");
+    return serviceSummaryJson({
+      service: { id: `svc_${id}`, name: `Service ${id}`, slug: `service-${id}`, owning_team_id: i % 3 === 0 ? "team_b" : "team_a", project_id: i % 4 === 0 ? null : "proj_a", revision: 1 },
+      environments: [envSummaryJson({ id: i % 2 === 0 ? "env_dev" : "env_prod", name: i % 2 === 0 ? "Development" : "Production", latest_reported_deployment: null })],
+      never_reported: i % 5 === 0,
+      last_received_at: i % 5 === 0 ? null : `2026-12-0${(i % 7) + 1}T10:00:00Z`,
+      observations: outcomesJson({ total: i % 5, failed: i % 5 === 3 ? 2 : 0 }),
+    });
+  });
+
 describe("service catalog list", () => {
   const route = "GET /v1/service-summaries";
   const summaries = { [route]: () => summaryPage(serviceSummaries()) };
   const rows = () => [...root.querySelectorAll("tbody tr.service-row")].map((row) => row.getAttribute("data-service-id"));
+  const countText = () => root.querySelector(".list-count")!.textContent;
   const change = (id: string, value: string) => {
     const control = root.querySelector<HTMLSelectElement>(`#${id}`)!;
     control.value = value;
     control.dispatchEvent(new Event("change"));
   };
+  const showMore = () => [...root.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === "Show more services");
 
   it("lists services with ownership, environments, the latest release and the latest reported deployment", async () => {
     const calls = stubFetch(summaries);
@@ -67,14 +122,14 @@ describe("service catalog list", () => {
     expect(first.textContent).toContain("Storefront");
     expect(first.textContent).toContain("Development");
     expect(first.textContent).toContain("kubernetes");
-    expect(first.textContent).toContain("rel_new");
     expect(first.querySelector('a[href="#/services/svc_catalog/releases/rel_new"]')).not.toBeNull();
     expect(first.textContent).toContain("Reported outcome: Succeeded");
     expect(first.querySelector('a[href="#/deployments/obs_example"]')).not.toBeNull();
-    expect(first.textContent).toContain("1 report");
-    expect(calls[0]!.url.searchParams.get("range")).toBe("7d");
-    expect(calls[0]!.url.searchParams.get("limit")).toBe("100");
-    expect(text()).toContain("2 services");
+    // One bounded page, sorted by the server, never the whole catalog.
+    const params = Object.fromEntries(calls[0]!.url.searchParams);
+    expect(params).toEqual({ range: "7d", limit: "25", sort: "name_asc" });
+    expect(calls).toHaveLength(1);
+    expect(countText()).toBe("2 services");
   });
 
   it("marks a service that has never reported, with no invented outcome", async () => {
@@ -87,83 +142,194 @@ describe("service catalog list", () => {
     expect(web.querySelector(".state-pill")).toBeNull();
   });
 
-  it("reads every page before it filters, so a filtered list is complete", async () => {
-    const second = serviceSummaryJson({ service: { id: "svc_zeta", name: "Zeta", slug: "zeta", owning_team_id: "team_b", project_id: null, revision: 1 } });
-    const calls = stubFetch({ [route]: (request) => (request.url.searchParams.get("after") === "svc_web" ? summaryPage([second]) : summaryPage(serviceSummaries(), "svc_web")) });
+  it("pages with the server's cursor, shows the exact total, and has no page limit of its own", async () => {
+    const server = catalogServer(generated(120));
+    stubFetch({ [route]: server.handler });
     open("#/services");
     await settle();
-    expect(calls.map((c) => c.url.searchParams.get("after"))).toEqual([null, "svc_web"]);
-    expect(rows()).toEqual(["svc_catalog", "svc_web", "svc_zeta"]); // by name, across both pages
-    // A team that exists only on the second page is offered, and filtering by it finds the service there.
-    const teamOptions = [...root.querySelectorAll("#services-filter-team option")].map((o) => (o as HTMLOptionElement).value);
-    expect(teamOptions).toContain("team_b");
+    expect(rows()).toHaveLength(25);
+    expect(countText()).toBe("Showing 25 of 120 services");
+    // Follow the cursor to the end: five pages, 120 rows, and nothing stops it at an arbitrary count.
+    for (let page = 2; page <= 5; page += 1) {
+      showMore()!.click();
+      await settle();
+      expect(rows()).toHaveLength(Math.min(120, page * 25));
+    }
+    expect(rows()).toHaveLength(120);
+    expect(countText()).toBe("120 services");
+    expect(showMore()).toBeUndefined();
+    // Each later request carried the previous page's cursor, untouched.
+    const cursors = server.seen.map((u) => u.searchParams.get("after"));
+    expect(cursors[0]).toBeNull();
+    expect(cursors.slice(1).every((c) => c !== null)).toBe(true);
+    expect(new Set(rows()).size).toBe(120);
+  });
+
+  it("sends each filter to the server, starts again from the first page, and keeps the choices in the address", async () => {
+    const server = catalogServer(generated(60));
+    stubFetch({ [route]: server.handler });
+    open("#/services");
+    await settle();
+    showMore()!.click();
+    await settle();
+    expect(rows()).toHaveLength(50);
     change("services-filter-team", "team_b");
-    expect(rows()).toEqual(["svc_zeta"]);
-    expect(root.querySelector(".list-count")!.textContent).toBe("1 of 3 services");
-  });
-
-  it("says plainly when the catalog could not be read in full", async () => {
-    const calls = stubFetch({ [route]: () => summaryPage(serviceSummaries(), `cursor_${calls.length}`) });
-    open("#/services");
-    await settle(40);
-    expect(calls.length).toBe(50);
-    expect(text()).toContain("could be loaded");
-    expect(root.querySelector(".list-count")!.textContent).toContain("loaded");
-  });
-
-  it("filters by team, project, environment and reporting, and keeps the choices in the address", async () => {
-    stubFetch(summaries);
-    open("#/services");
     await settle();
+    const last = () => server.seen.at(-1)!.searchParams;
+    expect(last().get("team_id")).toBe("team_b");
+    expect(last().get("after")).toBeNull();
+    expect(rows().length).toBe(20);
+    expect(countText()).toBe("20 matching services");
+    expect(window.location.hash).toBe("#/services?team=team_b");
     change("services-filter-project", "none");
-    expect(rows()).toEqual(["svc_web"]);
-    expect(window.location.hash).toBe("#/services?project=none");
-    change("services-filter-project", "");
-    change("services-filter-environment", "env_prod");
-    expect(rows()).toEqual(["svc_catalog"]);
-    change("services-filter-environment", "");
-    change("services-filter-reporting", "never");
-    expect(rows()).toEqual(["svc_web"]);
-    expect(window.location.hash).toBe("#/services?reporting=never");
-    root.querySelector<HTMLButtonElement>(".catalog-toolbar button")!.click();
-    expect(rows()).toEqual(["svc_catalog", "svc_web"]);
-    expect(window.location.hash).toBe("#/services");
-  });
-
-  it("opens with filters from the address", async () => {
-    stubFetch(summaries);
-    open("#/services?reporting=never&range=30d");
     await settle();
-    expect(rows()).toEqual(["svc_web"]);
-    expect(root.querySelector<HTMLSelectElement>("#services-filter-reporting")!.value).toBe("never");
-    expect(root.querySelector('.range-tab[aria-current="true"]')!.textContent).toBe("Last 30 days");
+    expect(last().get("project_id")).toBe("none");
+    expect(last().get("team_id")).toBe("team_b");
+    expect(window.location.hash).toBe("#/services?team=team_b&project=none");
+    change("services-filter-environment", "env_dev");
+    change("services-filter-reporting", "never");
+    await settle();
+    expect(last().get("environment_id")).toBe("env_dev");
+    expect(last().get("reporting")).toBe("never");
+    expect(rows().every((id) => Number(id!.slice(4)) % 5 === 1)).toBe(true);
+    root.querySelector<HTMLButtonElement>(".catalog-toolbar .button-secondary")!.click();
+    await settle();
+    expect(last().has("team_id")).toBe(false);
+    expect(window.location.hash).toBe("#/services");
+    expect(countText()).toBe("Showing 25 of 60 services");
   });
 
-  it("sorts by the last received report with never-reported services last, and toggles direction", async () => {
-    stubFetch(summaries);
+  it("resets the cursor whenever the sort or range changes, so an old cursor is never sent with a new query", async () => {
+    const server = catalogServer(generated(60));
+    stubFetch({ [route]: server.handler });
     open("#/services");
     await settle();
-    const sortByReceived = [...root.querySelectorAll<HTMLButtonElement>(".sort-button")].find((b) => b.textContent === "Latest report")!;
-    sortByReceived.click();
-    expect(rows()).toEqual(["svc_catalog", "svc_web"]);
-    expect(window.location.hash).toContain("sort=received");
-    sortByReceived.click();
-    expect(rows()).toEqual(["svc_catalog", "svc_web"]); // a missing value is last in either direction
-    expect(sortByReceived.closest("th")!.getAttribute("aria-sort")).toBe("ascending");
+    showMore()!.click();
+    await settle();
+    const sortButton = [...root.querySelectorAll<HTMLButtonElement>(".sort-button")].find((b) => b.textContent === "Reports in the range")!;
+    sortButton.click();
+    await settle();
+    let params = server.seen.at(-1)!.searchParams;
+    expect(params.get("sort")).toBe("failed_desc");
+    expect(params.get("after")).toBeNull();
+    expect(rows()).toHaveLength(25);
+    expect(window.location.hash).toBe("#/services?sort=failed_desc");
+    sortButton.click();
+    await settle();
+    expect(server.seen.at(-1)!.searchParams.get("sort")).toBe("failed_asc");
+    showMore()!.click();
+    await settle();
+    [...root.querySelectorAll<HTMLAnchorElement>(".range-tab")].find((a) => a.textContent === "Last 30 days")!.click();
+    await settle();
+    params = server.seen.at(-1)!.searchParams;
+    expect(params.get("range")).toBe("30d");
+    expect(params.get("after")).toBeNull();
+    expect(window.location.hash).toBe("#/services?sort=failed_asc&range=30d");
+    expect(root.querySelector('.range-tab[aria-current="true"]')).not.toBeNull();
   });
 
-  it("finds a service by its search text and says how many matched", async () => {
-    stubFetch(summaries);
+  it("opens with the filters, sort and range from the address, including addresses the earlier console wrote", async () => {
+    const server = catalogServer(generated(30));
+    stubFetch({ [route]: server.handler });
+    open("#/services?team=team_a&reporting=reported&sort=received&range=24h");
+    await settle();
+    const params = server.seen[0]!.searchParams;
+    expect(Object.fromEntries(params)).toEqual({ range: "24h", limit: "25", sort: "last_received_desc", team_id: "team_a", reporting: "ever" });
+    expect(root.querySelector<HTMLSelectElement>("#services-filter-team")!.value).toBe("team_a");
+    expect(root.querySelector<HTMLSelectElement>("#services-filter-reporting")!.value).toBe("ever");
+    expect(root.querySelector('.sort-button[aria-pressed="true"]')!.textContent).toBe("Latest report");
+    expect(root.querySelector('.sort-button[aria-pressed="true"]')!.closest("th")!.getAttribute("aria-sort")).toBe("descending");
+  });
+
+  it("keeps a filter value from the address visible, even if it is not among the options the console knows", async () => {
+    stubFetch({ [route]: () => summaryPage([]) });
+    open("#/services?team=team_unknown");
+    await settle();
+    const select = root.querySelector<HTMLSelectElement>("#services-filter-team")!;
+    expect(select.value).toBe("team_unknown");
+    expect(select.selectedOptions[0]!.textContent).toContain("from the address");
+    // An unknown filter returns an empty page from the server, which is not an empty catalog.
+    expect(text()).toContain("No services match these filters.");
+    expect(text()).not.toContain("No services are registered yet");
+  });
+
+  it("searches after typing stops, replacing one address entry, and Enter searches at once", async () => {
+    const server = catalogServer(generated(40));
+    stubFetch({ [route]: server.handler });
     open("#/services");
     await settle();
     const input = root.querySelector<HTMLInputElement>("#services-page-search")!;
-    input.value = "web";
+    const before = server.seen.length;
+    input.value = "service 0";
     input.dispatchEvent(new Event("input"));
-    expect(rows()).toEqual(["svc_web"]);
-    expect(root.querySelector(".list-count")!.textContent).toBe("1 of 2 services");
-    input.value = "zzz";
+    input.value = "service 07";
     input.dispatchEvent(new Event("input"));
-    expect(text()).toContain("No services match these filters.");
+    expect(server.seen.length).toBe(before);
+    await new Promise((resolve) => setTimeout(resolve, 350));
+    await settle();
+    expect(server.seen.length).toBe(before + 1);
+    expect(server.seen.at(-1)!.searchParams.get("search")).toBe("service 07");
+    expect(rows()).toEqual(["svc_07"]);
+    expect(countText()).toBe("1 matching service");
+    expect(window.location.hash).toBe("#/services?q=service+07");
+    input.value = "  ";
+    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
+    await settle();
+    expect(server.seen.at(-1)!.searchParams.has("search")).toBe(false);
+  });
+
+  it("ignores a slow answer to an old query, so a stale page never replaces the current one", async () => {
+    const release: Array<() => void> = [];
+    const server = catalogServer(generated(10));
+    stubFetch({
+      [route]: (request) =>
+        request.url.searchParams.get("team_id")
+          ? new Promise((resolve) => release.push(() => resolve(server.handler(request))))
+          : server.handler(request),
+    });
+    open("#/services");
+    await settle();
+    change("services-filter-team", "team_b"); // slow
+    change("services-filter-team", ""); // newer query, answered at once
+    await settle();
+    const current = rows();
+    release.forEach((r) => r());
+    await settle();
+    expect(rows()).toEqual(current);
+    expect(rows()).toHaveLength(10);
+  });
+
+  it("keeps what was loaded when the next page fails, and retries just that page", async () => {
+    const server = catalogServer(generated(60));
+    let fail = true;
+    stubFetch({ [route]: (request) => (request.url.searchParams.get("after") && fail ? apiError(500, "internal_error") : server.handler(request)) });
+    open("#/services");
+    await settle();
+    showMore()!.click();
+    await settle();
+    expect(rows()).toHaveLength(25);
+    expect(root.querySelector(".list-footer [role=\"alert\"]")).not.toBeNull();
+    fail = false;
+    root.querySelector<HTMLButtonElement>(".list-footer .state-error button")!.click();
+    await settle();
+    expect(rows()).toHaveLength(50);
+  });
+
+  it("says so, and offers a fresh start, when the server no longer accepts the cursor", async () => {
+    const server = catalogServer(generated(60));
+    let stale = true;
+    stubFetch({ [route]: (request) => (request.url.searchParams.get("after") && stale ? apiError(400, "invalid_query") : server.handler(request)) });
+    open("#/services");
+    await settle();
+    showMore()!.click();
+    await settle();
+    expect(text()).toContain("The catalog changed since this list was loaded");
+    expect(rows()).toHaveLength(25);
+    stale = false;
+    [...root.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === "Reload the list")!.click();
+    await settle();
+    expect(rows()).toHaveLength(25);
+    expect(text()).not.toContain("The catalog changed");
   });
 
   it("falls back to the team ID, never a guess, when the team name is not available", async () => {
@@ -187,11 +353,12 @@ describe("service catalog list", () => {
     expect(root.querySelector('[role="status"][aria-live="polite"]')).not.toBeNull();
   });
 
-  it("shows an empty state that differs for administrators and members", async () => {
+  it("shows an empty state for a catalog with no services, different for administrators and members, with no filters to use", async () => {
     stubFetch({ [route]: () => summaryPage([]) });
     open("#/services", "admin");
     await settle();
     expect(text()).toContain("No services are registered yet");
+    expect((root.querySelector(".catalog-toolbar") as HTMLElement).hidden).toBe(true);
     dispose();
     open("#/services", "member");
     await settle();
@@ -203,7 +370,7 @@ describe("service catalog list", () => {
     let fail = true;
     stubFetch({ [route]: () => (fail ? apiError(500, "internal_error") : summaryPage(serviceSummaries())) });
     open("#/services");
-    expect(root.querySelector('[role="status"]')!.textContent).toContain("Loading services");
+    expect(text()).toContain("Loading services");
     await settle();
     expect(root.querySelector('[role="alert"]')).not.toBeNull();
     fail = false;
@@ -222,7 +389,8 @@ describe("service catalog list", () => {
     open("#/services");
     await settle();
     expect(root.querySelector(".state-forbidden")).not.toBeNull();
-    expect(root.querySelector("button")).toBeNull();
+    expect(root.querySelector(".state-block button")).toBeNull();
+    expect((root.querySelector(".catalog-toolbar") as HTMLElement).hidden).toBe(true);
   });
 
   it("offers sign-in when the session is gone", async () => {
@@ -247,6 +415,8 @@ describe("service detail", () => {
     [serviceRoute]: () => services[0],
     [releasesRoute]: () => paged([releaseJson(), releaseJson({ id: "rel_older", created_at: "2026-11-01T09:00:00Z", source_commit: "f".repeat(40) })]),
     [observationsRoute]: () => page([runJson()]),
+    "GET /v1/service-summaries": () => summaryPage([serviceSummaryJson()]),
+    "GET /v1/services/svc_catalog/repositories": () => [],
     ...extra,
   });
 
@@ -395,23 +565,27 @@ describe("service detail", () => {
     expect(root.querySelector('a[href="#/services"]')).not.toBeNull();
   });
 
-  it("offers administrators, and only administrators, the record-a-release and repository panels", async () => {
-    stubFetch(routes());
+  it("offers the header actions by capability: an administrator, a developer and a viewer differ", async () => {
+    const withCaps = (capabilities: Rec) => routes({ "GET /v1/service-summaries": () => summaryPage([serviceSummaryJson({ capabilities })]) });
+    stubFetch(withCaps(adminCapabilities));
     open("#/services/svc_catalog", "admin");
     await settle();
     expect(root.querySelector(".admin-note")).not.toBeNull();
-    // The v0.1 pointers to the Catalog and Delivery pages are gone: those pages were folded into this one.
     expect(root.querySelector(".admin-note a")).toBeNull();
-    const buttons = [...root.querySelectorAll<HTMLButtonElement>(".detail-header button")];
-    expect(buttons.map((b) => b.textContent)).toEqual(["Record a release", "Source repositories"]);
-    buttons[0]!.click();
-    buttons[1]!.click();
-    expect(openAdminPanel.mock.calls.map(([panel, service]) => [panel, service.id])).toEqual([["releases", "svc_catalog"], ["repositories", "svc_catalog"]]);
+    expect([...root.querySelectorAll(".detail-header a, .detail-header button")].map((el) => el.textContent)).toEqual(["Onboard into observed mode", "Record a release"]);
+    root.querySelector<HTMLButtonElement>(".detail-header button")!.click();
+    expect(openAdminPanel.mock.calls.map(([panel, service]) => [panel, service.id])).toEqual([["releases", "svc_catalog"]]);
     dispose();
+    // A developer of the owning team can record releases, but onboarding configures destinations and identities.
+    stubFetch(withCaps(developerCapabilities));
     open("#/services/svc_catalog", "member");
     await settle();
-    expect(root.querySelector(".admin-note")).toBeNull();
-    expect([...root.querySelectorAll(".detail-header button")]).toHaveLength(0);
+    expect([...root.querySelectorAll(".detail-header a, .detail-header button")].map((el) => el.textContent)).toEqual(["Record a release"]);
+    dispose();
+    stubFetch(withCaps(viewerCapabilities));
+    open("#/services/svc_catalog", "member");
+    await settle();
+    expect([...root.querySelectorAll(".detail-header a, .detail-header button")]).toHaveLength(0);
   });
 
   it("shows IDs and an explanation to members where names are not available to them", async () => {

@@ -39,7 +39,7 @@ function findChromium() {
 // ---- gather the IDs the pages need, from the installation itself ------------------------------------------------------
 const seeded = state.read("seed-ids.json", null);
 if (!seeded) throw new Error("this installation has not been seeded: run `demo.sh seed` first");
-const sessions = { admin: await signIn(state, "avery"), member: await signIn(state, "morgan") };
+const sessions = { admin: await signIn(state, "avery"), member: await signIn(state, "morgan"), viewer: await signIn(state, "riley") };
 const admin = client(state.base, { session: sessions.admin });
 const firstObservation = async (query) => {
   const items = await admin.items(`/v1/deployment-observations?${query}&limit=1`);
