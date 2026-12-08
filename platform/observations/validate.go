@@ -70,8 +70,7 @@ func canonicalRelease(r domain.ObservedRelease) (domain.ObservedRelease, error) 
 		}
 		s.Commit = strings.ToLower(s.Commit)
 		if s.RepositoryURL != "" {
-			u, err := url.Parse(s.RepositoryURL)
-			if len(s.RepositoryURL) > 512 || err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || strings.ContainsAny(s.RepositoryURL, "?#") {
+			if ValidateSourceRepositoryURL(s.RepositoryURL) != nil {
 				return r, domain.ErrInvalidObservation
 			}
 		}
@@ -174,6 +173,16 @@ func Hash(value any) ([32]byte, error) {
 
 func ValidateTime(e domain.ObservationEventInput, received time.Time) error {
 	if e.OccurredAt.After(received.Add(24 * time.Hour)) {
+		return domain.ErrInvalidObservation
+	}
+	return nil
+}
+
+// ValidateSourceRepositoryURL validates reported repository identity metadata.
+// It never accesses the location or establishes source verification.
+func ValidateSourceRepositoryURL(raw string) error {
+	u, err := url.Parse(raw)
+	if len(raw) > 512 || err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || strings.ContainsAny(raw, "?#") {
 		return domain.ErrInvalidObservation
 	}
 	return nil

@@ -40,12 +40,27 @@ class Templates(unittest.TestCase):
             self.run_template("woodpecker.yml", "      - |\n", "woodpecker",
                               "deploy-kubernetes", 0, status, invalid_metadata=True)
 
-    def run_template(self, filename, marker, target, command, reporter_status, deploy_status, invalid_metadata=False):
+    def test_linked_repositories(self):
+        for filename, marker, target, command in [
+            ("woodpecker.yml", "      - |\n", "woodpecker", "deploy-kubernetes"),
+            ("github-s3.yml", "  run: |\n", "s3", "deploy-s3"),
+        ]:
+            for reporting, deployment in [(0, 0), (77, 19), (73, 0)]:
+                with self.subTest(template=filename, reporting=reporting, deployment=deployment):
+                    self.run_template(filename, marker, target, command, reporting, deployment, linked=True)
+
+    def run_template(self, filename, marker, target, command, reporter_status, deploy_status, invalid_metadata=False, linked=False):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             shutil.copytree(HERE, root / "examples/reporting")
             (root / "ci").mkdir()
-            shutil.copy(HERE / f"{target}-target.json", root / "ci")
+            target_file = root / "ci" / f"{target}-target.json"
+            shutil.copy(HERE / f"{target}-target.json", target_file)
+            repo_url = "https://forge.example.test/owner/site" if target == "woodpecker" else "https://github.com/owner/site"
+            if linked:
+                config = json.loads(target_file.read_text())
+                config.update(service_repository_id="link_example", service_repository_url=repo_url)
+                target_file.write_text(json.dumps(config))
             (root / "image-digest.txt").write_text(DIGEST)
             deploy = root / "ci" / command
             deploy.write_text("#!/bin/sh\n[ -z \"$LAUNCHPAD_MACHINE_CREDENTIAL\" ] || exit 99\n"
@@ -56,7 +71,7 @@ class Templates(unittest.TestCase):
             reporter.write_text("#!" + sys.executable + "\n" + textwrap.dedent('''
                 import json, os, sys
                 assert os.environ["LAUNCHPAD_MACHINE_CREDENTIAL"].startswith("lpm1.")
-                if sys.argv[1:3] == ["prepare", "woodpecker"]:
+                if len(sys.argv) > 2 and sys.argv[1] == "prepare":
                     os.execv(os.environ["REAL_REPORTER"], [os.environ["REAL_REPORTER"]] + sys.argv[1:])
                 payload = json.load(sys.stdin)
                 with open("requests.jsonl", "a") as out:
@@ -77,7 +92,8 @@ class Templates(unittest.TestCase):
                        REPORT_STATUS=str(reporter_status), DEPLOY_STATUS=str(deploy_status),
                        GITHUB_SHA="b" * 40, CI_COMMIT_SHA="b" * 40, GIT_COMMIT="b" * 40,
                        GITHUB_REPOSITORY_ID="123", GITHUB_RUN_ID="456", GITHUB_JOB="deploy",
-                       GITHUB_RUN_ATTEMPT="1", CI_REPO="owner/site", CI_PIPELINE_NUMBER="123", CI_PIPELINE_RERUNS="2",
+                       GITHUB_RUN_ATTEMPT="1", GITHUB_RUN_NUMBER="42", GITHUB_REPOSITORY="owner/site",
+                       GITHUB_WORKFLOW="release", GITHUB_SERVER_URL="https://github.com", CI_REPO="owner/site", CI_PIPELINE_NUMBER="123", CI_PIPELINE_RERUNS="2",
                        CI_WORKFLOW_NAME="deploy", CI_PIPELINE_URL="https://ci.example.test/repos/7/pipeline/123",
                        JOB_NAME="folder/site", BUILD_NUMBER="123", IMAGE_DIGEST=DIGEST,
                        BUNDLE_DIGEST=DIGEST, BUNDLE_VERSION="example-v1")
@@ -93,10 +109,21 @@ class Templates(unittest.TestCase):
                 self.assertFalse((root / "lp-report").exists())
                 return
             release, started, finished = map(json.loads, (root / "requests.jsonl").read_text().splitlines())
-            self.assertEqual(release["source_commit"], "b" * 40)
+            if linked:
+                self.assertEqual(release["sources"], [{"service_repository_id": "link_example", "commit": "b" * 40}])
+                self.assertNotIn("source_commit", release)
+            else:
+                self.assertEqual(release["source_commit"], "b" * 40)
             self.assertEqual(release["artifacts"][0]["digest"], DIGEST)
             self.assertEqual(started["release"]["artifacts"][0]["digest"], DIGEST)
-            self.assertEqual(started["release"]["sources"], [{"commit": "b" * 40}])
+            expected_source = {"commit": "b" * 40}
+            if linked:
+                expected_source["repository_url"] = repo_url
+            self.assertEqual(started["release"]["sources"], [expected_source])
+            if filename.startswith("github"):
+                self.assertEqual(started["run"]["attempt"], 1)
+                self.assertEqual(started["run"]["reference"]["url"], "https://github.com/owner/site/actions/runs/456")
+                self.assertEqual(started["run"]["reference"]["number"], "42")
             if filename == "woodpecker.yml":
                 self.assertEqual(started["run"]["attempt"], 3)
                 self.assertEqual(started["run"]["reference"]["repository"], "owner/site")

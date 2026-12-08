@@ -122,3 +122,68 @@ func TestWoodpeckerStaticBundlePreparation(t *testing.T) {
 		}
 	}
 }
+
+func TestGitHubActionsLinkedPreparation(t *testing.T) {
+	token, _ := tokenFor(t)
+	config := strings.Replace(prepTarget, `"system":"woodpecker","instance":"ci.example.test"`, `"system":"github-actions","instance":"github.com"`, 1)
+	config = strings.Replace(config, `"service_repository_id":"link_example"`, `"service_repository_id":"link_example","service_repository_url":"https://github.com/owner/site"`, 1)
+	env := map[string]string{"GITHUB_SHA": strings.Repeat("a", 40), "GITHUB_REPOSITORY": "owner/site", "GITHUB_REPOSITORY_ID": "7", "GITHUB_RUN_ID": "123", "GITHUB_RUN_NUMBER": "42", "GITHUB_JOB": "deploy", "GITHUB_RUN_ATTEMPT": "2", "GITHUB_WORKFLOW": ".github/workflows/release.yml", "GITHUB_SERVER_URL": "https://github.com", credentialEnv: token}
+	type preparedRun struct {
+		ID        string
+		Attempt   int
+		Reference struct{ Repository, Workflow, Number, URL string }
+	}
+	prepare := func(raw string, want int, extra ...string) preparedRun {
+		t.Helper()
+		output := filepath.Join(t.TempDir(), "prepared")
+		args := append([]string{"prepare", "github-actions", "--target", "-", "--output", output, "--digest", "sha256:" + strings.Repeat("b", 64)}, extra...)
+		var out, diag bytes.Buffer
+		got := Run(t.Context(), args, strings.NewReader(raw), &out, &diag, func(k string) (string, bool) { v, ok := env[k]; return v, ok })
+		wantResult(t, got, out.String(), diag.String(), want, token)
+		if want != 0 {
+			if _, err := os.Stat(output); !os.IsNotExist(err) {
+				t.Fatal("invalid configuration wrote files")
+			}
+			return preparedRun{}
+		}
+		body, err := os.ReadFile(filepath.Join(output, "header.json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var header struct {
+			Run     preparedRun
+			Release struct {
+				Sources []struct {
+					RepositoryURL string `json:"repository_url"`
+					Commit        string
+				}
+			}
+		}
+		if json.Unmarshal(body, &header) != nil || len(header.Release.Sources) != 1 || header.Release.Sources[0].RepositoryURL != "https://github.com/owner/site" || header.Release.Sources[0].Commit != env["GITHUB_SHA"] {
+			t.Fatal("structured source claim absent")
+		}
+		release, err := os.ReadFile(filepath.Join(output, "release.json"))
+		if err != nil || bytes.Contains(release, []byte("repository_url")) || !bytes.Contains(release, []byte(`"service_repository_id":"link_example"`)) {
+			t.Fatal("registration request contract changed")
+		}
+		return header.Run
+	}
+	a := prepare(config, 0)
+	expected := sha256.Sum256([]byte("7:123:deploy"))
+	if a.ID != hex.EncodeToString(expected[:]) || a.Attempt != 2 || a.Reference.URL != "https://github.com/owner/site/actions/runs/123" || a.Reference.Number != "42" || a.Reference.Workflow != "" {
+		t.Fatal("native GitHub identity or metadata mismatch")
+	}
+	env["GITHUB_RUN_ATTEMPT"] = "3"
+	b := prepare(config, 0)
+	c := prepare(config, 0, "--job", "secondary")
+	if b.ID != a.ID || b.Attempt != 3 || c.ID == a.ID || c.Attempt != 3 {
+		t.Fatal("rerun or lane collapsed")
+	}
+	prepare(strings.Replace(config, `https://github.com/owner/site`, `https://user:password@github.com/owner/site`, 1), ExitInvalid)
+	prepare(strings.Replace(config, `"service_repository_id":"link_example",`, "", 1), ExitInvalid)
+	env["GITHUB_SERVER_URL"] = "https://unrelated.example.test"
+	prepare(config, ExitInvalid)
+	if r := prepare(config, 0, "--omit-url"); r.Reference.URL != "" {
+		t.Fatal("URL opt-out ignored")
+	}
+}

@@ -71,7 +71,7 @@ Global flags precede the command:
 | --- | --- | --- |
 | version / --version | none | Show version, source revision and build target (no credentials required) |
 | identity | none | Inspect the authenticated machine, organization, credential ID and registered source |
-| prepare woodpecker | reviewed target JSON, digest and CI metadata | Offline creation of release.json and header.json (see below) |
+| prepare woodpecker / prepare github-actions | reviewed target JSON, digest and CI metadata | Offline creation of release.json and header.json (see below) |
 | release register --service ID --input FILE | legacy or typed release DTO | Register immutable release metadata |
 | observation submit --input FILE | complete observation DTO with events | Submit advanced, multi-event or custom observation claims |
 | observation start | header + event options | Report started |
@@ -332,14 +332,17 @@ files on POSIX) release.json and header.json; it emits only
 deployment commands, and requires no credential (if configured, the CLI
 validates it and prevents accidental inclusion). On error, the output
 directory may contain incomplete non-secret inputs; discard it or choose a
-new directory. Never reuse an existing evidence directory. The header does
-not contain release claims yet: the existing observe.py wrapper derives them
-from release.json independent of the registration result. For direct CLI
-submission add release claims first.
+new directory. Never reuse an existing evidence directory. If the reviewed target includes service_repository_url, the header includes
+matching artifact and repository-qualified source claims. Otherwise it retains
+the original behavior (no release claims): observe.py derives them from
+release.json independent of the registration result. For direct CLI submission
+without a prepared release claim, add claims first.
 
 The reviewed target contains the exact registered source, target IDs, binding
-revision, reported destination and artifact locator. Set optional
-`service_repository_id` when source-control verification is configured.
+revision, reported destination and artifact locator. Set `service_repository_id` when source-control verification is configured,
+and also set the exact canonical `service_repository_url` to produce
+repository-qualified claims for correlation. The URL is optional for older
+targets, and cannot be used without a link ID. See the [migration guide](../../examples/reporting/linked-repositories.md).
 For static bundles supply `--object-version` with the real stored object
 version. Multi-artifact releases continue using generic JSON input.
 
@@ -367,3 +370,36 @@ otherwise fails preparation; the example still performs the independent
 deployment. Adopt the new header only for new run identities; replay retained
 old bodies unchanged. No new machine permissions and no Woodpecker SDK,
 server token or API calls are required.
+
+
+## GitHub Actions offline preparation
+
+```sh
+launchpad-report prepare github-actions --target ci/s3-target.json \
+  --output lp-report --digest "$BUNDLE_DIGEST" --object-version "$BUNDLE_VERSION"
+```
+
+The same reviewed target, output files, security and failure behavior apply.
+GitHub preparation uses [documented runner variables](https://docs.github.com/en/actions/reference/workflows-and-actions/variables):
+
+| Variable | Purpose |
+| --- | --- |
+| GITHUB_SHA | Full source commit (actual built revision) |
+| GITHUB_REPOSITORY | Reported owner/repository |
+| GITHUB_REPOSITORY_ID, GITHUB_RUN_ID | Stable identity components |
+| GITHUB_RUN_NUMBER | Positive display number |
+| GITHUB_RUN_ATTEMPT | Positive attempt, unless explicitly overridden |
+| GITHUB_JOB | Default deployment lane (override --job for matrix/parallel lanes) |
+| GITHUB_WORKFLOW | Optional workflow display |
+| GITHUB_SERVER_URL | HTTPS origin used to construct the documented run link |
+
+The run hash is unchanged from the v0.1 wrapper:
+SHA-256(repository ID + ':' + run ID + ':' + job). The displayed number
+is not the run ID. Optional workflow names outside the bounded display
+alphabet (e.g. an unnamed workflow's dot-prefixed path) are omitted.
+The URL is GITHUB_SERVER_URL/GITHUB_REPOSITORY/actions/runs/GITHUB_RUN_ID,
+validated against the registered source hostname. Use --omit-url for aliases
+or unsupported URLs. This is not GitHub API access or source verification.
+The server separately verifies linked source revisions through its configured
+SCM connection. Start the new preparation flow with a new run/attempt; never
+rebuild historical event bodies to add metadata.
