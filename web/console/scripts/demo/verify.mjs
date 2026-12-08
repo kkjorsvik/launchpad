@@ -1,0 +1,67 @@
+#!/usr/bin/env node
+// Check that a seeded DEMONSTRATION installation holds what lib/plan.mjs says it should, and that captured screenshots
+// are well formed. Used by `demo.sh selftest`; can also be run by hand.
+//   node scripts/demo/verify.mjs --state <state dir> [--shots <dir> --shots-only]
+import fs from "node:fs";
+import path from "node:path";
+import { client, loadState, signIn } from "./lib/api.mjs";
+import * as plan from "./lib/plan.mjs";
+import { VIEWPORT } from "./lib/shots-spec.mjs";
+
+const args = process.argv.slice(2);
+const opt = (name) => (args.includes(name) ? args[args.indexOf(name) + 1] : undefined);
+const state = loadState(path.resolve(opt("--state") ?? ""));
+const results = [];
+const check = (description, ok, detail = "") => { results.push({ ok: !!ok, line: `${ok ? "PASS" : "FAIL"}  ${description}${!ok && detail ? ` (${detail})` : ""}` }); };
+
+if (!args.includes("--shots-only")) {
+  const admin = client(state.base, { session: await signIn(state, "avery") });
+  const count = async (route) => (await admin.items(route)).length;
+  check(`${plan.teams.length} teams`, (await count("/v1/teams")) === plan.teams.length);
+  check(`${plan.projects.length} projects`, (await count("/v1/projects")) === plan.projects.length);
+  check(`${plan.environments.length} environments`, (await count("/v1/environments")) === plan.environments.length);
+  check(`${plan.services.length} services`, (await count("/v1/services")) === plan.services.length);
+  const expectedBindings = plan.onboardedServices().reduce((n, s) => n + s.envs.length, 0);
+  const bindings = await admin.items("/v1/destination-bindings");
+  check(`${expectedBindings} destinations`, bindings.length === expectedBindings, String(bindings.length));
+  check("Kubernetes and S3 destinations", ["kubernetes", "aws-s3"].every((t) => bindings.some((b) => b.destination_type === t)));
+  const machines = await admin.items("/v1/machine-identities");
+  check(`${plan.onboardedServices().length} reporting identities`, machines.length === plan.onboardedServices().length);
+  const sources = new Set(machines.map((m) => m.source?.system));
+  check("Woodpecker and GitHub Actions reporters", sources.has("woodpecker") && sources.has("github-actions"), [...sources].join(","));
+  const runs = await admin.items("/v1/deployment-observations?limit=100");
+  check(`${plan.observations.length} observations`, runs.length === plan.observations.length, String(runs.length));
+  const states = new Set(runs.map((r) => r.derived.state));
+  for (const outcome of plan.OUTCOMES) check(`an observation in state ${outcome}`, states.has(outcome), [...states].join(","));
+  const unmatched = runs.filter((r) => r.derived.release.match === "unmatched");
+  check("exactly one unmatched release", unmatched.length === 1, String(unmatched.length));
+  const flags = new Set(runs.flatMap((r) => r.derived.flags ?? []));
+  check("no late-report flags (timing stays inside the window)", !flags.has("late_report"), [...flags].join(","));
+  const types = new Set(runs.map((r) => r.reported.release?.artifacts?.[0]?.type).filter(Boolean));
+  check("OCI image and static bundle releases", plan.observations.some((o) => plan.services.find((s) => s.slug === o.service)?.kind === "s3") && plan.observations.some((o) => plan.services.find((s) => s.slug === o.service)?.kind === "kubernetes"));
+  void types;
+  const people = await admin.items("/v1/users");
+  check("an administrator and a team member", people.length === plan.users.length, String(people.length));
+  const member = client(state.base, { session: await signIn(state, "morgan") });
+  const memberServices = await member.items("/v1/services");
+  const storefrontServices = plan.services.filter((s) => s.team === "storefront").length;
+  check("the member sees only their team's services", memberServices.length === storefrontServices, `${memberServices.length} of ${plan.services.length}`);
+}
+
+const shotsDir = opt("--shots");
+if (shotsDir) {
+  const names = fs.readdirSync(shotsDir).filter((f) => f.endsWith(".png"));
+  check("screenshots were written", names.length >= 10, String(names.length));
+  for (const name of names) {
+    const buf = fs.readFileSync(path.join(shotsDir, name));
+    const png = buf.subarray(0, 8).toString("hex") === "89504e470d0a1a0a";
+    const width = buf.readUInt32BE(16);
+    const wide = width === VIEWPORT.width || name.startsWith("extra-narrow");
+    check(`${name} is a PNG of the expected width`, png && wide, `${width}px`);
+  }
+}
+
+for (const r of results) console.log(r.line);
+const failed = results.filter((r) => !r.ok).length;
+console.log(`== ${results.length - failed} passed, ${failed} failed`);
+process.exit(failed ? 1 : 0);

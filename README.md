@@ -281,6 +281,8 @@ The feature set for v0.1 is frozen. Next:
   [platform backend](platform/README.md)
 - Verifying it: [release acceptance checklist](docs/v0.1-acceptance.md),
   [console final review](docs/v0.1-console-review.md)
+- Developing the console: the [demonstration installation](web/console/scripts/demo/README.md)
+  (synthetic data, screenshots, a disposable local stack)
 
 ## Legacy tooling and infrastructure examples
 
