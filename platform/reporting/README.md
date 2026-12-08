@@ -71,6 +71,7 @@ Global flags precede the command:
 | --- | --- | --- |
 | version / --version | none | Show version, source revision and build target (no credentials required) |
 | identity | none | Inspect the authenticated machine, organization, credential ID and registered source |
+| prepare woodpecker | reviewed target JSON, digest and CI metadata | Offline creation of release.json and header.json (see below) |
 | release register --service ID --input FILE | legacy or typed release DTO | Register immutable release metadata |
 | observation submit --input FILE | complete observation DTO with events | Submit advanced, multi-event or custom observation claims |
 | observation start | header + event options | Report started |
@@ -310,3 +311,59 @@ actual result as observation input.
 Neither example introduces cloud credentials, a deployment step, workload OIDC,
 or release execution. Artifact provenance and runtime authenticity are outside
 the scope of these reports.
+
+
+## Woodpecker offline preparation
+
+The new command removes the repeated Python preparation and run-key
+construction from Woodpecker jobs, while keeping the generic reporter and
+the existing best-effort example wrapper independent of deployment tooling.
+
+```sh
+launchpad-report prepare woodpecker --target ci/woodpecker-target.json \
+  --output lp-report --digest "$DIGEST"
+```
+
+See the [reviewed target template](../../examples/reporting/woodpecker-target.json)
+and [Woodpecker example](../../examples/reporting/woodpecker.yml). The output
+directory must not exist. The command writes private (0700 directory, 0600
+files on POSIX) release.json and header.json; it emits only
+`{"prepared":true}` on success. It makes no network calls, invokes no
+deployment commands, and requires no credential (if configured, the CLI
+validates it and prevents accidental inclusion). On error, the output
+directory may contain incomplete non-secret inputs; discard it or choose a
+new directory. Never reuse an existing evidence directory. The header does
+not contain release claims yet: the existing observe.py wrapper derives them
+from release.json independent of the registration result. For direct CLI
+submission add release claims first.
+
+The reviewed target contains the exact registered source, target IDs, binding
+revision, reported destination and artifact locator. Set optional
+`service_repository_id` when source-control verification is configured.
+For static bundles supply `--object-version` with the real stored object
+version. Multi-artifact releases continue using generic JSON input.
+
+Metadata comes from the documented
+[Woodpecker 3.20 environment](https://woodpecker-ci.org/docs/3.20/usage/environment):
+
+| Variable | Purpose |
+| --- | --- |
+| CI_COMMIT_SHA | Required full source commit |
+| CI_REPO | Required repository name |
+| CI_PIPELINE_NUMBER | Required positive repository-scoped run number |
+| CI_PIPELINE_RERUNS | Number of restarts, if present; attempt = restarts + 1 |
+| CI_WORKFLOW_NAME | Optional display workflow |
+| CI_PIPELINE_URL | Optional navigation URL (not CI_PIPELINE_FORGE_URL, which goes to the forge) |
+
+Run ID remains SHA-256 of CI_REPO + ':' + CI_PIPELINE_NUMBER + ':' + job
+(default deploy), matching the earlier example. Use a distinct explicit
+`--job` for each deployment lane in a pipeline; retain it on retries.
+`--attempt N` overrides the inferred attempt; older Woodpecker versions
+without restart metadata need an explicitly tracked attempt for reruns.
+The target's registered source remains authoritative, not CI_SYSTEM_HOST.
+For source aliases, non-HTTPS/custom-port installations or unsupported link
+paths, use `--omit-url` (other metadata is retained). Invalid present URL
+otherwise fails preparation; the example still performs the independent
+deployment. Adopt the new header only for new run identities; replay retained
+old bodies unchanged. No new machine permissions and no Woodpecker SDK,
+server token or API calls are required.

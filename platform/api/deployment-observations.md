@@ -176,9 +176,94 @@ never reflected:
 | 503 | machine_authentication_unavailable, deployment_observations_unavailable |
 | 500 | internal_error |
 
-Relative to the architecture proposal, arbitrary details, URLs, free text,
-durations, external request links and field-level error paths remain deferred.
+Relative to the architecture proposal, arbitrary details, unrestricted URLs, free text,
+durations, external request links and field-level error paths remain deferred. Bounded
+external pipeline references are now supported (see below).
 Rejection auditing, independent verification, federated identity, global
 rate limiting and large-scale query optimization are follow-up work. Scope
 authorization and successful ingestion audits remain atomic; no deployment
 execution or infrastructure access is introduced.
+
+
+## External pipeline navigation (v0.2)
+
+The existing immutable run header has one additive optional field,
+`run.reference`. The registered `source.system` and `source.instance` already
+identify the reporting system and installation. The existing `run.id`,
+`run.attempt` and `run.job` remain the correlation identity; reference metadata
+does not change uniqueness, authorization or release correlation.
+
+Synthetic Woodpecker example (fragment of a schema 1 report):
+
+```json
+{
+  "source": {"system":"woodpecker","instance":"ci.example.test"},
+  "run": {
+    "id":"opaque-existing-run-id",
+    "attempt":2,
+    "reference":{
+      "repository":"team/website",
+      "workflow":"release",
+      "number":"42",
+      "label":"Pipeline #42",
+      "url":"https://ci.example.test/repos/7/pipeline/42"
+    }
+  }
+}
+```
+
+For GitHub Actions use e.g. source system `github-actions`, instance
+`github.com`, repository `team/website`, workflow `release`, number `42`,
+label `Run #42` and URL `https://github.com/team/website/actions/runs/123456`.
+Run number is display metadata (not the stable external run ID).
+
+| Reference field | Contract |
+| --- | --- |
+| repository | Required, 1–200 ASCII characters, letters/digits/dot/underscore/hyphen/slash, starts alphanumeric; no empty or dot path segments |
+| number | Required string of 1–20 decimal digits, first digit nonzero |
+| workflow | Optional, 1–128 characters if nonempty; alphanumeric first character, then ASCII letters/digits, spaces, dot, underscore, colon, slash, hash or hyphen |
+| label | Same rules as workflow; use non-secret concise display label |
+| url | Optional, max 768 bytes; canonical HTTPS, exact registered source instance hostname, absent or explicit 443 port, 1–511 characters of clean ASCII path after slash; no credentials, query, fragment, escaping, dot/empty segments or trailing slash |
+
+An instance which is an alias rather than the actual navigation hostname
+can still report metadata without a URL. URLs are never fetched by Launchpad,
+and not checked for reachability, correct run or redirect behavior. Do not
+put any credential or signed link in display fields. The server checks
+source equality and the existing service/environment grant transactionally.
+Invalid references return HTTP 422 `invalid_observation`, without including
+the supplied data in the error. Unknown fields remain rejected.
+
+**Compatibility:** schema remains 1, no migration or new authorization.
+Absent or null reference is equivalent to an old report; historical hashes
+are unchanged, and reads omit the new property. The reference is included
+in the immutable header hash when present. Repeat exactly the same reference
+on every event/retry; changing, adding or removing it once a run exists
+returns 409 `run_identity_conflict`. Adopt it on a new run/attempt only.
+Existing observation events, releases and historical destination revisions
+are unchanged.
+
+### Frontend handoff
+
+Both list and individual observation responses, and the ingestion response
+under `observation`, expose the optional object as
+`reported.run.reference`. The same existing authorized service visibility
+and organization scoping apply. No machine credential or additional
+permissions are exposed. Do not infer a run number from the opaque ID.
+
+Use `label` (or repository + number), then fall back to the existing run ID when
+missing. Treat all fields as **reported** evidence. Render text as escaped text
+and offer an explicit external link only for a validated HTTPS URL; show the
+destination hostname, use safe new-tab handling (noopener/noreferrer), never
+automatically navigate, preview, fetch or embed it. Historical observations
+may have no reference or only metadata without a link. No independently
+verified pipeline state, deployment authorization, or currently-running
+artifact is implied.
+
+A future native read-only Woodpecker provider could use operator-authorized
+installation-scoped credentials and the documented pipeline metadata API to
+independently retrieve a repo ID, pipeline number, attempt and status. The
+reported reference must remain immutable; any independently derived evidence
+would be stored separately with its own provenance/timestamps and capability
+boundary. Do not grant reporting machines Woodpecker API permissions or use
+reported URLs as server-side network targets. Pipeline dispatch/modification,
+agent administration, and deployment execution remain out of scope.

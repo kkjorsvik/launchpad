@@ -134,7 +134,37 @@ func TestObservationHTTPReportingAndReads(t *testing.T) {
 		t.Fatal("partial batch", err)
 	}
 	req(handler, "POST", base, token, withBinding(report("run-a", "required", start)), 201)
-	req(handler, "POST", base, token, report("run-b", "required", event), 201)
+	pipeline := `"reference":{"repository":"owner/repo","workflow":"deploy","number":"42","label":"Run #42","url":"https://github.com/owner/repo/actions/runs/123"},`
+	addReference := func(raw string) string { return strings.Replace(raw, `"run":{`, `"run":{`+pipeline, 1) }
+	// Existing run identities cannot gain metadata after their first event.
+	req(handler, "POST", base, token, addReference(body), 409)
+	newBody := addReference(report("run-b", "required", event))
+	req(handler, "POST", base, token, strings.Replace(newBody, "https://github.com/", "https://other.example/", 1), 422)
+	refResponse := req(handler, "POST", base, token, newBody, 201)
+	var refResult struct {
+		Observation struct {
+			ID       string
+			Reported struct {
+				Run struct {
+					Reference *domain.ExternalPipelineReference
+				}
+			}
+		}
+	}
+	if err := json.Unmarshal(refResponse.Body.Bytes(), &refResult); err != nil || refResult.Observation.Reported.Run.Reference == nil || refResult.Observation.Reported.Run.Reference.Number != "42" {
+		t.Fatal("pipeline reference missing")
+	}
+	req(handler, "POST", base, token, newBody, 200)
+	req(handler, "POST", base, token, strings.Replace(newBody, "Run #42", "Run #43", 1), 409)
+	req(handler, "POST", base, token, report("run-b", "required", event), 409)
+	readRef := req(handler, "GET", base+"/"+refResult.Observation.ID, "synthetic-admin", "", 200)
+	if !strings.Contains(readRef.Body.String(), `"url":"https://github.com/owner/repo/actions/runs/123"`) {
+		t.Fatal("reference not preserved on read")
+	}
+	oldRead := req(handler, "GET", base+"/"+id, "synthetic-admin", "", 200)
+	if strings.Contains(oldRead.Body.String(), `"number":"42"`) {
+		t.Fatal("legacy run gained new reference")
+	}
 	req(handler, "GET", base, token, "", 401)
 	req(handler, "GET", base+"/"+id, "synthetic-member", "", 404)
 	req(handler, "GET", base+"?service_id="+string(f.service.ID), "synthetic-member", "", 403)

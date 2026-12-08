@@ -1,0 +1,16 @@
+{
+  "artifact": {
+    "name": "image",
+    "type": "oci-image",
+    "media_type": "application/vnd.oci.image.manifest.v1+json",
+    "locator": {"registry": "registry.example.com", "repository": "personal/site"}
+  },
+  "header": {
+    "schema": 1,
+    "source": {"system": "woodpecker", "instance": "ci.example.test"},
+    "kind": "deploy",
+    "target": {"service": {"id": "svc_example"}, "environment": {"id": "env_example"}},
+    "destination": {"type": "kubernetes", "locator": {"cluster_id": "homelab", "namespace": "sites", "workload_kind": "deployment", "workload_name": "website"}},
+    "binding": {"id": "binding_example", "revision": 1}
+  }
+}

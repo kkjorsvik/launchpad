@@ -9,6 +9,8 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -38,7 +40,7 @@ func TestReportingCLIEndToEnd(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	source := domain.MachineSource{System: "ci", Instance: "example"}
+	source := domain.MachineSource{System: "woodpecker", Instance: "ci.example.test"}
 	if _, err := store.RegisterMachineSource(ctx, f.admin.ID, org, machine.ID, source); err != nil {
 		t.Fatal(err)
 	}
@@ -96,6 +98,18 @@ func TestReportingCLIEndToEnd(t *testing.T) {
 				return credential, true
 			case "LAUNCHPAD_API_URL":
 				return server.URL, true
+			case "CI_COMMIT_SHA":
+				return strings.Repeat("a", 40), true
+			case "CI_REPO":
+				return "owner/site", true
+			case "CI_PIPELINE_NUMBER":
+				return "123", true
+			case "CI_PIPELINE_RERUNS":
+				return "1", true
+			case "CI_WORKFLOW_NAME":
+				return "release", true
+			case "CI_PIPELINE_URL":
+				return "https://ci.example.test/repos/7/pipeline/123", true
 			}
 			return "", false
 		}
@@ -159,7 +173,7 @@ func TestReportingCLIEndToEnd(t *testing.T) {
 	}
 	locator, _ := json.Marshal(bindingSettings().Locator)
 	header := func(runID, env, kind string) string {
-		return fmt.Sprintf(`{"schema":1,"source":{"system":"ci","instance":"example"},"run":{"id":%q,"attempt":1,"job":"deploy"},"kind":%q,"target":{"service":{"id":%q},"environment":{"id":%q}},"release":{"id":%q},"destination":{"type":"aws-ecs","locator":%s},"binding":{"id":%q,"revision":1}}`, runID, kind, f.service.ID, env, releaseID, locator, binding.ID)
+		return fmt.Sprintf(`{"schema":1,"source":{"system":"woodpecker","instance":"ci.example.test"},"run":{"id":%q,"attempt":1,"job":"deploy"},"kind":%q,"target":{"service":{"id":%q},"environment":{"id":%q}},"release":{"id":%q},"destination":{"type":"aws-ecs","locator":%s},"binding":{"id":%q,"revision":1}}`, runID, kind, f.service.ID, env, releaseID, locator, binding.ID)
 	}
 	at := time.Now().UTC().Add(-time.Minute).Format(time.RFC3339Nano)
 	event := func(credential, head, command, eid, seq string, want int, extra ...string) map[string]json.RawMessage {
@@ -175,6 +189,34 @@ func TestReportingCLIEndToEnd(t *testing.T) {
 	lostRelease, err := store.LoadRelease(ctx, *digestRun.Correlation.ReleaseID)
 	if err != nil || lostRelease.ImageDigest != "sha256:"+strings.Repeat("e", 64) {
 		t.Fatal("wrong release correlated", err)
+	}
+	// The offline preparation command produces real registration inputs and
+	// an immutable Woodpecker reference consumed by the same machine API.
+	preparedDir := filepath.Join(t.TempDir(), "prepared")
+	target := fmt.Sprintf(`{"artifact":%s,"service_repository_id":%q,"header":{"schema":1,"source":{"system":"woodpecker","instance":"ci.example.test"},"kind":"deploy","target":{"service":{"id":%q},"environment":{"id":%q}},"destination":{"type":"aws-ecs","locator":%s},"binding":{"id":%q,"revision":1}}}`, image, f.link.ID, f.service.ID, f.required.ID, locator, binding.ID)
+	preparedDigest := "sha256:" + strings.Repeat("f", 64)
+	run(token, target, 0, "prepare", "woodpecker", "--target", "-", "--output", preparedDir, "--digest", preparedDigest)
+	preparedRelease, err := os.ReadFile(filepath.Join(preparedDir, "release.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	preparedHeader, err := os.ReadFile(filepath.Join(preparedDir, "header.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	newRelease := run(token, string(preparedRelease), 0, args...)
+	// As the wrapper does, use known artifact/source claims rather than the
+	// registration response to form the immutable observation header.
+	prepared := strings.TrimSuffix(strings.TrimSpace(string(preparedHeader)), "}") + fmt.Sprintf(`,"release":{"artifacts":[{"name":"image","type":"oci-image","digest":%q}],"sources":[{"commit":%q}]}}`, preparedDigest, strings.Repeat("a", 40))
+	dropNext.Store(true)
+	prepStart := event(token, prepared, "start", "start", "1", 0)
+	if string(prepStart["replayed"]) != "true" {
+		t.Fatal("prepared observation not replayed")
+	}
+	prepFinish := event(token, prepared, "complete", "finish", "2", 0)
+	preparedRun, err := store.GetDeploymentObservation(ctx, f.admin.ID, org, domain.ObservationID(value(prepFinish, "observation_id")), 0)
+	if err != nil || preparedRun.Reported.Pipeline == nil || preparedRun.Reported.Pipeline.URL != "https://ci.example.test/repos/7/pipeline/123" || preparedRun.Reported.Attempt != 2 || preparedRun.Correlation.ReleaseID == nil || string(*preparedRun.Correlation.ReleaseID) != value(newRelease, "id") {
+		t.Fatal("Woodpecker reference or correlation not preserved", err)
 	}
 	successful := header("success", string(f.required.ID), "deploy")
 	event(registerOnly, successful, "start", "start", "1", reporting.ExitAuth)

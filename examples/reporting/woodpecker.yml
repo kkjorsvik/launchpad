@@ -1,5 +1,6 @@
 # Template only. Use a reviewed job image with Python, launchpad-report and
 # your existing deployment tool. Previous build writes image-digest.txt.
+# Copy woodpecker-target.json to ci/woodpecker-target.json and review IDs.
 steps:
   - name: deploy-and-report
     image: registry.example.com/ci/deployer:reviewed
@@ -7,16 +8,20 @@ steps:
       LAUNCHPAD_API_URL: https://launchpad.example.com
       LAUNCHPAD_MACHINE_CREDENTIAL:
         from_secret: launchpad_machine_credential
+    # Restrict to your reviewed release branch/event; adapt intentionally.
+    when:
+      - event: push
+        branch: main
     commands:
       - |
         set +x
         digest=$(cat image-digest.txt)
-        # CI_PIPELINE_NUMBER is repository-scoped. For retries use a distinct
-        # pipeline number (or supply an independently tracked attempt).
-        if python3 examples/reporting/prepare.py --target ci/kubernetes-target.json \
-          --output lp-report --commit "$CI_COMMIT_SHA" --digest "$digest"; then
+        # The reporter reads Woodpecker's built-in metadata. Keep the job key
+        # stable; use distinct --job values for distinct deployment lanes.
+        if launchpad-report prepare woodpecker --target ci/woodpecker-target.json \
+          --output lp-report --digest "$digest"; then
           python3 examples/reporting/observe.py --release lp-report/release.json \
-            --header lp-report/header.json --evidence-dir lp-report --run-id "$CI_REPO:$CI_PIPELINE_NUMBER:deploy" \
+            --header lp-report/header.json --evidence-dir lp-report \
             -- ./ci/deploy-kubernetes "$digest"
         else
           unset LAUNCHPAD_MACHINE_CREDENTIAL LAUNCHPAD_MACHINE_CREDENTIAL_FILE
