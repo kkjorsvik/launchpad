@@ -81,7 +81,7 @@ describe("service catalog list", () => {
     stubFetch(api);
     open("#/services");
     await settle();
-    const input = root.querySelector<HTMLInputElement>("#service-search")!;
+    const input = root.querySelector<HTMLInputElement>("#services-page-search")!;
     input.value = "web";
     input.dispatchEvent(new Event("input"));
     expect([...root.querySelectorAll("tbody tr.service-row")].map((row) => row.getAttribute("data-service-id"))).toEqual(["svc_web"]);
@@ -100,14 +100,14 @@ describe("service catalog list", () => {
     open("#/services?q=platform");
     await settle();
     expect(root.querySelectorAll("tbody tr.service-row")).toHaveLength(2);
-    expect(root.querySelector<HTMLInputElement>("#service-search")!.value).toBe("platform");
+    expect(root.querySelector<HTMLInputElement>("#services-page-search")!.value).toBe("platform");
   });
 
   it("labels the search input and the table for assistive technology", async () => {
     stubFetch(api);
     open("#/services");
     await settle();
-    expect(root.querySelector('label[for="service-search"]')!.textContent).toBe("Find a service");
+    expect(root.querySelector('label[for="services-page-search"]')!.textContent).toBe("Find a service");
     expect(root.querySelector("caption")!.textContent).toBe("Services you can view");
     expect([...root.querySelectorAll("thead th")].every((th) => th.getAttribute("scope") === "col")).toBe(true);
     expect(root.querySelector('[role="status"][aria-live="polite"]')).not.toBeNull();

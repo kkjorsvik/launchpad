@@ -6049,7 +6049,7 @@
     const { directory, role } = context;
     const sorted = [...services].sort((a, b) => a.name.localeCompare(b.name));
     const count = h("p", { class: "muted-text list-count", attrs: { role: "status", "aria-live": "polite" } });
-    const input = h("input", { attrs: { id: "service-search", type: "search", name: "q", autocomplete: "off", maxlength: "80", placeholder: "Name, slug or team" } });
+    const input = h("input", { attrs: { id: "services-page-search", type: "search", name: "q", autocomplete: "off", maxlength: "80", placeholder: "Name, slug or team" } });
     input.value = initial;
     const tbody = h("tbody");
     const rowFor2 = (service) => {
@@ -6085,7 +6085,7 @@
     return h(
       "div",
       null,
-      h("div", { class: "field service-search" }, h("label", { text: "Find a service", attrs: { for: "service-search" } }), input),
+      h("div", { class: "field service-search" }, h("label", { text: "Find a service", attrs: { for: "services-page-search" } }), input),
       count,
       h(
         "div",
