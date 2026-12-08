@@ -540,10 +540,12 @@ Before the first public release the console was reviewed end to end against a
 disposable demonstration installation (administrator, member and returning
 operator personas, both themes, empty, error and narrow-viewport states). The
 [console review](v0.1-console-review.md) records the method, what was not
-covered and thirteen findings. It found no release-blocking console defect;
-two items need an owner decision before publishing (the legacy "Request a
-deployment" form, finding F13, and the missing repository `LICENSE`). Nothing in
-the console code was changed by the review.
+covered and thirteen findings. It found no release-blocking console defect. Two
+of its findings were resolved afterwards: F4 (a duplicate DOM id between the
+Services page and the legacy Catalog page) and F13 (the legacy "Request a
+deployment" form, now collapsed under an **Experimental** label that says plainly
+that Launchpad does not deploy). The missing repository `LICENSE` is an operator
+decision and is still open.
 
 The [v0.2 UX backlog](v0.2-ux-backlog.md) turns the findings into
 recommendations, and says for each whether the existing APIs are enough or
@@ -553,6 +555,36 @@ The screenshots in the repository `README.md` and in `docs/images/` show
 synthetic demonstration data only (a fictional organization, reserved example
 domains and the documentation account number `123456789012`), at a fixed
 1280 by 800 viewport.
+
+### Demonstration installation
+
+`web/console/scripts/demo/demo.sh` starts a disposable local installation
+(PostgreSQL, a throwaway Keycloak and the platform built from your checkout),
+fills it with synthetic data through the public API (six services, Kubernetes and
+S3 destinations, Woodpecker and GitHub Actions reporters, succeeded, failed,
+rolled-back, in-progress and unmatched observations), captures the screenshots
+and removes everything it created. Use it to develop the console against
+realistic pages, to regenerate `docs/images/` and to demonstrate Launchpad.
+It is documented in [its README](../web/console/scripts/demo/README.md) and checked
+by `demo.sh selftest` and by unit tests that run with `npm test`.
+
+### The experimental deployment-request interface
+
+The older **Catalog** service page still has a **Request a deployment** form. It is
+the interface to the experimental, validation-only request foundation, and it is
+**not part of observed mode**:
+
+- It sits in a collapsed panel labelled **Experimental** with a note that Launchpad
+  does not deploy. A request follows the environment's approval policy and, once
+  eligible, becomes a job for a local validation-only worker. Nothing is deployed,
+  and cloud execution stays disabled.
+- Only this interface uses an environment's **approval policy** and the
+  **request** and **approve** capabilities of environment access grants. Observed-mode
+  reporting does not: it uses machine identities and their `release.register` and
+  `deployment.observation.report` grants.
+- The backend routes and their authorization are unchanged; only how the console
+  presents them changed. To see what pipelines have deployed use **Deployments**;
+  to connect a pipeline use **Onboarding**.
 
 ## Verifying
 

@@ -1,0 +1,200 @@
+import { describe, expect, it } from "vitest";
+import { cookieHeader, formAction, parseSetCookies } from "../scripts/demo/lib/api.mjs";
+import * as plan from "../scripts/demo/lib/plan.mjs";
+import { buildExtendedShotSpecs, buildShotSpecs, forbiddenStrings } from "../scripts/demo/lib/shots-spec.mjs";
+
+// The demonstration tooling (web/console/scripts/demo) is only useful, and only safe to publish, if the data it creates
+// is complete, repeatable and entirely synthetic. These tests need no running installation.
+
+const NOW = new Date("2026-12-07T12:00:00Z");
+const sources = import.meta.glob("../scripts/demo/**/*.{mjs,sh,md}", { query: "?raw", import: "default", eager: true }) as Record<string, string>;
+
+const slugPattern = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?$/;
+const ids = {
+  services: Object.fromEntries(plan.services.map((s) => [s.slug, `svc_${s.slug}`])),
+  environments: Object.fromEntries(plan.environments.map((e) => [e.slug, `env_${e.slug}`])),
+  bindings: Object.fromEntries(plan.onboardedServices().flatMap((s) => s.envs.map((e) => [`${s.slug}/${e}`, { id: `binding_${s.slug}_${e}`, revision: 1 }]))),
+};
+
+describe("demonstration data plan", () => {
+  it("is internally consistent", () => {
+    const envSlugs = new Set(plan.environments.map((e) => e.slug));
+    const teamSlugs = new Set(plan.teams.map((t) => t.slug));
+    const projectSlugs = new Set(plan.projects.map((p) => p.slug));
+    for (const s of plan.services) {
+      expect(s.slug).toMatch(slugPattern);
+      expect(teamSlugs.has(s.team)).toBe(true);
+      expect(projectSlugs.has(s.project)).toBe(true);
+      for (const e of s.envs) expect(envSlugs.has(e)).toBe(true);
+    }
+    for (const t of [...plan.teams, ...plan.projects, ...plan.environments]) expect(t.slug).toMatch(slugPattern);
+    expect(new Set(plan.services.map((s) => s.slug)).size).toBe(plan.services.length);
+    for (const o of plan.observations) {
+      const s = plan.services.find((x) => x.slug === o.service)!;
+      expect(s, o.service).toBeDefined();
+      expect(s.envs).toContain(o.env);
+      expect(s.onboarded).not.toBe(false); // an un-onboarded service must stay un-onboarded
+    }
+  });
+
+  it("covers the cases a demonstration needs", () => {
+    expect(new Set(plan.observations.map((o) => o.outcome))).toEqual(new Set(plan.OUTCOMES));
+    expect(plan.observations.filter((o) => o.registered === false)).toHaveLength(1); // one unmatched release
+    expect(new Set(plan.services.map((s) => s.kind))).toEqual(new Set(["kubernetes", "s3"]));
+    expect(new Set(plan.onboardedServices().map((s) => s.ci))).toEqual(new Set(["woodpecker", "github-actions"]));
+    expect(plan.teams.length).toBeGreaterThan(1);
+    expect(plan.projects.length).toBeGreaterThan(1);
+    expect(new Set(Object.values(plan.clusters)).size).toBeGreaterThan(1); // more than one Kubernetes cluster
+    expect(plan.services.some((s) => s.onboarded === false)).toBe(true);
+    expect(plan.users.map((u) => u.role).sort()).toEqual(["admin", "member"]);
+  });
+
+  it("builds well-formed releases and destinations", () => {
+    for (const s of plan.services) {
+      for (const n of [1, 2]) {
+        const r = plan.releaseFor(s, n);
+        expect(r.source_commit).toMatch(/^[0-9a-f]{40}$/);
+        expect(r.artifacts[0]!.digest).toMatch(/^sha256:[0-9a-f]{64}$/);
+        expect(r.artifacts[0]!.type).toBe(s.kind === "s3" ? "static-bundle" : "oci-image");
+        expect(plan.releaseFor(s, n)).toEqual(r); // deterministic
+      }
+      for (const e of s.envs) {
+        const d = plan.destinationFor(s, e);
+        if (d.type === "kubernetes") expect(d.locator.cluster_id).toBe(plan.clusters[e as keyof typeof plan.clusters]);
+        else expect(d.locator.account_id).toBe(plan.ACCOUNT_ID);
+      }
+    }
+  });
+
+  it("builds observation requests the API will accept", () => {
+    plan.observations.forEach((obs, index) => {
+      const req = plan.observationRequest(obs, index, ids, NOW);
+      expect(req.schema).toBe(1);
+      expect(req.run.id).toMatch(/^[0-9a-f]{64}$/);
+      expect(req.events[0]!.kind).toBe("started");
+      expect(req.events[0]!.data).toEqual({});
+      const finish = req.events[1];
+      if (obs.outcome === "in_progress") expect(finish).toBeUndefined();
+      else {
+        expect(finish!.kind).toBe("finished");
+        expect(Date.parse(finish!.occurred_at)).toBeGreaterThan(Date.parse(req.events[0]!.occurred_at));
+      }
+      if (obs.outcome === "failed" || obs.outcome === "rolled_back") expect((finish!.data as { failure?: unknown }).failure).toEqual({ code: "health" });
+      if (obs.outcome === "rolled_back") expect((finish!.data as { rollback?: unknown }).rollback).toEqual({ attempted: true, verified: true });
+      expect(req.destination).toEqual(plan.destinationFor(plan.services.find((s) => s.slug === obs.service)!, obs.env));
+      expect(req.source).toEqual(plan.sourceFor(plan.services.find((s) => s.slug === obs.service)!));
+      // never in the future, and always inside the late-report window
+      for (const e of req.events) {
+        const age = (NOW.getTime() - Date.parse(e.occurred_at)) / 60_000;
+        expect(age).toBeGreaterThanOrEqual(0);
+        expect(age).toBeLessThanOrEqual(plan.MAX_REPORT_AGE_MINUTES);
+      }
+      expect(plan.observationRequest(obs, index, ids, NOW)).toEqual(req); // repeatable
+    });
+  });
+
+  it("gives every run its own identity", () => {
+    const runIds = plan.observations.map((o) => plan.runIdFor(plan.services.find((s) => s.slug === o.service)!, o.run));
+    expect(new Set(runIds).size).toBe(runIds.length);
+  });
+
+  it("keeps credential lifetimes inside the platform's 90 day limit", () => {
+    for (const s of plan.onboardedServices()) expect((s as { credentialDays: number }).credentialDays).toBeLessThanOrEqual(90);
+    expect(plan.onboardedServices().some((s) => (s as { credentialDays: number }).credentialDays < 14)).toBe(true); // one about to expire
+  });
+});
+
+describe("demonstration data is synthetic", () => {
+  const allText = Object.entries(sources).filter(([name]) => !name.endsWith("README.md") || true);
+
+  it("uses only reserved or documentation identifiers", () => {
+    expect(allText.length).toBeGreaterThan(5);
+    for (const [name, text] of allText) {
+      for (const m of text.matchAll(/\b\d{12}\b/g)) if (!/^0+$/.test(m[0])) expect(m[0], `${name}: 12-digit number`).toBe(plan.ACCOUNT_ID);
+      for (const m of text.matchAll(/\b(\d{1,3}\.){3}\d{1,3}\b/g)) expect(m[0], `${name}: IP address`).toBe("127.0.0.1");
+      for (const m of text.matchAll(/[\w.+-]+@([\w-]+\.[\w.-]+)/g)) expect(m[1], `${name}: e-mail domain`).toBe("example.test");
+      for (const m of text.matchAll(/https?:\/\/([a-z0-9.-]+)/gi)) {
+        expect(["127.0.0.1", "localhost", "example.test", "github.com", "docs.aws.amazon.com", "quay.io"].some((h) => m[1] === h || m[1]!.endsWith(`.${h}`)), `${name}: host ${m[1]}`).toBe(true);
+      }
+      expect(text, name).not.toMatch(/AKIA[0-9A-Z]{16}|-----BEGIN [A-Z ]*PRIVATE KEY|ghp_[A-Za-z0-9]{20,}/);
+      expect(text, name).not.toMatch(/kkjorsvik|stenvik|forgejo|\.k8s\./i);
+    }
+  });
+
+  it("names only reserved example domains for CI and registry hosts", () => {
+    expect(plan.CI_HOSTS.woodpecker.endsWith(".example.test")).toBe(true);
+    expect(plan.REGISTRY.endsWith(".example.test")).toBe(true);
+    for (const u of plan.users) expect(u.email.endsWith("@example.test")).toBe(true);
+  });
+});
+
+describe("demo.sh safety", () => {
+  const script = sources["../scripts/demo/demo.sh"]!;
+
+  it("scrubs real Launchpad settings but keeps its own LAUNCHPAD_DEMO_* settings", () => {
+    const keep = script.indexOf("LAUNCHPAD_DEMO_*) ;;");
+    const scrub = script.indexOf("LAUNCHPAD_*|WORKOS_*|KC_INTEROP_*) unset");
+    expect(keep).toBeGreaterThan(-1);
+    expect(scrub).toBeGreaterThan(keep); // the exemption must come first, or selftest would not be isolated
+  });
+
+  it("only ever talks to loopback and its own compose project", () => {
+    expect(script).toContain("set -euo pipefail");
+    const code = script.split("\n").filter((line) => !line.trimStart().startsWith("#")).join("\n"); // comments may name the files it avoids
+    expect(code).not.toMatch(/production\.env|local\.env/);
+    expect(script).toContain('docker compose -p "$project"');
+  });
+});
+
+describe("screenshot specs", () => {
+  const shotIds = {
+    services: ids.services,
+    environments: ids.environments,
+    machines: Object.fromEntries(plan.onboardedServices().map((s) => [s.slug, `machine_${s.slug}`])),
+    rolledBackObservation: "obs_rolled",
+    failedObservation: "obs_failed",
+  };
+
+  it("produces the README gallery with stable names at one viewport", () => {
+    const specs = buildShotSpecs(shotIds);
+    expect(specs.map((s) => s.name)).toEqual([
+      "console-overview", "console-services", "console-service-detail", "console-deployments", "console-deployment-detail",
+      "console-deployment-timeline", "console-destinations", "console-onboarding-complete", "console-deployment-detail-dark", "console-deployments-dark",
+    ]);
+    expect(new Set(specs.map((s) => `${s.w}x${s.h}`))).toEqual(new Set(["1280x800"]));
+    expect(specs.filter((s) => s.scheme === "dark")).toHaveLength(2);
+    expect(specs.find((s) => s.name === "console-deployment-timeline")!.js).toContain("Event timeline");
+  });
+
+  it("produces extra review pages, including a narrow viewport and a member session", () => {
+    const specs = buildExtendedShotSpecs(shotIds);
+    expect(specs.some((s) => s.as === "member")).toBe(true);
+    const narrow = specs.find((s) => s.name === "extra-narrow-deployments")!;
+    expect(narrow.w).toBe(390);
+    expect(narrow.mobile).toBe(true);
+  });
+
+  it("lists generated secrets so a page that shows one is refused", () => {
+    const state = { passwords: { avery: "p4ssw0rd-avery" }, env: { LAUNCHPAD_SESSION_SECRET: "s".repeat(32), KC_INTEROP_ADMIN_PASSWORD: "short" } };
+    const secrets = { "checkout-api": "lpm_secret_value_123" };
+    const list = forbiddenStrings(state, secrets);
+    expect(list).toContain("p4ssw0rd-avery");
+    expect(list).toContain("lpm_secret_value_123");
+    expect(list).toContain("s".repeat(32));
+    expect(list).not.toContain("short"); // too short to match safely
+  });
+});
+
+describe("HTTP helpers", () => {
+  it("parses Set-Cookie values and rebuilds a Cookie header", () => {
+    const jar = parseSetCookies(["launchpad_session=abc.def; Path=/; HttpOnly; SameSite=Lax", "launchpad_csrf=xyz; Path=/; SameSite=Strict", "bad"]);
+    expect(jar).toEqual({ launchpad_session: "abc.def", launchpad_csrf: "xyz" });
+    expect(cookieHeader(jar)).toBe("launchpad_session=abc.def; launchpad_csrf=xyz");
+  });
+
+  it("finds the login form action and decodes escaped ampersands", () => {
+    const html = '<html><form id="kc-form-login" onsubmit="x" method="post" action="http://127.0.0.1:1/realms/x/login-actions/authenticate?session_code=a&amp;execution=b">';
+    expect(formAction(html)).toBe("http://127.0.0.1:1/realms/x/login-actions/authenticate?session_code=a&execution=b");
+    expect(() => formAction("<html>no form</html>")).toThrow(/no login form/);
+  });
+});

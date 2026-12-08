@@ -162,7 +162,7 @@
         </section>
         <div class="overview-links" data-console-page="overview">
           <button class="panel overview-link" type="button" data-open-page="catalog"><span class="overview-link-icon">▦</span><span><strong>Catalog</strong><small>Register services and group them into projects.</small></span><span aria-hidden="true">→</span></button>
-          <button class="panel overview-link" type="button" data-open-page="delivery"><span class="overview-link-icon">⇧</span><span><strong>Delivery</strong><small>Manage releases, deployments, environments, and permissions.</small></span><span aria-hidden="true">→</span></button>
+          <button class="panel overview-link" type="button" data-open-page="delivery"><span class="overview-link-icon">⇧</span><span><strong>Delivery</strong><small>Create environments. Approval policy and access grants belong to the experimental request flow.</small></span><span aria-hidden="true">→</span></button>
           <button class="panel overview-link" type="button" data-open-page="organization"><span class="overview-link-icon">◉</span><span><strong>Organization & access</strong><small>Manage teams, members, roles, and invitations.</small></span><span aria-hidden="true">→</span></button>
         </div>
 
@@ -394,30 +394,31 @@
             </table>
           </div>
           <p id="releases-empty" class="empty-state" hidden>No release records for this service.</p>
-          <div class="subsection-divider">
-            <p class="eyebrow">Deployment intent</p>
-            <h3>Request a deployment</h3>
-          </div>
-          <p class="muted">A request follows the environment approval policy. Once eligible, Launchpad records a job for the local validation-only worker. Its attempt history is shown below; cloud deployment remains disabled.</p>
-          <form id="deployment-request-form" class="deployment-request-form">
-            <div class="field">
-              <label for="request-release">Release</label>
-              <select id="request-release" name="release_id" required></select>
+          <details id="deployment-requests-experimental" class="experimental-panel">
+            <summary><span class="experimental-badge">Experimental</span> Validation-only deployment requests <span class="muted">(not part of observed mode)</span></summary>
+            <div class="experimental-body">
+              <p class="experimental-note"><strong>Launchpad does not deploy.</strong> This is an experimental interface that is not part of observed mode. A request follows the environment approval policy and, once eligible, becomes a job for a local validation-only worker. Nothing is deployed and cloud execution is disabled. To see what your pipelines have deployed, use <a href="#/deployments">Deployments</a>. To connect a pipeline, use <a href="#/onboarding">Onboarding</a>.</p>
+              <form id="deployment-request-form" class="deployment-request-form">
+                <div class="field">
+                  <label for="request-release">Release</label>
+                  <select id="request-release" name="release_id" required></select>
+                </div>
+                <div class="field">
+                  <label for="request-environment">Authorized environment</label>
+                  <select id="request-environment" name="environment_id" required></select>
+                </div>
+                <button class="button button-primary" type="submit">Create request</button>
+              </form>
+              <p id="deployment-request-hint" class="empty-state" hidden>Record a release and grant this account deployment request access to a bound environment before creating a request.</p>
+              <div class="table-wrap team-table">
+                <table>
+                  <thead><tr><th>Environment</th><th>Release</th><th>Requested</th><th>Approval</th><th>Job</th><th>Status</th><th>Attempt history</th><th></th></tr></thead>
+                  <tbody id="deployment-request-rows"></tbody>
+                </table>
+              </div>
+              <p id="deployment-requests-empty" class="empty-state" hidden>No deployment requests for this service.</p>
             </div>
-            <div class="field">
-              <label for="request-environment">Authorized environment</label>
-              <select id="request-environment" name="environment_id" required></select>
-            </div>
-            <button class="button button-primary" type="submit">Create request</button>
-          </form>
-          <p id="deployment-request-hint" class="empty-state" hidden>Record a release and grant this account deployment request access to a bound environment before creating a request.</p>
-          <div class="table-wrap team-table">
-            <table>
-              <thead><tr><th>Environment</th><th>Release</th><th>Requested</th><th>Approval</th><th>Job</th><th>Status</th><th>Attempt history</th><th></th></tr></thead>
-              <tbody id="deployment-request-rows"></tbody>
-            </table>
-          </div>
-          <p id="deployment-requests-empty" class="empty-state" hidden>No deployment requests for this service.</p>
+          </details>
         </section>
 
         <section id="service-repository-detail" class="panel section-panel" data-console-page="catalog" hidden>
@@ -456,7 +457,7 @@
               <h2>Environments</h2>
             </div>
           </div>
-          <p class="muted">Environments are named targets such as dev, staging, and production. This records Launchpad metadata and an approval policy only; cloud connections and deployments are separate follow-on work.</p>
+          <p class="muted">Environments are named targets such as dev, staging, and production. This records Launchpad metadata and an approval policy only; cloud connections and deployments are separate follow-on work. The approval policy applies only to the experimental, validation-only deployment requests; observed mode does not use it.</p>
           <p class="legacy-pointer">Where deployments go is registered on the <a href="#/destinations">Destinations</a> page, reporting identities and credentials are on <a href="#/machines">Machine identities</a>, and <a href="#/providers">Providers</a> holds provider connections. Environments are created here.</p>
           <form id="environment-form" class="invite-form">
             <div class="field">
@@ -494,7 +495,7 @@
             </div>
             <button id="close-environment-grants" class="button button-quiet" type="button">Close</button>
           </div>
-          <p class="muted">Grant only the capabilities each person or team needs. Revoking a grant takes effect on their next API request. Service environment bindings are managed separately.</p>
+          <p class="muted">Grant only the capabilities each person or team needs. Revoking a grant takes effect on their next API request. Service environment bindings are managed separately. The request and approve capabilities apply only to the experimental, validation-only deployment requests; observed-mode reporting uses machine identities and their grants instead.</p>
           <form id="environment-grant-form" class="environment-grant-form">
             <div class="field field-role">
               <label for="grant-principal-kind">Grant to</label>
