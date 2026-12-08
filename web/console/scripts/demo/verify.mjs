@@ -26,7 +26,19 @@ if (!args.includes("--shots-only")) {
   check(`${expectedBindings} destinations`, bindings.length === expectedBindings, String(bindings.length));
   check("Kubernetes and S3 destinations", ["kubernetes", "aws-s3"].every((t) => bindings.some((b) => b.destination_type === t)));
   const machines = await admin.items("/v1/machine-identities");
-  check(`${plan.onboardedServices().length} reporting identities`, machines.length === plan.onboardedServices().length);
+  const expectedMachines = plan.onboardedServices().length + plan.diagnosticScenarios.length;
+  check(`${expectedMachines} reporting identities (${plan.diagnosticScenarios.length} of them diagnostic scenarios)`, machines.length === expectedMachines, String(machines.length));
+  // Each scenario must produce the diagnostic it was built for, from the real endpoint.
+  const seededIds = state.read("seed-ids.json", null);
+  for (const scenario of plan.diagnosticScenarios) {
+    const machineId = seededIds?.scenarioMachines?.[scenario.key];
+    const serviceId = seededIds?.ids?.services?.[scenario.service];
+    const environmentId = seededIds?.ids?.environments?.[scenario.env];
+    if (!machineId || !serviceId || !environmentId) { check(`diagnostic scenario ${scenario.key} was seeded`, false); continue; }
+    const d = await admin.get(`/v1/machine-identities/${machineId}/reporting-diagnostics?service_id=${serviceId}&environment_id=${environmentId}`);
+    const missing = scenario.expect.filter((code) => !d.issues.includes(code));
+    check(`diagnostic scenario ${scenario.key}: ${scenario.expect.length ? scenario.expect.join(", ") : "complete configuration"}`, missing.length === 0 && (scenario.expect.length > 0 || d.configuration_complete === true) && d.reporting.ever_reported === false, `${d.issues.join(",")} complete=${d.configuration_complete} reported=${d.reporting.ever_reported}`);
+  }
   const sources = new Set(machines.map((m) => m.source?.system));
   check("Woodpecker and GitHub Actions reporters", sources.has("woodpecker") && sources.has("github-actions"), [...sources].join(","));
   const runs = await admin.items("/v1/deployment-observations?limit=100");

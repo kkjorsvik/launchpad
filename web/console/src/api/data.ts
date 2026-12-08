@@ -1,6 +1,7 @@
 import { get } from "./client";
 import {
   parseDashboardSummary,
+  parseReportingDiagnostics,
   parseServiceSummaryPage,
   parseDestinationBinding,
   parseServiceDestination,
@@ -24,6 +25,7 @@ import {
   parseTeams,
   type CurrentUser,
   type DashboardSummary,
+  type ReportingDiagnostics,
   type ServiceSummaryPage,
   type SummaryRange,
   type ServiceOperationalSummary,
@@ -301,4 +303,16 @@ export async function listAllServiceSummaries(range: SummaryRange, signal?: Abor
     after = page.nextAfter;
   }
   return { items, complete: false, window: window as ServiceSummaryPage["window"] };
+}
+
+// ---- reporting diagnostics (administrator-only) -----------------------------------------
+
+/**
+ * GET /v1/machine-identities/{id}/reporting-diagnostics: persisted configuration and historical accepted-report
+ * evidence for one identity, service and environment. It does not test a credential or a pipeline. Credential
+ * metadata is one page (up to 100); the counts always cover every credential.
+ */
+export async function getReportingDiagnostics(machineId: string, serviceId: string, environmentId: string, signal?: AbortSignal): Promise<ReportingDiagnostics> {
+  const query: Record<string, string | number | undefined> = { service_id: serviceId, environment_id: environmentId, limit: 100 };
+  return parseReportingDiagnostics(await get(`/v1/machine-identities/${encodeURIComponent(machineId)}/reporting-diagnostics`, query, signal));
 }

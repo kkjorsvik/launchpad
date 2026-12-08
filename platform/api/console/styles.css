@@ -3438,4 +3438,281 @@ a.activity-title:hover {
   margin-top: 14px;
 }
 
+/* src/styles/diagnostics.css */
+.status-line.status-warning {
+  color: var(--warn-fg-strong, var(--warn-fg));
+  background: var(--warn-bg);
+  border: 1px solid var(--warn-line);
+}
+.status-line.status-note {
+  color: var(--text-2);
+  background: var(--surface-2, var(--chip));
+  border: 1px solid var(--line-strong, var(--line));
+}
+.diagnostics {
+  display: grid;
+  gap: 14px;
+}
+.diag-asof {
+  margin: 0;
+  font-size: 12.5px;
+}
+.diag-section {
+  padding: 14px 16px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+.diag-section h4 {
+  margin: 0 0 4px;
+  font-size: 14.5px;
+}
+.diag-history {
+  background: var(--surface-2, var(--surface));
+  border-style: dashed;
+}
+.diag-note {
+  margin: 0 0 10px;
+  color: var(--muted);
+  font-size: 12.5px;
+}
+.diag-rows {
+  display: grid;
+  gap: 0;
+  margin: 0 0 12px;
+  padding: 0;
+  list-style: none;
+}
+.diag-row {
+  display: grid;
+  grid-template-columns: 3.4em minmax(130px, 200px) minmax(0, 1fr);
+  align-items: baseline;
+  gap: 4px 12px;
+  padding: 7px 0;
+  border-top: 1px solid var(--line);
+  font-size: 13px;
+}
+.diag-row:first-child {
+  border-top: 0;
+}
+.diag-label {
+  font-weight: 650;
+}
+.diag-detail {
+  overflow-wrap: anywhere;
+}
+.diag-mark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 2.8em;
+  padding: 1px 6px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: .04em;
+  text-transform: uppercase;
+}
+.diag-mark-ok {
+  color: var(--ok-fg);
+  background: var(--ok-bg);
+  border-color: var(--ok-line);
+}
+.diag-mark-fix {
+  color: var(--danger-fg);
+  background: var(--danger-bg);
+  border-color: var(--danger-line);
+}
+.diag-mark-note {
+  color: var(--text-3);
+  background: var(--chip);
+  border-color: var(--line);
+}
+.diag-issues {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.diag-issue {
+  padding: 10px 14px;
+  border: 1px solid var(--line);
+  border-left-width: 4px;
+  border-radius: 9px;
+  background: var(--surface);
+}
+.diag-issue-fix {
+  border-left-color: var(--danger-fg);
+}
+.diag-issue-note {
+  border-left-color: var(--faint);
+}
+.diag-issue p {
+  margin: 0 0 4px;
+  font-size: 13px;
+}
+.diag-issue-title {
+  font-weight: 650;
+}
+.diag-issue-detail {
+  color: var(--text-2);
+  max-width: 78ch;
+}
+.diag-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  margin: 4px 0 0;
+  font-size: 12.5px;
+}
+.diag-pickers {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 12px;
+  margin-bottom: 12px;
+}
+.diag-block {
+  display: grid;
+  gap: 4px;
+}
+.diag-evidence {
+  margin: 0 0 10px;
+}
+.scope-marks {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.scope-mark {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  font-size: 11.5px;
+  font-weight: 650;
+  white-space: nowrap;
+}
+.scope-active {
+  color: var(--ok-fg);
+  background: var(--ok-bg);
+  border-color: var(--ok-line);
+}
+.scope-revoked {
+  color: var(--danger-fg);
+  background: var(--danger-bg);
+  border-color: var(--danger-line);
+}
+.scope-missing {
+  color: var(--text-3);
+  background: var(--chip);
+}
+.expiry {
+  font-weight: 650;
+  font-size: 12.5px;
+}
+.expiry-ok {
+  color: var(--ok-fg);
+}
+.expiry-warn {
+  color: var(--warn-fg);
+}
+.expiry-danger {
+  color: var(--danger-fg);
+}
+.short-id {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.short-id code {
+  font-size: 12px;
+}
+.diag-credentials {
+  table-layout: fixed;
+  width: 100%;
+}
+.diag-credentials th,
+.diag-credentials td {
+  overflow-wrap: anywhere;
+  vertical-align: top;
+}
+.diag-limits {
+  margin-top: 2px;
+}
+.integration-guide h4 {
+  margin: 14px 0 6px;
+  font-size: 13.5px;
+}
+.exit-table td,
+.exit-table th {
+  vertical-align: top;
+  font-size: 12.5px;
+}
+@media (max-width: 700px) {
+  .diag-row {
+    grid-template-columns: 3.4em minmax(0, 1fr);
+  }
+  .diag-detail {
+    grid-column: 1 / -1;
+  }
+  .diag-credentials,
+  .diag-credentials tbody {
+    display: block;
+  }
+  .diag-credentials thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+  }
+  .diag-credentials tr {
+    display: grid;
+    gap: 6px 14px;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    margin-bottom: 10px;
+    padding: 10px 12px;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+  }
+  .diag-credentials th,
+  .diag-credentials td {
+    display: block;
+    padding: 0;
+    border: 0;
+  }
+  .diag-credentials th {
+    grid-column: 1 / -1;
+  }
+  .diag-credentials td::before {
+    content: attr(data-label);
+    display: block;
+    color: var(--muted);
+    font-size: 10.5px;
+    font-weight: 700;
+    letter-spacing: .07em;
+    text-transform: uppercase;
+  }
+}
+.diag-credentials tbody th {
+  text-transform: none;
+  letter-spacing: 0;
+  font-size: 12px;
+  font-weight: 400;
+  white-space: normal;
+  text-align: left;
+}
+.diag-credentials th:nth-child(1),
+.diag-credentials td:nth-child(1) {
+  width: 27%;
+}
+.diag-credentials .short-id {
+  flex-wrap: wrap;
+}
+
 /* src/styles/index.css */

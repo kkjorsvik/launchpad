@@ -13,6 +13,7 @@
 import { describe, expect, it } from "vitest";
 import {
   parseDashboardSummary,
+  parseReportingDiagnostics,
   parseServiceSummaryPage,
   parseDestinationBinding,
   parseEnvironmentMetadata,
@@ -367,8 +368,8 @@ describe.skipIf(!base || !token)("live control plane contract", () => {
         }
         const bindings: ReturnType<typeof parseDestinationBinding>[] = [];
         for (const raw of ((await get(`/v1/destination-bindings?service_id=${service.id}`)) as unknown[])) bindings.push(parseDestinationBinding(raw));
-        const observations = parsePage(await get(`/v1/deployment-observations?service_id=${service.id}&environment_id=${env.id}`), "list", parseObservationRun).items;
-        return { service: parseService(await get(`/v1/services/${service.id}`)), environmentId: env.id, bindings, identities, selectedIdentityId: identity.id, observations };
+        const diagnostics = parseReportingDiagnostics(await get(`/v1/machine-identities/${identity.id}/reporting-diagnostics?service_id=${service.id}&environment_id=${env.id}`));
+        return { service: parseService(await get(`/v1/services/${service.id}`)), environmentId: env.id, bindings, identities, selectedIdentityId: identity.id, evidence: { status: "ready" as const, diagnostics, otherReport: null } };
       };
 
       // Everything up to the pipeline is done, from the real records, and the pipeline is the next step.
@@ -386,14 +387,68 @@ describe.skipIf(!base || !token)("live control plane contract", () => {
 
       const after = onboardingProgress(await loadFacts());
       expect(after.currentStepId, type).toBeNull();
-      const run = after.receivedObservation!;
-      // The run records which machine identity reported it, which is how completion is tied to the chosen identity.
-      expect(run.identity.reporterId).toBe(identity.id);
-      expect(run.derived.binding.reference).toEqual({ id: binding.id, revision: 1 });
-      expect(run.derived.binding.match).toBe("matched");
+      // Completion comes from the identity's own accepted history for exactly this pair, not from a window of recent reports.
+      const latest = after.received!;
+      expect(after.diagnostics!.machine.id).toBe(identity.id);
+      expect(latest.bindingId).toBe(binding.id);
+      expect(latest.bindingRevision).toBe(1);
+      expect(latest.bindingMatch).toBe("matched");
       // The exact-revision read the observation page uses returns that revision.
       expect(parseServiceDestination(await get(`/v1/services/${service.id}/destination-bindings/${binding.id}/revisions/1`)).revision).toBe(1);
     }
+  });
+
+  it("reads real reporting diagnostics through a grant and credential lifecycle, keeping configuration and history apart", async () => {
+    const unique = Date.now().toString(36);
+    const [team] = parseTeams(await get("/v1/teams"));
+    const envs = (await get("/v1/environments")) as { id: string }[];
+    const env = envs[0]!;
+    const service = parseService((await send("POST", "/v1/services", bodies.service({ slug: `diag-${unique}`, name: `Diag ${unique}`, owningTeamId: team!.id, environmentIds: [env.id] }))).json);
+    const diagnose = async (machineId: string) => parseReportingDiagnostics(await get(`/v1/machine-identities/${machineId}/reporting-diagnostics?service_id=${service.id}&environment_id=${env.id}`));
+    const identity = parseMachineIdentity((await send("POST", "/v1/machine-identities", bodies.machineName(`Diagnostics ${unique}`))).json);
+
+    // Nothing is configured: the codes explain it, in the server's order, and nothing has reported.
+    const bare = await diagnose(identity.id);
+    expect(bare.configurationComplete).toBe(false);
+    expect(bare.issues).toEqual(expect.arrayContaining(["destination_missing", "source_missing", "release_grant_missing", "observation_grant_missing", "credentials_missing"]));
+    expect(bare.reporting).toEqual({ everReported: false, latest: null });
+
+    parseMachineIdentity((await send("PUT", `/v1/machine-identities/${identity.id}/source`, bodies.machineSource("woodpecker", "ci.example.test"))).json);
+    parseDestinationBinding((await send("POST", "/v1/destination-bindings", bodies.bindingCreate(service.id, env.id, { destinationType: "kubernetes", locator: { cluster_id: "diag", namespace: "sites", workload_kind: "deployment", workload_name: `d-${unique}` }, executionConnectionId: null, enabled: true }))).json);
+    const reportGrant = parseMachineGrant((await send("POST", `/v1/machine-identities/${identity.id}/grants`, bodies.grant("deployment.observation.report", service.id, env.id))).json);
+    const expiresAt = new Date(Date.now() + 7 * 24 * 3600 * 1000).toISOString().replace(/\.\d{3}Z$/, "Z");
+    const reportOnly = parseIssuedCredential((await send("POST", `/v1/machine-identities/${identity.id}/credentials`, bodies.credentialIssue([reportGrant.id], expiresAt))).json);
+
+    // Observation-only: usable, but not the single-credential workflow, and the release grant is the thing to fix.
+    const observationOnly = await diagnose(identity.id);
+    expect(observationOnly.issues).toEqual(["release_grant_missing"]);
+    expect(observationOnly.credentials.counts).toMatchObject({ total: 1, active: 1, activeWithObservationScope: 1, activeWithReleaseScope: 0, activeWithBothScopes: 0 });
+
+    // A grant added later does not extend the credential issued earlier.
+    const releaseGrant = parseMachineGrant((await send("POST", `/v1/machine-identities/${identity.id}/grants`, bodies.grant("release.register", service.id, null))).json);
+    const immutable = await diagnose(identity.id);
+    expect(immutable.issues).toContain("release_scope_not_covered");
+    expect(immutable.credentials.items[0]).toMatchObject({ releaseScope: "missing", observationScope: "active" });
+
+    // A new credential that carries both completes the configuration, which still says nothing about a report.
+    const both = parseIssuedCredential((await send("POST", `/v1/machine-identities/${identity.id}/credentials`, bodies.credentialIssue([reportGrant.id, releaseGrant.id], expiresAt))).json);
+    const complete = await diagnose(identity.id);
+    expect(complete).toMatchObject({ configurationComplete: true, issues: [] });
+    expect(complete.credentials.counts.activeWithBothScopes).toBe(1);
+    expect(complete.reporting.everReported).toBe(false);
+    expect(JSON.stringify(complete)).not.toContain(both.secret);
+    expect(JSON.stringify(complete)).not.toContain(reportOnly.secret);
+
+    // Revoking the release grant is history on the credential that carried it, and a different issue code from "never granted".
+    expect((await send("POST", `/v1/machine-identities/${identity.id}/grants/${releaseGrant.id}/revoke`)).status).toBe(200);
+    const revoked = await diagnose(identity.id);
+    expect(revoked.issues).toContain("release_grant_revoked");
+    expect(revoked.releaseGrant).toMatchObject({ status: "revoked", revokedCount: 1 });
+    expect(revoked.credentials.items.find((c) => c.id === both.credential.id)!.releaseScope).toBe("revoked");
+
+    // Unknown and foreign inputs are not found, and a non-administrator path is the server's to refuse.
+    expect((await send("GET", `/v1/machine-identities/${identity.id}/reporting-diagnostics?service_id=svc_nope&environment_id=${env.id}`)).status).toBe(404);
+    expect((await send("GET", `/v1/machine-identities/${identity.id}/reporting-diagnostics?service_id=${service.id}`)).status).toBe(400);
   });
 
   it("follows the service lifecycle contract: revisions, idempotence, stale conflicts and onboarding's association step", async () => {

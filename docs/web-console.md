@@ -234,6 +234,75 @@ management, repository configuration and onboarding actions are unchanged.
 - **Window `since` is a lower bound only.** The list has no upper bound, so a report received after the page loaded can
   appear in a list that a count did not include.
 
+## Reporting diagnostics (v0.2)
+
+The reporting diagnostic answers one question for an administrator: *what do Launchpad's records say about this machine
+identity reporting for this service and environment?* It reads `GET /v1/machine-identities/{id}/reporting-diagnostics`
+([API](../platform/api/reporting-diagnostics.md)), which is read-only and administrator-only. The component is
+`src/ui/diagnostics.ts` and it is used in two places: the guided onboarding and the machine identity page.
+
+**Two parts that are never mixed.**
+
+- **Current configuration** (marked *registered*): the persisted records at one instant. Service and environment
+  association; the registered destination and whether it is enabled; the machine identity's status; its registered source;
+  the release-registration grant; the observation-reporting grant; credential scope coverage (how many active credentials
+  cover reporting, how many cover releases, how many cover both in *one* credential); and credential lifecycle (active,
+  expired, revoked, eligible to authenticate). Each row is marked OK, Fix or Note with a word, not only a colour.
+- **Historical reporting evidence** (marked *reported*): the latest accepted report from this identity for this exact
+  service and environment, read from the identity's whole history rather than a window of recent reports; the release
+  correlation and destination reference as they were when it arrived, with the current destination revision beside them
+  when it differs; and the identity's last authentication and last accepted report anywhere. A later change to a grant or
+  a destination does not rewrite it, and the section says so.
+
+**What it does not claim.** "Complete" means the stored configuration satisfies a single-credential release-and-report
+workflow. It does not mean the pipeline is healthy, connected, reachable or verified, and the wording never says so.
+Launchpad cannot see which secret is installed in a pipeline, whether the runner can reach it, whether a request was
+refused, or why a report did not arrive; the component states this, and does not guess a cause from a report that is
+unmatched or missing. Observation-only and split-credential setups can be intentional, so a configuration that is not the
+single-credential workflow is guidance, not a failure.
+
+**Guidance.** Each issue code has a title, an explanation and links to existing pages; nothing is created, granted, issued,
+rotated or changed from the diagnostic. The notable cases:
+
+| Situation | What the page says |
+| --- | --- |
+| Missing grant | Which grant, and what follows: without the release grant, releases cannot be registered and reports show as unmatched. |
+| Revoked grant | Different from "never granted". Adding it again does not restore the credentials that carried the old one. |
+| Credential lacks a scope | A credential holds only the grants it was issued with. Adding a grant later, or rotating, does not extend it: issue a new credential, update the pipeline's secret, then revoke the old one. |
+| Separate credentials per scope | A note, not a failure: fine if the pipeline uses one credential for releases and another for reports; the reviewed wrapper uses one for both. |
+| Expired or revoked credentials | Counts and per-credential state, and that a new credential is needed. |
+| Disabled identity | It cannot be re-enabled: create a new identity. |
+| Missing or disabled destination | Links to register one, or to revise it. |
+
+**Onboarding.** The workflow replaced its newest-25-reports search with the diagnostics. Once an identity and an
+environment are settled it reads the diagnostics for exactly that pair (again after every change, and every ten seconds
+while it waits for the first report). The last two steps are done only when the identity's own history shows an accepted
+report; if it has never reported but another identity has, the page says so and links to that report, using one exact
+request for the pair's newest report. A failed read is shown as unknown, never as "nothing reported". Onboarding is called
+**complete only when a report has arrived and the stored configuration is complete**: a report from a half-configured
+setup (for example, no release grant) shows a warning with the open items instead. A **Configuration check** section shows
+the full diagnostic. Resumability and the one-time secret panel are unchanged.
+
+**Machine identity page.** Administrators get a *Reporting diagnostics* section with a service picker and an environment
+picker filled from data they can already read (the visible services and their associated environments). With nothing in the
+address it suggests the first environment the identity holds an active reporting grant for. The choice is in the address
+(`#/machines/{id}?service_id=&environment_id=`). Credentials show state, the grants each carries, and expiry ("Expires in 5
+days" in a warning colour inside 14 days). Record IDs are short in lists with the full value as a tooltip and on copy; the
+identity's own page keeps the full ID. Credential metadata is unchanged: no secret, verifier or reference.
+
+**Reporting instructions.** The reporter configuration was checked against `platform/reporting/README.md` and
+`examples/reporting`. What changed: the release grant is "recommended", not "optional" (the wrapper registers a release
+before it reports, and without the grant that registration is refused and the report is recorded as unmatched); the check
+command (`launchpad-report identity`) is described as authenticating and showing the registered source without testing any
+grant; and a **Prerequisite checks and troubleshooting** disclosure was added for the CI system the identity is registered
+for, with the reporter's exit statuses (64, 65, 73, 75, 77, 130) and Woodpecker and GitHub Actions specifics (secret
+visibility, variables versus secrets, forks, run keys on restart, the source instance). It claims nothing about the
+installed credential.
+
+**Not covered.** An expired credential cannot be seeded in the demonstration installation (the API accepts only a future
+expiry), so expiry is covered by unit tests. The diagnostic lists one page of up to 100 credentials and says when more
+exist; the counts always cover all of them.
+
 ## Route inventory and API mapping
 
 | Screen / route | Endpoints used | Who | Status |
@@ -258,11 +327,12 @@ management, repository configuration and onboarding actions are unchanged.
 | Release detail and artifacts | `GET /v1/services/{id}/releases/{releaseId}` | anyone who can view the service | **done** |
 | Release ↔ deployment links | `GET /v1/deployment-observations?release_id=&service_id=`; `derived.release.id` on each observation | member, admin | **done** |
 | Destination inventory | `GET /v1/destination-bindings?limit=&after=` plus `service_id`, `environment_id`, `enabled` filters applied by the server | admin only | **done**; keyset-paged |
-| Guided onboarding | reads: `GET /v1/services/{id}`, `/v1/destination-bindings?service_id=`, `/v1/machine-identities` with each `/{id}/grants` and `/{id}/credentials`, `/v1/deployment-observations?service_id=&environment_id=`; writes: the existing destination, identity, source, grant and credential routes | admin only | **done** (increment 5) |
+| Guided onboarding | reads: `GET /v1/services/{id}`, `/v1/destination-bindings?service_id=`, `/v1/machine-identities` with each `/{id}/grants` and `/{id}/credentials`, `/v1/machine-identities/{id}/reporting-diagnostics` for the chosen identity and environment (and `/v1/deployment-observations?service_id=&environment_id=&limit=1` only when that identity has never reported, to see whether another has); writes: the existing destination, identity, source, grant and credential routes | admin only | **done** (increment 5) |
 | Service ↔ environment ↔ destination | `GET /v1/services/{id}` (associated environments) beside `GET /v1/services/{id}/destination-bindings` | member, admin | **done**: on the service page, one row per associated environment |
 | Destination detail and history | `GET /v1/destination-bindings/{id}`, `/revisions?limit&after_revision` | admin only | **done**; revisions oldest first, "changes" computed client-side |
 | Provider connections | `GET /v1/provider-connections` | admin only | **done**; references reduced to slot and kind |
 | Machine identity reporting | `GET /v1/machine-identities` (`last_used_at`, `last_reported_at`), `/{id}/grants`, `/{id}/credentials` | admin only | **done**; metadata only |
+| Reporting diagnostics | `GET /v1/machine-identities/{id}/reporting-diagnostics?service_id=&environment_id=&limit=100` | admin only | **done** (v0.2 increment 3); on the machine page and in onboarding |
 | Register a service | `POST /v1/services` (name, slug, owning team, optional project, environments), `GET /v1/teams`, `GET /v1/projects` | admin | **done** (increment 4) |
 | Register, revise, disable a destination | `POST /v1/destination-bindings`, `PUT /v1/destination-bindings/{id}` (with `expected_revision`), `POST /v1/destination-bindings/{id}/disable` | admin | **done** |
 | Provider connections: register, edit, disable | `POST`, `PUT /{id}`, `GET /{id}`, `POST /{id}/disable` on `/v1/provider-connections` | admin | **done** |

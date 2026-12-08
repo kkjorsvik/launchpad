@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { parseDestinationBinding, parseMachineCredential, parseMachineGrant, parseMachineIdentity, parseObservationRun, parseService } from "../src/api/contract";
-import { onboardingProgress, type IdentityFacts, type OnboardingFacts } from "../src/pages/onboarding/model";
-import { runJson } from "./fixtures";
+import { parseDestinationBinding, parseMachineCredential, parseMachineGrant, parseMachineIdentity, parseReportingDiagnostics, parseService } from "../src/api/contract";
+import { onboardingProgress, type EvidenceState, type IdentityFacts, type OnboardingFacts } from "../src/pages/onboarding/model";
+import { diagnosticsJson } from "./diagnostics-fixtures";
 import { bindingJson, credentialJson, grantJson, machineJson } from "./platform-fixtures";
 
 const now = new Date("2026-12-05T00:00:00Z");
@@ -11,14 +11,16 @@ const identity = (grants: Record<string, unknown>[], credentials: Record<string,
 const report = (environmentId: string, overrides: Record<string, unknown> = {}) => grantJson({ id: `grant_${environmentId}`, environment_id: environmentId, ...overrides });
 const release = () => grantJson({ id: "grant_release", capability: "release.register", environment_id: null });
 const credential = (grantIds: string[], overrides: Record<string, unknown> = {}) => credentialJson({ grant_ids: grantIds, ...overrides });
-const run = (environmentId = "env_dev", serviceId = "svc_catalog", reporter = "machine_example") => {
-  const json = runJson();
-  json.derived.service_id = serviceId;
-  json.derived.environment_id = environmentId;
-  json.identity.reporter_id = reporter;
-  return parseObservationRun(json);
+/**
+ * What the diagnostics say about `reporterId` reporting for a pair: it has reported (the identity's own latest report),
+ * or it never has and, optionally, another identity did.
+ */
+const evidence = (opts: { environmentId?: string; serviceId?: string; machineId?: string; reported?: boolean; other?: boolean } = {}): EvidenceState => {
+  const { environmentId = "env_dev", serviceId = "svc_catalog", machineId = "machine_example", reported = true, other = false } = opts;
+  const json = diagnosticsJson({ service_id: serviceId, environment_id: environmentId, machine: { ...diagnosticsJson().machine, id: machineId }, reporting: reported ? diagnosticsJson().reporting : { ever_reported: false, latest: null } });
+  return { status: "ready", diagnostics: parseReportingDiagnostics(json), otherReport: other ? { observationId: "obs_other", reporterId: "machine_other" } : null };
 };
-const facts = (overrides: Partial<OnboardingFacts> = {}): OnboardingFacts => ({ service, environmentId: "env_dev", bindings: [], identities: [], observations: [], ...overrides });
+const facts = (overrides: Partial<OnboardingFacts> = {}): OnboardingFacts => ({ service, environmentId: "env_dev", bindings: [], identities: [], ...overrides });
 const states = (f: OnboardingFacts) => Object.fromEntries(onboardingProgress(f, now).steps.map((step) => [step.id, step.state]));
 const current = (f: OnboardingFacts) => onboardingProgress(f, now).currentStepId;
 
@@ -43,7 +45,7 @@ describe("onboarding progress derives from records, never from assumption", () =
       facts({ bindings: [binding("env_dev")], identities: [identity([], [])], selectedIdentityId: "machine_example" }),
       facts({ bindings: [binding("env_dev")], identities: [identity(g, [])], selectedIdentityId: "machine_example" }),
       facts({ bindings: [binding("env_dev")], identities: [full], selectedIdentityId: "machine_example" }),
-      facts({ bindings: [binding("env_dev")], identities: [full], selectedIdentityId: "machine_example", observations: [run()] }),
+      facts({ bindings: [binding("env_dev")], identities: [full], selectedIdentityId: "machine_example", evidence: evidence() }),
     ];
     expect(progression.map(current)).toEqual(["destination", "identity", "grants", "grants", "credential", "reporting", null]);
     for (const f of progression) expect(onboardingProgress(f, now).steps.filter((step) => step.state === "current" || step.state === "blocked").length).toBeLessThanOrEqual(1);
@@ -142,36 +144,44 @@ describe("a credential only counts when it can actually report", () => {
   });
 });
 
-describe("a report only counts when the chosen identity sent it", () => {
+describe("a report only counts when the chosen identity sent it, read from its whole history", () => {
   const ready = facts({ bindings: [binding("env_dev")], selectedIdentityId: "machine_example", identities: [identity([report("env_dev")], [credential(["grant_env_dev"])])] });
 
-  it("is received when the identity that reported is the chosen one, for this service and environment", () => {
-    const p = onboardingProgress({ ...ready, observations: [run("env_dev", "svc_catalog", "machine_example")] }, now);
-    expect(p.receivedObservation).not.toBeNull();
+  it("is received when the diagnostics show the chosen identity reported for this service and environment", () => {
+    const p = onboardingProgress({ ...ready, evidence: evidence() }, now);
+    expect(p.received).not.toBeNull();
+    expect(p.received!.observationId).toBe("obs_example");
     expect(p.currentStepId).toBeNull();
   });
 
-  it("is not enough that some identity reported: a report from another identity leaves the step open and is surfaced", () => {
-    const p = onboardingProgress({ ...ready, observations: [run("env_dev", "svc_catalog", "machine_other")] }, now);
-    expect(p.receivedObservation).toBeNull();
-    expect(p.otherIdentityObservation).not.toBeNull();
+  it("is not enough that another identity reported: it leaves the step open and is surfaced", () => {
+    const p = onboardingProgress({ ...ready, evidence: evidence({ reported: false, other: true }) }, now);
+    expect(p.received).toBeNull();
+    expect(p.otherIdentityReport).toEqual({ observationId: "obs_other", reporterId: "machine_other" });
     expect(p.currentStepId).toBe("reporting");
     expect(p.steps.find((s) => s.id === "observation")!.state).toBe("todo");
   });
 
-  it("finds the matching report even when another identity's report is newer", () => {
-    const p = onboardingProgress({ ...ready, observations: [run("env_dev", "svc_catalog", "machine_other"), run("env_dev", "svc_catalog", "machine_example")] }, now);
-    expect(p.receivedObservation!.identity.reporterId).toBe("machine_example");
-    expect(p.currentStepId).toBeNull();
+  it("never uses diagnostics read for another environment, service or identity", () => {
+    for (const stale of [evidence({ environmentId: "env_prod" }), evidence({ serviceId: "svc_other" }), evidence({ machineId: "machine_other" })]) {
+      const p = onboardingProgress({ ...ready, evidence: stale }, now);
+      expect(p.received).toBeNull();
+      expect(p.diagnostics).toBeNull();
+    }
   });
 
-  it("does not count a report for another environment or service even from the right identity", () => {
-    expect(onboardingProgress({ ...ready, observations: [run("env_prod", "svc_catalog", "machine_example"), run("env_dev", "svc_other", "machine_example")] }, now).receivedObservation).toBeNull();
+  it("treats reading the history as unknown, not as 'never reported', while pending or after an error", () => {
+    for (const state of [{ status: "pending" } as const, { status: "error", problem: { kind: "server", title: "x", detail: "y" } } as const, { status: "none" } as const]) {
+      const p = onboardingProgress({ ...ready, evidence: state }, now);
+      expect(p.received).toBeNull();
+      expect(p.otherIdentityReport).toBeNull();
+      expect(p.evidence.status).toBe(state.status);
+    }
   });
 
   it("has nothing to match without a chosen identity", () => {
-    const p = onboardingProgress({ ...ready, selectedIdentityId: null, identities: [], observations: [run()] }, now);
-    expect(p.receivedObservation).toBeNull();
+    const p = onboardingProgress({ ...ready, selectedIdentityId: null, identities: [], evidence: evidence() }, now);
+    expect(p.received).toBeNull();
   });
 });
 
@@ -180,16 +190,16 @@ describe("the first report", () => {
 
   it("is only the one for this service and environment", () => {
     expect(current(ready)).toBe("reporting");
-    expect(current({ ...ready, observations: [run("env_prod")] })).toBe("reporting");
-    expect(current({ ...ready, observations: [run("env_dev", "svc_other")] })).toBe("reporting");
-    expect(current({ ...ready, observations: [run("env_dev")] })).toBeNull();
+    expect(current({ ...ready, evidence: evidence({ environmentId: "env_prod" }) })).toBe("reporting");
+    expect(current({ ...ready, evidence: evidence({ serviceId: "svc_other" }) })).toBe("reporting");
+    expect(current({ ...ready, evidence: evidence() })).toBeNull();
   });
 
   it("treats pipeline configuration as unknowable until a report arrives", () => {
     const before = onboardingProgress(ready, now).steps;
     expect(before.find((s) => s.id === "reporting")!.detail).toContain("Launchpad cannot see it");
     expect(before.find((s) => s.id === "observation")!.state).toBe("todo");
-    const after = onboardingProgress({ ...ready, observations: [run()] }, now).steps;
+    const after = onboardingProgress({ ...ready, evidence: evidence() }, now).steps;
     expect(after.find((s) => s.id === "reporting")!.state).toBe("done");
     expect(after.find((s) => s.id === "observation")!.detail).toContain("does not mean the deployment succeeded");
   });

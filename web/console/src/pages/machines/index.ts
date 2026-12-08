@@ -8,5 +8,5 @@ import { renderMachineList } from "./list";
 export function renderMachines(root: HTMLElement, context: PlatformContext, route: Route): () => void {
   const [, machineId] = route.segments;
   if (machineId === "new") return renderMachineCreate(root, context);
-  return machineId ? renderMachineDetail(root, context, machineId) : renderMachineList(root, context);
+  return machineId ? renderMachineDetail(root, context, machineId, route.query) : renderMachineList(root, context);
 }

@@ -1,14 +1,12 @@
-import type { DestinationBinding, ObservationRun, ServiceSummary } from "../../api/contract";
-import { bestEffort, getService, listAllDestinationBindings, listMachineCredentials, listMachineGrants, listMachineIdentities, listObservations } from "../../api/data";
-import type { IdentityFacts, OnboardingFacts } from "./model";
+import type { DestinationBinding, ServiceSummary } from "../../api/contract";
+import { bestEffort, getReportingDiagnostics, getService, listAllDestinationBindings, listMachineCredentials, listMachineGrants, listMachineIdentities, listObservations } from "../../api/data";
+import { diagnosticsProblem } from "../../ui/diagnostics";
+import type { EvidenceState, IdentityFacts, OnboardingFacts } from "./model";
 
 export interface LoadedFacts {
   service: ServiceSummary;
   bindings: DestinationBinding[];
   identities: IdentityFacts[];
-  observations: ObservationRun[];
-  /** The observation read failed, so "no report yet" is unknown rather than known. */
-  observationsUnknown: boolean;
   /** Identities whose grants or credentials could not be read. Nothing is created for them until a reload succeeds. */
   unreadable: string[];
   /** The service has more destinations than were read (never expected: one per environment). */
@@ -27,11 +25,10 @@ const identityReadLimit = 100;
  * just that identity.
  */
 export async function loadOnboardingFacts(serviceId: string, signal: AbortSignal): Promise<LoadedFacts> {
-  const [service, bindings, identityList, observations] = await Promise.all([
+  const [service, bindings, identityList] = await Promise.all([
     getService(serviceId, signal),
     listAllDestinationBindings({ service_id: serviceId }, signal),
     listMachineIdentities(signal),
-    bestEffort(() => listObservations({ service_id: serviceId }, null, signal, 25)),
   ]);
   const unreadable: string[] = [];
   const identities: IdentityFacts[] = [];
@@ -53,9 +50,31 @@ export async function loadOnboardingFacts(serviceId: string, signal: AbortSignal
   // Promise.all finishes in any order: put the identities back in the server's order.
   const order = new Map(identityList.map((identity, index) => [identity.id, index]));
   identities.sort((a, b) => (order.get(a.identity.id) ?? 0) - (order.get(b.identity.id) ?? 0));
-  return { service, bindings: bindings.items, bindingsPartial: !bindings.complete, identities, observations: observations?.items ?? [], observationsUnknown: observations === null, unreadable };
+  return { service, bindings: bindings.items, bindingsPartial: !bindings.complete, identities, unreadable };
 }
 
-export function toFacts(loaded: LoadedFacts, environmentId: string | null, selectedIdentityId: string | null): OnboardingFacts {
-  return { service: loaded.service, environmentId, bindings: loaded.bindings, identities: loaded.identities, selectedIdentityId, observations: loaded.observations };
+export function toFacts(loaded: LoadedFacts, environmentId: string | null, selectedIdentityId: string | null, evidence: EvidenceState = { status: "none" }): OnboardingFacts {
+  return { service: loaded.service, environmentId, bindings: loaded.bindings, identities: loaded.identities, selectedIdentityId, evidence };
+}
+
+/**
+ * Reads the reporting diagnostics for one identity and pair. When that identity has never reported for the pair it
+ * also asks, exactly, whether any other identity has (the single newest report for the pair), so the page can say
+ * "someone else reported" without scanning a window of recent reports. A failure is returned as `error`, never as
+ * "nothing reported": an unknown must not look like a known absence.
+ */
+export async function loadEvidence(machineId: string, serviceId: string, environmentId: string, signal: AbortSignal): Promise<Extract<EvidenceState, { status: "ready" | "error" }>> {
+  try {
+    const diagnostics = await getReportingDiagnostics(machineId, serviceId, environmentId, signal);
+    let otherReport: { observationId: string; reporterId: string } | null = null;
+    if (!diagnostics.reporting.everReported) {
+      const newest = await bestEffort(() => listObservations({ service_id: serviceId, environment_id: environmentId }, null, signal, 1));
+      const run = newest?.items[0];
+      if (run && run.identity.reporterId !== machineId) otherReport = { observationId: run.id, reporterId: run.identity.reporterId };
+    }
+    return { status: "ready", diagnostics, otherReport };
+  } catch (error) {
+    if (error instanceof DOMException && error.name === "AbortError") throw error;
+    return { status: "error", problem: diagnosticsProblem(error) };
+  }
 }

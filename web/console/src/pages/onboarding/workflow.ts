@@ -6,9 +6,10 @@ import { stepper } from "../../ui/steps";
 import { errorBlock, loadingBlock } from "../../ui/states";
 import { isAbort, servicesHash } from "../services/shared";
 import type { PlatformContext } from "../platform/shared";
-import { loadOnboardingFacts, toFacts, type LoadedFacts } from "./facts";
-import { onboardingProgress, type OnboardingProgress } from "./model";
-import { credentialStep, destinationStep, environmentStep, firstReportFrom, grantsStep, identityStep, observationStep, reportingStep, serviceStep, type StepContext } from "./steps";
+import { diagnosticsView, guidanceFor, type DiagnosticsContext } from "../../ui/diagnostics";
+import { loadEvidence, loadOnboardingFacts, toFacts, type LoadedFacts } from "./facts";
+import { onboardingProgress, type EvidenceState, type OnboardingProgress } from "./model";
+import { credentialStep, destinationStep, environmentStep, grantsStep, identityStep, observationStep, reportingStep, serviceStep, type StepContext } from "./steps";
 
 const pollMilliseconds = 10_000;
 
@@ -41,6 +42,9 @@ export function renderWorkflow(root: HTMLElement, context: PlatformContext, serv
   let panel: SecretPanel | null = null;
   let awaitingStore = false;
   let pollTimer: ReturnType<typeof setInterval> | null = null;
+  // The reporting diagnostics for the identity and environment in play. Keyed, so a read for one pair is never used for another.
+  let evidence: EvidenceState = { status: "none" };
+  let evidenceKey: string | null = null;
 
   const back = h("a", { class: "back-link", attrs: { href: servicesHash() }, text: "← All services" });
   const notice = h("div", { class: "onboarding-notice", attrs: { role: "status", "aria-live": "polite" } });
@@ -65,6 +69,8 @@ export function renderWorkflow(root: HTMLElement, context: PlatformContext, serv
   async function load(initial: boolean): Promise<void> {
     if (initial) mount(root, back, loadingBlock("Reading Launchpad's records…"));
     try {
+      // Reload the diagnostics too: whatever the person just did may have changed them.
+      evidenceKey = null;
       loaded = await loadOnboardingFacts(serviceId, controller.signal);
       if (disposed) return;
       // A service with one environment needs no choice: continue with it. The address is updated so a reload agrees.
@@ -140,7 +146,25 @@ export function renderWorkflow(root: HTMLElement, context: PlatformContext, serv
   function draw(): void {
     if (!loaded) return;
     stopPolling();
-    const progress = onboardingProgress(toFacts(loaded, environmentId, machineId));
+    const progress = onboardingProgress(toFacts(loaded, environmentId, machineId, evidence));
+    // Read the diagnostics once an identity and an environment are settled, and again whenever either changes.
+    const pairKey = environmentId && progress.activeIdentity ? `${progress.activeIdentity.identity.id}|${environmentId}` : null;
+    if (pairKey !== evidenceKey) {
+      evidenceKey = pairKey;
+      if (pairKey === null) evidence = { status: "none" };
+      else {
+        evidence = { status: "pending" };
+        const [machine] = pairKey.split("|") as [string];
+        void loadEvidence(machine, serviceId, environmentId!, controller.signal).then(
+          (state) => {
+            if (disposed || evidenceKey !== pairKey) return;
+            evidence = state;
+            draw();
+          },
+          () => undefined,
+        );
+      }
+    }
     const sc = stepContext(progress);
     const status = h("span", { class: "muted-text", attrs: { role: "status", "aria-live": "polite" } });
     const check = async (): Promise<void> => {
@@ -148,12 +172,13 @@ export function renderWorkflow(root: HTMLElement, context: PlatformContext, serv
       if (!environmentId || !identityId) return;
       status.textContent = "Checking…";
       try {
-        const found = await firstReportFrom(serviceId, environmentId, identityId, controller.signal);
+        const found = await loadEvidence(identityId, serviceId, environmentId, controller.signal);
         if (disposed) return;
-        if (found.fromIdentity) {
+        if (found.status === "ready" && found.diagnostics.reporting.everReported) {
           notify("success", "A report from this identity arrived.");
           await refresh();
-        } else status.textContent = `${found.fromOthers ? "Only reports from other identities so far. " : "Nothing yet. "}Checked at ${new Date().toLocaleTimeString()}.`;
+        } else if (found.status === "ready") status.textContent = `${found.otherReport ? "Only reports from other identities so far. " : "Nothing yet. "}Checked at ${new Date().toLocaleTimeString()}.`;
+        else status.textContent = `Could not check (${found.problem.title}). Trying again shortly.`;
       } catch (error) {
         if (disposed || isAbort(error)) return;
         status.textContent = `Could not check (${describeError(error).title}). Trying again shortly.`;
@@ -171,6 +196,31 @@ export function renderWorkflow(root: HTMLElement, context: PlatformContext, serv
     };
 
     const complete = progress.steps.every((step) => step.state === "done");
+    const diagCtx: DiagnosticsContext | null = progress.activeIdentity && environmentId ? { machineId: progress.activeIdentity.identity.id, serviceId, environmentId, serviceName: loaded.service.name, environmentName: context.directory.environmentName(environmentId) } : null;
+    const diag = progress.diagnostics;
+    const failure = progress.evidence.status === "error" ? progress.evidence.problem : null;
+    const open = diag && diagCtx ? diag.issues.filter((code) => guidanceFor(code, diag, diagCtx).severity === "fix") : [];
+    // Complete means a report arrived AND Launchpad's records show the configuration is complete. A report from a
+    // half-configured setup (for example without a release grant) is progress, not completion.
+    const configured = complete && diag !== null && diag.configurationComplete;
+    const banner = !complete
+      ? null
+      : configured
+        ? h("div", { class: "status-line status-success", attrs: { role: "status" } }, h("strong", { text: "Onboarding is complete for this environment." }), " Launchpad has accepted a report, and its records show the configuration is complete. That says nothing about whether the deployment succeeded or the pipeline is healthy. Repeat the steps for another environment from the selector in step 2.")
+        : h(
+            "div",
+            { class: "status-line status-warning", attrs: { role: "status" } },
+            h("strong", { text: diag ? "A report has arrived, but the configuration is not complete." : "A report has arrived, but the configuration check could not be read." }),
+            diag
+              ? ` ${open.length > 0 ? `${open.length} item${open.length === 1 ? "" : "s"} below need fixing before this is the full release-and-report setup.` : "The remaining items below are notes."} An observation-only setup is valid, but its reports will show as unmatched.`
+              : " Reload progress to try again.",
+          );
+    const checkSection =
+      diag && diagCtx
+        ? h("section", { class: "onboarding-step diagnostics-step", attrs: { "aria-labelledby": "onboarding-config-check" } }, h("h3", { attrs: { id: "onboarding-config-check" } }, "Configuration check"), h("p", { class: "section-intro", text: "Read from Launchpad's records for this identity, service and environment. It is guidance only: nothing is created or changed from here." }), diagnosticsView(diag, diagCtx))
+        : failure
+          ? h("section", { class: "onboarding-step", attrs: { "aria-labelledby": "onboarding-config-check" } }, h("h3", { attrs: { id: "onboarding-config-check" } }, "Configuration check"), h("p", { class: "muted-text", text: `${failure.title}. ${failure.detail}` }))
+          : null;
     const panels = progress.steps.map((step, index) => {
       // Configuring the pipeline (7) and waiting for its first report (8) happen together: the report is the proof that 7 worked, so 8 opens as soon as everything before 7 is done.
       const gate = step.id === "observation" ? index - 1 : index;
@@ -188,8 +238,9 @@ export function renderWorkflow(root: HTMLElement, context: PlatformContext, serv
     });
     mount(
       stepsHost,
-      complete ? h("div", { class: "status-line status-success", attrs: { role: "status" } }, h("strong", { text: "Onboarding is complete for this environment." }), " Launchpad has received a report. Repeat the steps for another environment from the selector in step 2.") : null,
+      banner,
       stepper(progress.steps, `Onboarding progress for ${loaded.service.name}`),
+      checkSection,
       ...panels,
     );
     if (progress.currentStepId === "reporting" && environmentId && !awaitingStore) {
