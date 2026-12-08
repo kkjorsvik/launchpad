@@ -183,41 +183,21 @@ func (store *Store) ServiceOperationalSummaries(ctx context.Context, actor domai
 		return out, err
 	}
 	out = domain.ServiceSummaryPage{Window: w, Items: []domain.ServiceOperationalSummary{}}
-	sort.Strings(visible)
-	allowed := map[string]bool{}
-	for _, id := range visible {
-		allowed[id] = true
+	page, total, next, receipts, err := selectCatalogSummaryPage(ctx, tx, org, s, visible, w, q)
+	if err != nil {
+		return out, err
 	}
-	if q.After != "" && !allowed[string(q.After)] {
-		return out, domain.ErrInvalidOperationalSummary
-	}
-	if q.ServiceID != "" && !allowed[string(q.ServiceID)] {
-		return out, domain.ErrNotFound
-	}
-	ids := make([]string, 0, q.Limit+1)
-	for _, id := range visible {
-		if id > string(q.After) && (q.ServiceID == "" || id == string(q.ServiceID)) {
-			ids = append(ids, id)
-			if len(ids) > q.Limit {
-				break
-			}
-		}
-	}
-	if len(ids) > q.Limit {
-		ids = ids[:q.Limit]
-		next := domain.ServiceID(ids[len(ids)-1])
-		out.NextAfter = &next
-	}
-	svcByID := map[domain.ServiceID]domain.Service{}
-	for _, svc := range s.Services {
-		svcByID[svc.ID] = svc
-	}
+	out.Total = total
+	out.NextAfter = next
+	ids := make([]string, 0, len(page))
 	index := map[domain.ServiceID]int{}
-	for _, id := range ids {
-		svc := svcByID[domain.ServiceID(id)]
+	for _, candidate := range page {
+		svc := candidate.service
+		ids = append(ids, string(svc.ID))
 		index[svc.ID] = len(out.Items)
 		out.Items = append(out.Items, domain.ServiceOperationalSummary{
 			Service:      domain.SummaryService{ID: svc.ID, Name: svc.Name, Slug: svc.Slug, OwningTeamID: svc.OwningTeamID, ProjectID: svc.ProjectID, Revision: svc.Revision},
+			Capabilities: domain.ProjectServiceCapabilities(s, svc.ID),
 			Environments: []domain.SummaryEnvironment{}, NeverReported: true})
 	}
 	if len(ids) == 0 {
@@ -310,27 +290,16 @@ func (store *Store) ServiceOperationalSummaries(ctx context.Context, actor domai
 	if err != nil {
 		return out, err
 	}
-	rows, err = tx.Query(ctx, `SELECT o.service_id,max(greatest(o.first_received_at,e.received_at)) FROM deployment_observations o
- LEFT JOIN deployment_observation_events e ON e.organization_id=o.organization_id AND e.run_id=o.id
- WHERE o.organization_id=$1 AND o.service_id=ANY($2::text[]) AND o.first_received_at<$3 GROUP BY o.service_id`, org, ids, w.AsOf)
-	if err != nil {
-		return out, err
-	}
-	for rows.Next() {
-		var svc domain.ServiceID
-		var at time.Time
-		if err = rows.Scan(&svc, &at); err != nil {
-			rows.Close()
+	if receipts == nil {
+		receipts, err = loadSummaryLastReceipts(ctx, tx, org, ids, w.AsOf)
+		if err != nil {
 			return out, err
 		}
-		item := &out.Items[index[svc]]
-		item.LastReceivedAt = &at
-		item.NeverReported = false
 	}
-	err = rows.Err()
-	rows.Close()
-	if err != nil {
-		return out, err
+	for i := range out.Items {
+		item := &out.Items[i]
+		item.LastReceivedAt = receipts[item.Service.ID]
+		item.NeverReported = item.LastReceivedAt == nil
 	}
 	rows, err = tx.Query(ctx, summaryWindowCTE+`SELECT service_id,run_state,stale,release_match,count(*) FROM projected GROUP BY service_id,run_state,stale,release_match`, summaryArgs(org, ids, w)...)
 	if err != nil {

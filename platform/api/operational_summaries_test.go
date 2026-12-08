@@ -42,3 +42,22 @@ func TestSummaryRoutesRequireHumanAuthentication(t *testing.T) {
 		}
 	}
 }
+
+func TestCatalogQueryFiltersAndCursor(t *testing.T) {
+	q, err := parseOperationalQuery("search=Web+Site&team_id=team_a&project_id=none&environment_id=env_a&reporting=ever&sort=last_received_desc&range=30d", true)
+	if err != nil || q.Search != "Web Site" || q.TeamID != "team_a" || q.ProjectID != domain.SummaryProjectNone || q.EnvironmentID != "env_a" || q.Reporting != "ever" || q.Sort != domain.SummarySortLastReceivedDesc {
+		t.Fatalf("%+v %v", q, err)
+	}
+	cursor := q.EncodeCursor("svc_a")
+	if _, err := parseOperationalQuery("search=Web+Site&team_id=team_a&project_id=none&environment_id=env_a&reporting=ever&sort=last_received_desc&range=30d&after="+string(cursor), true); err != nil {
+		t.Fatal(err)
+	}
+	for _, raw := range []string{"search=+++", "search=%00", "team_id=a%2Fb", "reporting=unknown", "sort=bogus", "sort=name_asc&after=svc_a", "sort=name_desc&after=" + string(cursor), "team_id=a&team_id=b"} {
+		if _, err := parseOperationalQuery(raw, true); err == nil {
+			t.Errorf("accepted %s", raw)
+		}
+	}
+	if _, err := parseOperationalQuery("search=a", false); err == nil {
+		t.Fatal("dashboard accepted catalog filter")
+	}
+}

@@ -247,7 +247,7 @@ func observationLimit(s string, def, max int) (int, error) {
 func parseObservationQuery(raw string) (domain.ObservationListQuery, error) {
 	var out domain.ObservationListQuery
 	q, err := url.ParseQuery(raw)
-	if err != nil || !validQuery(q, map[string]bool{"limit": true, "after": true, "service_id": true, "environment_id": true, "destination_type": true, "binding_id": true, "state": true, "kind": true, "source_system": true, "release_id": true, "stale": true, "since": true}) {
+	if err != nil || !validQuery(q, map[string]bool{"limit": true, "after": true, "service_id": true, "environment_id": true, "destination_type": true, "binding_id": true, "state": true, "kind": true, "source_system": true, "release_id": true, "stale": true, "since": true, "until": true, "release_match": true}) {
 		return out, domain.ErrInvalidObservation
 	}
 	for _, key := range []string{"service_id", "environment_id", "binding_id", "source_system", "release_id"} {
@@ -263,6 +263,7 @@ func parseObservationQuery(raw string) (domain.ObservationListQuery, error) {
 	out.Kind = domain.ObservationKind(q.Get("kind"))
 	out.SourceSystem = q.Get("source_system")
 	out.ReleaseID = domain.ReleaseID(q.Get("release_id"))
+	out.ReleaseMatch = domain.ObservationMatch(q.Get("release_match"))
 	out.Limit, err = observationLimit(q.Get("limit"), 25, 100)
 	if err != nil {
 		return out, err
@@ -280,6 +281,13 @@ func parseObservationQuery(raw string) (domain.ObservationListQuery, error) {
 			return out, domain.ErrInvalidObservation
 		}
 		out.Since = &t
+	}
+	if v := q.Get("until"); v != "" {
+		t, e := time.Parse(time.RFC3339Nano, v)
+		if e != nil {
+			return out, domain.ErrInvalidObservation
+		}
+		out.Until = &t
 	}
 	if v := q.Get("after"); v != "" {
 		b, e := base64.RawURLEncoding.DecodeString(v)
