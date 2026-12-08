@@ -2,8 +2,11 @@
 // Capture console screenshots from a running, seeded DEMONSTRATION installation with headless Chromium and real
 // device emulation (fixed viewport, light or dark, narrow phone width).
 //
-//   node scripts/demo/shots.mjs --state <state dir> --out <directory> [--set readme|extended|all]
+//   node scripts/demo/shots.mjs --state <state dir> --out <directory> [--set readme|extended|all] [--audit <axe.min.js>]
 //
+// With --audit, each page is also checked with axe-core (the file you name; nothing is added to this repository) and for
+// horizontal overflow, and the findings are written to <directory>/audit.json. No image is written in that mode.
+
 // Normally run for you by `scripts/demo/demo.sh shots`. Before writing each image it checks the rendered page text
 // for the generated passwords and issued credential secrets and refuses to save the image if one is there.
 import { spawn } from "node:child_process";
@@ -18,6 +21,8 @@ const opt = (name, fallback) => (args.includes(name) ? args[args.indexOf(name) +
 const stateDir = opt("--state");
 const outDir = opt("--out");
 const set = opt("--set", "readme");
+const axePath = opt("--audit");
+const audit = [];
 if (!stateDir || !outDir || !["readme", "extended", "all"].includes(set)) {
   console.error("usage: shots.mjs --state <state dir> --out <directory> [--set readme|extended|all]");
   process.exit(64);
@@ -46,7 +51,18 @@ const firstObservation = async (query) => {
   if (!items[0]) throw new Error(`no observation for ${query}`);
   return items[0].id;
 };
+const allRuns = await admin.items("/v1/deployment-observations?limit=100");
+const findRun = (label, predicate) => {
+  const run = allRuns.find(predicate);
+  if (!run) throw new Error(`no observation for ${label}`);
+  return run.id;
+};
 const ids = {
+  retriedObservation: findRun("a retried run (attempt 2)", (r) => r.reported.run.attempt === 2),
+  firstAttemptObservation: findRun("the failed first attempt", (r) => r.reported.run.attempt === 1 && r.derived.state === "failed" && r.reported.run.reference),
+  historicalObservation: findRun("a report without a pipeline reference", (r) => !r.reported.run.reference),
+  githubObservation: findRun("a GitHub Actions report with a pipeline reference", (r) => r.identity.source.system === "github-actions" && r.reported.run.reference),
+
   services: seeded.ids.services,
   environments: seeded.ids.environments,
   teams: seeded.teamIds,
@@ -119,12 +135,27 @@ try {
       await send("Emulation.setDeviceMetricsOverride", { width: spec.w, height, deviceScaleFactor: 1, mobile: !!spec.mobile });
       await sleep(400);
     }
+    if (axePath) {
+      await evaluate(fs.readFileSync(axePath, "utf8"));
+      const result = await evaluate(`(async () => {
+        const out = await axe.run(document, { resultTypes: ["violations"] });
+        const wide = [...document.querySelectorAll("body *")].filter((el) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.right > window.innerWidth + 1 && !el.closest("[hidden], .visually-hidden, #nav-backdrop") && getComputedStyle(el).position !== "fixed"; }).slice(0, 5).map((el) => el.tagName.toLowerCase() + "." + String(el.className).split(" ")[0]);
+        return { violations: out.violations.map((v) => ({ id: v.id, impact: v.impact, help: v.help, nodes: v.nodes.length, sample: v.nodes.slice(0, 3).map((n) => n.target.join(" ")), contrast: v.id === "color-contrast" ? v.nodes.map((n) => { const d = n.any?.[0]?.data ?? {}; return [d.fgColor, d.bgColor, d.contrastRatio, d.expectedContrastRatio, n.target.join(" ").slice(0, 70)].join("|"); }) : undefined })), overflowX: document.documentElement.scrollWidth > window.innerWidth + 1, overflowing: wide, focus: document.activeElement ? document.activeElement.tagName.toLowerCase() : null };
+      })()`);
+      audit.push({ spec: spec.name, as: spec.as, scheme: spec.scheme, width: spec.w, ...result.result?.result?.value });
+      continue;
+    }
     const text = (await send("Runtime.evaluate", { expression: "document.body.innerText", returnByValue: true })).result?.result?.value ?? "";
     const leaked = forbidden.find((value) => text.includes(value));
     if (leaked) throw new Error(`${spec.name}: the page shows a generated secret; refusing to save it`);
     const shot = await send("Page.captureScreenshot", { format: "png" });
     fs.writeFileSync(path.join(outDir, `${spec.name}.png`), Buffer.from(shot.result.data, "base64"));
     console.log(`wrote ${path.join(outDir, `${spec.name}.png`)}`);
+  }
+  if (axePath) {
+    fs.writeFileSync(path.join(outDir, "audit.json"), JSON.stringify(audit, null, 2));
+    const bad = audit.filter((a) => a.violations?.length || a.overflowX);
+    console.log(`audited ${audit.length} pages: ${bad.length} with findings`);
   }
 } finally {
   try { ws?.close(); } catch { /* already closed */ }

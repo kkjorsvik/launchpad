@@ -56,7 +56,7 @@ export function renderDestinationList(root: HTMLElement, context: PlatformContex
     pageIntro("Where an administrator has registered that a service's deployments to an environment are expected to go."),
     registeredBanner("destination"),
     h("p", { class: "page-actions" }, h("a", { class: "button button-primary", attrs: { href: "#/destinations/new" }, text: "Register a destination" })),
-    section("Registered destinations", "bindings", null, h("div", null, h("div", { class: "filter-row" }, service.root, environment.root, state.root), listHost)),
+    section("Registered destinations", "bindings", null, h("div", null, h("div", { class: "filter-row" }, service.root, environment.root, state.root), listHost), "h2"),
   );
   show(initial);
   return () => current.abort();

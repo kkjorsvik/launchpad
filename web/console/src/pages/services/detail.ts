@@ -1,5 +1,5 @@
 import type { ServiceCapabilities, ServiceOperationalSummary, ServiceSummary } from "../../api/contract";
-import { getService, getServiceOperationalSummary, listObservations, listServiceDestinations } from "../../api/data";
+import { bestEffort, getObservation, getService, getServiceOperationalSummary, listObservations, listServiceDestinations } from "../../api/data";
 import { ApiError } from "../../api/errors";
 import { h, mount } from "../../lib/dom";
 import { buildHash } from "../../lib/router";
@@ -82,10 +82,10 @@ export function renderServiceDetail(root: HTMLElement, context: ServicesContext,
       back,
       flashBanner(),
       h("div", { class: "detail-header" }, h("div", null, h("p", { class: "eyebrow", text: "Service" }), h("h2", { text: service.name })), actionsHost),
+      jumpNav(),
       section("At a glance", "glance", null, glanceHost),
       section("Environments", "environments", "Per environment: where deployments are expected to go, and what was last reported there.", environmentsHost),
-      section("Details", "details", null, serviceFacts(service, context)),
-      section("Manage this service", "manage", null, manageHost),
+      section("Recent reported deployments", "deployments", observedNote(), deploymentsHost),
       section(
         "Registered releases",
         "releases",
@@ -93,8 +93,9 @@ export function renderServiceDetail(root: HTMLElement, context: ServicesContext,
         releasesHost,
       ),
       section("Source repositories", "repositories", "Repositories this service's releases come from. A link is checked only when someone verifies it. Once a repository is linked, a release must name it as a source (the reporter's service_repository_id): a release that sends only a commit is refused.", reposHost),
-      section("Recent reported deployments", "deployments", observedNote(), deploymentsHost),
       section("Registered destinations", "destinations", h("span", null, h("strong", { text: "Registered, not verified." }), " Where an administrator registered that this service's deployments to each environment are expected to go. Launchpad has not inspected the infrastructure it names."), destinationsHost),
+      section("Details", "details", null, serviceFacts(service, context)),
+      section("Manage this service", "manage", null, manageHost),
       adminNote(),
     );
 
@@ -108,7 +109,20 @@ export function renderServiceDetail(root: HTMLElement, context: ServicesContext,
       return summary;
     };
     asyncSection(glanceHost, "Loading the service summary…", loadSummary, (item) => (item ? h("div", null, serviceGlance(item, directory, "7d"), glanceFootnote()) : emptyBlock("No summary is available", "The summary service did not return this service.")), controller.signal);
-    asyncSection(environmentsHost, "Loading environments…", loadSummary, (item) => (item ? environmentCards(item) : null), controller.signal);
+    // The cards show the pipeline each latest report named. The summary does not carry it, so each latest run is read (one per
+    // environment at most); a run that cannot be read just shows without a pipeline.
+    asyncSection(
+      environmentsHost,
+      "Loading environments…",
+      async () => {
+        const item = await loadSummary();
+        const ids = [...new Set((item?.environments ?? []).map((e) => e.latestReportedDeployment?.id).filter((id): id is string => id !== undefined))];
+        const runs = await Promise.all(ids.map((id) => bestEffort(() => getObservation(id, controller.signal))));
+        return { item, runs: new Map(runs.filter((r): r is NonNullable<typeof r> => r !== null).map((r) => [r.id, r])) };
+      },
+      ({ item, runs }) => (item ? environmentCards(item, runs) : null),
+      controller.signal,
+    );
     // What this account may do with THIS service comes from the server's capability projection, not from a role. If it
     // cannot be read, no management control is offered and the page says so.
     const applyCapabilities = (caps: ServiceCapabilities | null): void => {
@@ -137,6 +151,38 @@ export function renderServiceDetail(root: HTMLElement, context: ServicesContext,
     disposed = true;
     controller.abort();
   };
+}
+
+/**
+ * Day-to-day order on this page: what is deployed where, then the history, then configuration. These buttons move the reader
+ * (and keyboard focus) to a section. They are buttons, not links, because the address is the router's: a `#` link would
+ * change the page.
+ */
+const jumpTargets: readonly (readonly [string, string])[] = [["glance", "At a glance"], ["environments", "Environments"], ["deployments", "Deployments"], ["releases", "Releases"], ["repositories", "Repositories"], ["destinations", "Destinations"], ["details", "Details"], ["manage", "Manage"]];
+
+function jumpNav(): HTMLElement {
+  const list = h("ul", { class: "jump-list" });
+  for (const [id, label] of jumpTargets) {
+    list.append(
+      h(
+        "li",
+        null,
+        h("button", {
+          class: "jump-button",
+          attrs: { type: "button" },
+          text: label,
+          on: {
+            click: () => {
+              const heading = document.getElementById(`section-${id}`);
+              heading?.scrollIntoView?.({ block: "start" });
+              heading?.focus();
+            },
+          },
+        }),
+      ),
+    );
+  }
+  return h("nav", { class: "jump-nav", attrs: { "aria-label": "On this page" } }, list);
 }
 
 function serviceFacts(service: ServiceSummary, context: ServicesContext): HTMLElement {

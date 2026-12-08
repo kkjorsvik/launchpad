@@ -25,9 +25,9 @@
   --text-2: light-dark(#344054, #c3cbd8);
   --text-3: light-dark(#475467, #a3aebf);
   --nav-text: light-dark(#596579, #a3aebf);
-  --muted: light-dark(#667085, #8793a6);
-  --eyebrow: light-dark(#64748b, #8793a6);
-  --faint: light-dark(#98a2b3, #818da2);
+  --muted: light-dark(#5f6b7d, #9aa5b7);
+  --eyebrow: light-dark(#5b6a80, #9aa5b7);
+  --faint: light-dark(#667085, #97a2b4);
   --line: light-dark(#e4e7ec, #263147);
   --line-strong: light-dark(#d0d5dd, #38455e);
   --line-soft: light-dark(#f0f2f5, #1c2639);
@@ -3767,6 +3767,74 @@ a.activity-title:hover {
   overflow-wrap: anywhere;
   white-space: normal;
   font-size: 12.5px;
+}
+.pipeline-cell {
+  display: grid;
+  gap: 2px;
+  justify-items: start;
+}
+.pipeline-title {
+  font-weight: 650;
+  overflow-wrap: anywhere;
+}
+.pipeline-parts,
+.pipeline-system {
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.pipeline-link {
+  color: var(--link);
+  font-size: 12.5px;
+  font-weight: 650;
+  text-decoration: none;
+}
+.pipeline-link:hover {
+  text-decoration: underline;
+}
+.pipeline-link:focus-visible,
+.jump-button:focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+.pipeline-link-full {
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+.pipeline-note {
+  font-size: 12px;
+}
+.jump-nav {
+  margin: 0 0 14px;
+}
+.jump-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.jump-button {
+  padding: 4px 10px;
+  border: 1px solid var(--line);
+  border-radius: 99px;
+  background: var(--surface);
+  color: var(--text-2, var(--ink));
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.jump-button:hover {
+  background: var(--sidebar-hover);
+}
+.catalog-section > h3:focus {
+  outline: none;
+}
+.catalog-section > h3:focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: 3px;
 }
 
 /* src/styles/index.css */

@@ -1,8 +1,9 @@
-import type { ActivityRun, EnvironmentSummary, ServiceOperationalSummary, SummaryRange } from "../../api/contract";
+import type { ActivityRun, EnvironmentSummary, ObservationRun, ServiceOperationalSummary, SummaryRange } from "../../api/contract";
 import type { Directory } from "../../api/directory";
 import { h } from "../../lib/dom";
 import { buildHash } from "../../lib/router";
 import { identifier, statePill, time } from "../../ui/components";
+import { pipelineCell } from "../../ui/pipeline";
 import { correlationChip, evidenceChip } from "../../ui/evidence";
 import { rangeLabels } from "../../ui/operational";
 import { bindingMatchLabel, matchLabel } from "../deployments/labels";
@@ -75,14 +76,14 @@ function answer(question: string, body: Node, chip?: Node): HTMLElement {
 }
 
 /** One card per associated environment: the current destination, the latest reported deployment, and links to the records behind them. */
-export function environmentCards(item: ServiceOperationalSummary): HTMLElement {
+export function environmentCards(item: ServiceOperationalSummary, observations: ReadonlyMap<string, ObservationRun> = new Map()): HTMLElement {
   if (item.environments.length === 0) return h("p", { class: "muted-text", text: "No environment is attached to this service." });
   const grid = h("div", { class: "env-cards" });
-  for (const env of item.environments) grid.append(environmentCard(item, env));
+  for (const env of item.environments) grid.append(environmentCard(item, env, observations));
   return grid;
 }
 
-function environmentCard(item: ServiceOperationalSummary, env: EnvironmentSummary): HTMLElement {
+function environmentCard(item: ServiceOperationalSummary, env: EnvironmentSummary, observations: ReadonlyMap<string, ObservationRun>): HTMLElement {
   // Destination configuration is offered by capability, not role: the server says whether this account may manage it.
   const manageDestinations = item.capabilities?.manageTrustedDestinations === true;
   const run = env.latestReportedDeployment;
@@ -95,6 +96,7 @@ function environmentCard(item: ServiceOperationalSummary, env: EnvironmentSummar
     h("a", { attrs: { href: buildHash(["deployments"], { service_id: item.service.id, environment_id: env.id }) }, text: "All reports for this environment" }),
     run ? h("a", { attrs: { href: buildHash(["deployments", run.id]) }, text: "Latest report" }) : null,
     run?.releaseId ? h("a", { attrs: { href: releaseHash(item.service.id, run.releaseId) }, text: "Reported release" }) : null,
+    manageDestinations ? h("a", { attrs: { href: buildHash(["onboarding", item.service.id], { environment_id: env.id }) }, text: "Reporting setup and checks" }) : null,
     manageDestinations && env.destination ? h("a", { attrs: { href: buildHash(["destinations", env.destination.id]) }, text: "Destination settings" }) : null,
     manageDestinations && !env.destination ? h("a", { attrs: { href: buildHash(["destinations", "new"], { service_id: item.service.id, environment_id: env.id }) }, text: "Register a destination" }) : null,
   );
@@ -106,13 +108,13 @@ function environmentCard(item: ServiceOperationalSummary, env: EnvironmentSummar
       "dl",
       null,
       h("div", null, h("dt", null, "Expected destination ", evidenceChip("registered")), h("dd", null, destination)),
-      h("div", null, h("dt", null, "Latest reported deployment ", evidenceChip("reported")), h("dd", null, run ? reportedBlock(run, env) : h("span", { class: "muted-text", text: "Nothing has been reported for this environment." }))),
+      h("div", null, h("dt", null, "Latest reported deployment ", evidenceChip("reported")), h("dd", null, run ? reportedBlock(run, env, observations.get(run.id)) : h("span", { class: "muted-text", text: "Nothing has been reported for this environment." }))),
     ),
     links,
   );
 }
 
-function reportedBlock(run: ActivityRun, env: EnvironmentSummary): HTMLElement {
+function reportedBlock(run: ActivityRun, env: EnvironmentSummary, full: ObservationRun | undefined): HTMLElement {
   const current = env.destination;
   // The binding a report referred to is history; the registered destination may have been revised since. Say both.
   const against = run.bindingId
@@ -125,6 +127,7 @@ function reportedBlock(run: ActivityRun, env: EnvironmentSummary): HTMLElement {
     { class: "summary-cell" },
     h("span", null, statePill(run.state, run.stale), " ", time(run.firstReceivedAt, { relative: true })),
     h("span", { class: "muted-text", text: `${run.sourceSystem} reported ${run.destinationType}` }),
+    full ? pipelineCell(full) : null,
     h("span", null, correlationChip(run.releaseMatch, matchLabel(run.releaseMatch))),
     h("span", { class: "muted-text", text: against }),
   );

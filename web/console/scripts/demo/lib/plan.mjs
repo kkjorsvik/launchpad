@@ -153,16 +153,19 @@ export function releaseFor(service, n) {
  * `registered: false` reports a release that was never registered, which Launchpad flags as unmatched.
  */
 export const observations = [
-  { service: "checkout-api", env: "dev", build: 1, run: 211, outcome: "succeeded" },
+  // `reference: false` marks a report from before pipeline references existed (or from a pipeline that does not send one).
+  { service: "checkout-api", env: "dev", build: 1, run: 211, outcome: "succeeded", reference: false },
   { service: "checkout-api", env: "staging", build: 1, run: 212, outcome: "succeeded" },
   { service: "checkout-api", env: "production", build: 1, run: 213, outcome: "succeeded" },
   { service: "checkout-api", env: "dev", build: 2, run: 218, outcome: "succeeded" },
   { service: "checkout-api", env: "staging", build: 2, run: 219, outcome: "failed" },
-  { service: "catalog-service", env: "dev", build: 1, run: 540, outcome: "succeeded" },
+  // The same pipeline run, tried again: attempt 2 is a separate observation with its own outcome.
+  { service: "checkout-api", env: "staging", build: 2, run: 219, attempt: 2, outcome: "succeeded" },
+  { service: "catalog-service", env: "dev", build: 1, run: 540, outcome: "succeeded", reference: false },
   { service: "catalog-service", env: "staging", build: 1, run: 541, outcome: "succeeded" },
   { service: "catalog-service", env: "production", build: 1, run: 542, outcome: "succeeded" },
   { service: "catalog-service", env: "production", build: 2, run: 551, outcome: "rolled_back" },
-  { service: "web-storefront", env: "staging", build: 1, run: 88, outcome: "succeeded" },
+  { service: "web-storefront", env: "staging", build: 1, run: 88, outcome: "succeeded", reference: false },
   { service: "web-storefront", env: "production", build: 1, run: 89, outcome: "succeeded" },
   { service: "payments-gateway", env: "staging", build: 1, run: 63, outcome: "succeeded" },
   { service: "payments-gateway", env: "production", build: 1, run: 64, outcome: "no_change" },
@@ -187,6 +190,19 @@ export function finishedMinutesAgo(index, total = observations.length) {
 const iso = (now, minutesAgo) => new Date(now.getTime() - minutesAgo * 60_000).toISOString().replace(/\.\d{3}Z$/, "Z");
 
 /** The run id real reporters send: a SHA-256 of "<repository>:<pipeline number>:deploy". */
+/**
+ * What the pipeline reports about itself (`run.reference`): a name, a repository and run number, a workflow and a link on the
+ * registered CI host. Invented, on reserved or documentation hosts.
+ */
+export function pipelineReference(service, runNumber) {
+  const index = services.findIndex((s) => s.slug === service.slug) + 1;
+  const repository = `acme/${service.slug}`;
+  if (service.ci === "github-actions") {
+    return { repository, workflow: "deploy", number: String(runNumber), label: `Run #${runNumber}`, url: `https://${CI_HOSTS["github-actions"]}/${repository}/actions/runs/${1_000_000 + runNumber}` };
+  }
+  return { repository, workflow: "deploy", number: String(runNumber), label: `Pipeline #${runNumber}`, url: `https://${CI_HOSTS.woodpecker}/repos/${index}/pipeline/${runNumber}` };
+}
+
 export function runIdFor(service, runNumber) {
   return createHash("sha256").update(`acme/${service.slug}:${runNumber}:deploy`).digest("hex");
 }
@@ -218,7 +234,7 @@ export function observationRequest(obs, index, ids, now = new Date()) {
   return {
     schema: 1,
     source,
-    run: { id: runIdFor(service, obs.run), attempt: 1, job: "deploy" },
+    run: { id: runIdFor(service, obs.run), attempt: obs.attempt ?? 1, job: "deploy", ...(obs.reference === false ? {} : { reference: pipelineReference(service, obs.run) }) },
     kind: "deploy",
     target: { service: { id: ids.services[obs.service] }, environment: { id: ids.environments[obs.env] } },
     release: { artifacts: [{ name: artifact.name, type: artifact.type, digest: artifact.digest }], sources: [{ commit: release.source_commit }] },

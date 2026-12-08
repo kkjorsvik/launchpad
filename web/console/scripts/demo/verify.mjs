@@ -49,6 +49,13 @@ if (!args.includes("--shots-only")) {
   for (const outcome of plan.OUTCOMES) check(`an observation in state ${outcome}`, states.has(outcome), [...states].join(","));
   const unmatched = runs.filter((r) => r.derived.release.match === "unmatched");
   check("exactly one unmatched release", unmatched.length === 1, String(unmatched.length));
+  // Pipeline references: links on both CI hosts (each on the host its source was registered with), runs without any, and a retried run.
+  const refs = runs.filter((r) => r.reported.run.reference);
+  const refHosts = new Set(refs.map((r) => new URL(r.reported.run.reference.url).hostname));
+  check("pipeline links for Woodpecker and GitHub Actions", refHosts.has(plan.CI_HOSTS.woodpecker) && refHosts.has("github.com"), [...refHosts].join(","));
+  check("every pipeline link is on its reporting system's registered host", refs.every((r) => new URL(r.reported.run.reference.url).hostname === r.identity.source.instance));
+  check("some reports carry no pipeline reference (as before the field existed)", runs.some((r) => !r.reported.run.reference) && refs.length > 0);
+  check("a pipeline run reported again as attempt 2", runs.some((r) => r.reported.run.attempt === 2 && runs.some((o) => o.reported.run.id === r.reported.run.id && o.reported.run.attempt === 1)));
   const flags = new Set(runs.flatMap((r) => r.derived.flags ?? []));
   check("no late-report flags (timing stays inside the window)", !flags.has("late_report"), [...flags].join(","));
   const types = new Set(runs.map((r) => r.reported.release?.artifacts?.[0]?.type).filter(Boolean));

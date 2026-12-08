@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import indexHtml from "../index.html?raw";
-import { DRAWER_QUERY, initShell, NAV_STORAGE_KEY, syncNavGroups } from "../src/ui/shell";
+import { DRAWER_QUERY, initScrollRegions, initShell, NAV_STORAGE_KEY, syncNavGroups } from "../src/ui/shell";
 
 // The shell is exercised against the real index.html, so the markup and the behaviour cannot drift apart.
 
@@ -177,5 +177,50 @@ describe("navigation groups", () => {
     for (const item of document.querySelectorAll<HTMLElement>("[data-legacy-page], [data-admin-page]")) item.hidden = false; // an administrator
     syncNavGroups();
     expect([...document.querySelectorAll<HTMLElement>(".nav-group")].every((g) => !g.hidden)).toBe(true);
+  });
+});
+
+describe("scrolling tables are reachable by keyboard", () => {
+  const wrapWith = (scroll: number, client: number, caption = "Releases"): HTMLElement => {
+    const wrap = document.createElement("div");
+    wrap.className = "table-wrap";
+    wrap.innerHTML = `<table><caption>${caption}</caption><tbody><tr><td>x</td></tr></tbody></table>`;
+    Object.defineProperty(wrap, "scrollWidth", { configurable: true, value: scroll });
+    Object.defineProperty(wrap, "clientWidth", { configurable: true, value: client });
+    document.body.append(wrap);
+    return wrap;
+  };
+  const frame = () => new Promise((resolve) => requestAnimationFrame(() => resolve(null)));
+
+  afterEach(() => document.body.replaceChildren());
+
+  it("makes a table that overflows a named, focusable region, and leaves one that fits alone", async () => {
+    const wide = wrapWith(900, 400);
+    const fits = wrapWith(400, 400, "Small");
+    const stop = initScrollRegions(document);
+    await frame();
+    expect(wide.tabIndex).toBe(0);
+    expect(wide.getAttribute("role")).toBe("region");
+    expect(wide.getAttribute("aria-label")).toBe("Releases (scrolls sideways)");
+    expect(fits.hasAttribute("tabindex")).toBe(false);
+    expect(fits.hasAttribute("role")).toBe(false);
+    stop();
+  });
+
+  it("removes the marks again when the table stops overflowing, and notices tables added later", async () => {
+    const wrap = wrapWith(900, 400);
+    const stop = initScrollRegions(document);
+    await frame();
+    expect(wrap.getAttribute("role")).toBe("region");
+    Object.defineProperty(wrap, "scrollWidth", { configurable: true, value: 300 });
+    window.dispatchEvent(new Event("resize"));
+    await frame();
+    expect(wrap.hasAttribute("tabindex")).toBe(false);
+    expect(wrap.hasAttribute("aria-label")).toBe(false);
+    const later = wrapWith(800, 300, "Later");
+    await frame();
+    await frame();
+    expect(later.getAttribute("aria-label")).toBe("Later (scrolls sideways)");
+    stop();
   });
 });

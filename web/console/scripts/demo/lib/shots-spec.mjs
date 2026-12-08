@@ -31,6 +31,10 @@ const verifyRow = (needle) =>
 const clickShowMore =
   "(async () => { await new Promise((r) => setTimeout(r, 1500)); const b = [...document.querySelectorAll('button')].find((x) => x.textContent === 'Show more services'); if (b) { b.click(); await new Promise((r) => setTimeout(r, 1500)); } window.scrollTo(0, document.body.scrollHeight); return !!b; })()";
 
+const scrollToSelector = (selector, delay = 1600) =>
+  `(async () => { await new Promise((r) => setTimeout(r, ${delay})); const e = document.querySelector(${JSON.stringify(selector)}); if (e) { e.scrollIntoView(); window.scrollBy(0, -84); } return !!e; })()`;
+const REPORTED = '[data-evidence="reported"]';
+
 const SCROLL_TO_TIMELINE =
   "(() => { const h = [...document.querySelectorAll('h2,h3,h4')].find((x) => x.textContent.includes('Event timeline')); if (h) h.scrollIntoView(); return !!h; })()";
 
@@ -66,6 +70,9 @@ export function buildShotSpecs(ids, viewport = VIEWPORT) {
     s("console-repositories", `#/services/${ids.services["checkout-api"]}`, { js: scrollToSection("section-repositories") }),
     s("console-providers", "#/providers"),
     s("console-provider-forgejo", "#/providers/new", { js: fillProvider("forgejo", "https://scm.example.test:8443/git", "env:EXAMPLE_SCM_TOKEN", "Team Forgejo") }),
+    // Pipeline links: a retried Woodpecker run (attempt 2) in detail, and the list on a phone.
+    s("console-deployment-pipeline", `#/deployments/${ids.retriedObservation}`, { js: scrollToSelector(REPORTED) }),
+    s("console-mobile-pipelines", "#/deployments", { w: 390, h: 844, mobile: true, js: scrollToSelector(".pipeline-cell", 1600) }),
     s("console-sidebar-collapsed", "#/services", { steps: [{ click: "#nav-collapse" }] }),
     // A phone: the sidebar is a drawer, and the deployment list becomes cards that keep every column.
     s("console-mobile-navigation", "#/services", { w: 390, h: 844, mobile: true, steps: [{ click: "#nav-toggle", wait: 600 }] }),
@@ -82,6 +89,16 @@ export function buildExtendedShotSpecs(ids, viewport = VIEWPORT) {
   const pair = (service, env) => `service_id=${ids.services[service]}&environment_id=${ids.environments[env]}`;
   const scenario = (key, service, env) => `#/machines/${ids.scenarios?.[key] ?? ""}?${pair(service, env)}`;
   return [
+    s("extra-pipeline-github-detail", `#/deployments/${ids.githubObservation}`, { js: scrollToSelector(REPORTED) }),
+    s("extra-pipeline-historical-detail", `#/deployments/${ids.historicalObservation}`, { js: scrollToSelector(REPORTED) }),
+    s("extra-pipeline-first-attempt-detail", `#/deployments/${ids.firstAttemptObservation}`, { js: scrollToSelector(REPORTED) }),
+    s("extra-pipeline-detail-narrow", `#/deployments/${ids.retriedObservation}`, { w: 390, h: 844, mobile: true, full: true, maxHeight: 3600 }),
+    s("extra-pipeline-detail-dark", `#/deployments/${ids.retriedObservation}`, { scheme: "dark", js: scrollToSelector(REPORTED) }),
+    s("extra-pipeline-list-attempts", `#/deployments?service_id=${ids.services["checkout-api"]}&environment_id=${ids.environments.staging}`, { h: 900 }),
+    s("extra-pipeline-service-environments", `#/services/${ids.services["checkout-api"]}`, { js: scrollToSection("section-environments"), h: 1000 }),
+    s("extra-pipeline-service-viewer", `#/services/${ids.services["checkout-api"]}`, { as: "viewer", js: scrollToSection("section-environments"), h: 1000 }),
+    s("extra-pipeline-overview-activity", "#/overview", { js: scrollToSelector(".recent-host") }),
+    s("extra-service-jump-navigation", `#/services/${ids.services["checkout-api"]}`, { steps: [{ key: "Tab", times: 14 }] }),
     s("extra-repositories-verify-missing-setup", `#/services/${ids.services["checkout-api"]}`, { js: verifyRow("/git/storefront/checkout-api"), h: 1000 }),
     s("extra-repositories-verify-github", `#/services/${ids.services["checkout-api"]}`, { js: verifyRow("github.com/example"), h: 1000 }),
     s("extra-repositories-developer", `#/services/${ids.services["checkout-api"]}`, { as: "member", js: scrollToSection("section-repositories"), h: 1000 }),

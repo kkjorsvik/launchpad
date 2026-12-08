@@ -141,3 +141,30 @@ describe("theme tokens", () => {
     expect(colors.filter((m) => !m[2]!.startsWith("light-dark(")).map((m) => m[1])).toEqual(["ink-on-accent"]);
   });
 });
+
+describe("secondary text meets WCAG AA contrast on the surfaces it sits on", () => {
+  const sheets = import.meta.glob("../src/styles/*.css", { query: "?raw", import: "default", eager: true }) as Record<string, string>;
+  const theme = sheets["../src/styles/theme.css"] ?? "";
+  const token = (name: string): [string, string] => {
+    const match = new RegExp(`--${name}:\\s*light-dark\\((#[0-9a-fA-F]{6}),\\s*(#[0-9a-fA-F]{6})\\)`).exec(theme);
+    if (!match) throw new Error(`token --${name} not found`);
+    return [match[1]!, match[2]!];
+  };
+  const luminance = (hex: string): number => {
+    const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255).map((c) => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
+    return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!;
+  };
+  const contrast = (a: string, b: string): number => {
+    const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x);
+    return (hi! + 0.05) / (lo! + 0.05);
+  };
+
+  it.each(["muted", "faint", "eyebrow", "text-3", "nav-text"])("--%s is at least 4.5:1 on the page and card backgrounds, in light and dark", (name) => {
+    const [fgLight, fgDark] = token(name);
+    for (const surface of ["page-bg", "surface", "surface-2", "chip"]) {
+      const [bgLight, bgDark] = token(surface);
+      expect(contrast(fgLight, bgLight), `${name} on ${surface} (light)`).toBeGreaterThanOrEqual(4.5);
+      expect(contrast(fgDark, bgDark), `${name} on ${surface} (dark)`).toBeGreaterThanOrEqual(4.5);
+    }
+  });
+});

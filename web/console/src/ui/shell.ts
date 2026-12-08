@@ -167,3 +167,44 @@ export function initShell(doc: Document = document, options: ShellOptions = {}):
     for (const el of inertTargets) el.inert = false;
   };
 }
+
+/**
+ * A table wider than its container scrolls sideways inside `.table-wrap`. A scrolling region a keyboard cannot reach is an
+ * accessibility defect, so any wrap that actually overflows is made a focusable, named region (so arrow keys scroll it), and
+ * the marks are removed again when it stops overflowing. Wraps that fit are left alone: no extra tab stops.
+ */
+export function initScrollRegions(doc: Document = document): () => void {
+  const view = doc.defaultView ?? window;
+  let queued = false;
+  const sync = (): void => {
+    queued = false;
+    for (const wrap of doc.querySelectorAll<HTMLElement>(".table-wrap")) {
+      const overflowing = wrap.scrollWidth > wrap.clientWidth + 1;
+      const marked = wrap.dataset.scrollRegion === "true";
+      if (overflowing && !marked) {
+        wrap.dataset.scrollRegion = "true";
+        wrap.tabIndex = 0;
+        wrap.setAttribute("role", "region");
+        wrap.setAttribute("aria-label", `${wrap.querySelector("caption")?.textContent?.trim() || "Table"} (scrolls sideways)`);
+      } else if (!overflowing && marked) {
+        delete wrap.dataset.scrollRegion;
+        wrap.removeAttribute("tabindex");
+        wrap.removeAttribute("role");
+        wrap.removeAttribute("aria-label");
+      }
+    }
+  };
+  const schedule = (): void => {
+    if (queued) return;
+    queued = true;
+    view.requestAnimationFrame(sync);
+  };
+  const observer = new MutationObserver(schedule);
+  observer.observe(doc.body, { childList: true, subtree: true });
+  view.addEventListener("resize", schedule);
+  schedule();
+  return () => {
+    observer.disconnect();
+    view.removeEventListener("resize", schedule);
+  };
+}

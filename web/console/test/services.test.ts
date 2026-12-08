@@ -154,6 +154,8 @@ describe("service catalog list", () => {
       showMore()!.click();
       await settle();
       expect(rows()).toHaveLength(Math.min(120, page * 25));
+      // Focus moves to the first new row, so a keyboard user continues from where the new rows start.
+      expect(document.activeElement!.closest("tr")!.getAttribute("data-service-id")).toBe(rows()[(page - 1) * 25]);
     }
     expect(rows()).toHaveLength(120);
     expect(countText()).toBe("120 services");
@@ -436,7 +438,7 @@ describe("service detail", () => {
     expect(releases.textContent).toContain("does not build, upload, check or deploy anything");
     expect([...releases.querySelectorAll("tbody tr")].map((row) => row.querySelector("a")!.textContent)).toEqual(["rel_example", "rel_older"]);
     const deployments = root.querySelector('section[aria-labelledby="section-deployments"]')!;
-    expect(deployments.textContent).toContain("Launchpad did not run or approve these deployments");
+    expect(deployments.textContent).toContain("Launchpad did not run these deployments");
     expect(deployments.querySelectorAll("tbody tr")).toHaveLength(1);
     const observation = calls.find((call) => call.url.pathname === "/v1/deployment-observations")!;
     expect(observation.url.searchParams.get("service_id")).toBe("svc_catalog");
@@ -767,7 +769,7 @@ describe("release detail", () => {
     expect(request.url.searchParams.get("release_id")).toBe("rel_example");
     expect(request.url.searchParams.get("service_id")).toBe("svc_catalog");
     const section = root.querySelector('section[aria-labelledby="section-deployments"]')!;
-    expect(section.textContent).toContain("Launchpad did not run or approve these deployments");
+    expect(section.textContent).toContain("Launchpad did not run these deployments");
     expect(section.querySelectorAll("tbody tr")).toHaveLength(1);
     expect(section.querySelector('a[href="#/deployments?service_id=svc_catalog&release_id=rel_example"]')).not.toBeNull();
   });

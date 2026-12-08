@@ -38,6 +38,6 @@ export function operatorChecklist(input: { providerType: string; baseUrl: string
       h("li", null, h("strong", { text: "One connection per installation. " }), "Register each Forgejo or Gitea installation separately, with its own token and allowlist entry. A link never falls back to another connection."),
       h("li", null, h("strong", { text: "Then assign and verify. " }), "On a service's page, route each repository link through its connection, then verify it. Verification checks that the repository, its default branch and the source directory exist. It says nothing about builds or deployments."),
     ),
-    h("div", { class: "config-block" }, h("div", { class: "config-heading" }, h("h4", { text: "Allowlist entry (no secret in it)" }), copyButton(example, "Copy")), h("pre", { class: "config-text", attrs: { tabindex: "0", "aria-label": "Credential allowlist entry" } }, h("code", { text: example }))),
+    h("div", { class: "config-block" }, h("div", { class: "config-heading" }, h("h3", { text: "Allowlist entry (no secret in it)" }), copyButton(example, "Copy")), h("pre", { class: "config-text", attrs: { tabindex: "0", "aria-label": "Credential allowlist entry" } }, h("code", { text: example }))),
   );
 }

@@ -20,9 +20,9 @@
   --text-2: light-dark(#344054, #c3cbd8);
   --text-3: light-dark(#475467, #a3aebf);
   --nav-text: light-dark(#596579, #a3aebf);
-  --muted: light-dark(#667085, #8793a6);
-  --eyebrow: light-dark(#64748b, #8793a6);
-  --faint: light-dark(#98a2b3, #818da2);
+  --muted: light-dark(#5f6b7d, #9aa5b7);
+  --eyebrow: light-dark(#5b6a80, #9aa5b7);
+  --faint: light-dark(#667085, #97a2b4);
   --line: light-dark(#e4e7ec, #263147);
   --line-strong: light-dark(#d0d5dd, #38455e);
   --line-soft: light-dark(#f0f2f5, #1c2639);

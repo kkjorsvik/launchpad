@@ -180,6 +180,23 @@ cmd_shots() {
   node "$here/shots.mjs" --state "$state" --out "$out" --set "$set"
 }
 
+# Accessibility and overflow audit of every captured page, with an axe-core file you supply (nothing is added to the repository).
+cmd_audit() {
+  need node
+  [[ -f "$env_file" ]] || die "no demonstration installation: run 'demo.sh up' first"
+  local out="$state/audit" axe=""
+  while (($#)); do
+    case "$1" in
+      --axe) axe="$2"; shift 2 ;;
+      --out) out="$(mkdir -p "$2" && cd "$2" && pwd)"; shift 2 ;;
+      *) die "unknown option $1" ;;
+    esac
+  done
+  [[ -f "$axe" ]] || die "give the path to axe.min.js with --axe (npm pack axe-core, or any copy of it)"
+  mkdir -p "$out"
+  node "$here/shots.mjs" --state "$state" --out "$out" --set all --audit "$axe"
+}
+
 cmd_credentials() {
   [[ -f "$env_file" ]] || die "no demonstration installation: run 'demo.sh up' first"
   node -e '
@@ -265,6 +282,7 @@ usage: demo.sh <command>
   credentials   print the console URL and the throwaway logins
   shots [--out DIR] [--set readme|extended|all]   capture screenshots (default set: readme)
   status | logs | down
+  audit         check every captured page with axe-core and for horizontal overflow (--axe path/to/axe.min.js)
   selftest      run the whole process on a separate project and verify it, then clean up
 Settings: LAUNCHPAD_DEMO_DIR (state directory), LAUNCHPAD_DEMO_PROJECT (compose project name).
 EOF
@@ -280,6 +298,7 @@ case "$command" in
   rebuild) cmd_rebuild ;;
   credentials) cmd_credentials ;;
   shots) cmd_shots "$@" ;;
+  audit) cmd_audit "$@" ;;
   status) cmd_status ;;
   logs) cmd_logs "$@" ;;
   down) cmd_down ;;

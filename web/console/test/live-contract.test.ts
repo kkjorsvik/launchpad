@@ -32,6 +32,7 @@ import {
   parseRevisionPage,
   parseServices,
 } from "../src/api/contract";
+import { pipelineLink, pipelineTitle } from "../src/lib/pipeline";
 import { changedFields } from "../src/pages/destinations/history";
 import { bodies } from "../src/api/writes";
 import { onboardingProgress, type IdentityFacts } from "../src/pages/onboarding/model";
@@ -549,6 +550,55 @@ describe.skipIf(!base || !token)("live control plane contract", () => {
     expect([503, 502, 422]).toContain(verified.status);
     expect(["source_control_not_configured", "source_control_provider_unavailable", "unsupported_repository_host", "repository_unavailable"]).toContain(verified.json.error);
     expect(parseRepositoryLink(((await get(`/v1/services/${service.id}/repositories`)) as unknown[])[0]).verifiedAt).toBeNull();
+  });
+
+  it("accepts, returns and links a pipeline reference only as documented, and keeps older reports readable", async () => {
+    const unique = Date.now().toString(36);
+    const [team] = parseTeams(await get("/v1/teams"));
+    const env = ((await get("/v1/environments")) as { id: string }[])[0]!;
+    const service = parseService((await send("POST", "/v1/services", bodies.service({ slug: `pipe-${unique}`, name: `Pipe ${unique}`, owningTeamId: team!.id, environmentIds: [env.id] }))).json);
+    parseDestinationBinding((await send("POST", "/v1/destination-bindings", bodies.bindingCreate(service.id, env.id, { destinationType: "kubernetes", locator: { cluster_id: "pipe", namespace: "sites", workload_kind: "deployment", workload_name: `p-${unique}` }, executionConnectionId: null, enabled: true }))).json);
+    const identity = parseMachineIdentity((await send("POST", "/v1/machine-identities", bodies.machineName(`Pipelines ${unique}`))).json);
+    await send("PUT", `/v1/machine-identities/${identity.id}/source`, bodies.machineSource("woodpecker", "ci.example.test"));
+    const grant = parseMachineGrant((await send("POST", `/v1/machine-identities/${identity.id}/grants`, bodies.grant("deployment.observation.report", service.id, env.id))).json);
+    const expiresAt = new Date(Date.now() + 7 * 24 * 3600 * 1000).toISOString().replace(/\.\d{3}Z$/, "Z");
+    const issued = parseIssuedCredential((await send("POST", `/v1/machine-identities/${identity.id}/credentials`, bodies.credentialIssue([grant.id], expiresAt))).json);
+    const when = new Date().toISOString().replace(/\.\d{3}Z$/, "Z");
+    const report = (runId: string, attempt: number, reference?: Record<string, unknown>) => ({
+      schema: 1,
+      source: { system: "woodpecker", instance: "ci.example.test" },
+      run: { id: runId, attempt, job: "deploy", ...(reference ? { reference } : {}) },
+      kind: "deploy",
+      target: { service: { id: service.id }, environment: { id: env.id } },
+      release: { artifacts: [{ name: "image", type: "oci-image", digest: `sha256:${"e".repeat(64)}` }], sources: [{ commit: "0123456789abcdef0123456789abcdef01234567" }] },
+      destination: { type: "kubernetes", locator: { cluster_id: "pipe", namespace: "sites", workload_kind: "deployment", workload_name: `p-${unique}` } },
+      events: [{ event_id: "started", sequence: 1, kind: "started", occurred_at: when, data: {} }, { event_id: "finished", sequence: 2, kind: "finished", occurred_at: when, data: { result: "succeeded", destination_effect: "changed" } }],
+    });
+    const post = (body: unknown) => fetch(`${base}/v1/deployment-observations`, { method: "POST", headers: { Authorization: `Bearer ${issued.secret}`, "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    const reference = { repository: "team/website", workflow: "release", number: "42", label: "Pipeline #42", url: "https://ci.example.test/repos/7/pipeline/42" };
+
+    // The same pipeline run, tried twice, and an older report with no reference at all.
+    expect((await post(report(`pipe-${unique}-a`, 1, reference))).status).toBeLessThan(300);
+    expect((await post(report(`pipe-${unique}-a`, 2, reference))).status).toBeLessThan(300);
+    expect((await post(report(`pipe-${unique}-old`, 1))).status).toBeLessThan(300);
+
+    const list = parsePage(await get(`/v1/deployment-observations?service_id=${service.id}&limit=100`), "observations", parseObservationRun).items;
+    const withRef = list.filter((r) => r.reported.run.reference);
+    expect(withRef.map((r) => r.reported.run.attempt).sort()).toEqual([1, 2]);
+    expect(list.filter((r) => !r.reported.run.reference)).toHaveLength(1);
+    const detail = parseObservationRun(await get(`/v1/deployment-observations/${withRef[0]!.id}`));
+    expect(detail.reported.run.reference).toEqual({ repository: "team/website", number: "42", workflow: "release", label: "Pipeline #42", url: "https://ci.example.test/repos/7/pipeline/42" });
+    // What the console shows follows from the real record: a link on the registered host, named by its label, and no run number inferred from the opaque ID.
+    expect(pipelineTitle(detail.reported.run.reference!)).toBe("Pipeline #42");
+    expect(pipelineLink(detail.reported.run.reference!, detail.identity.source.instance)).toMatchObject({ link: { host: "ci.example.test" } });
+
+    // Refusals: another host, plain HTTP, a missing number, and changing a reference once the run exists.
+    for (const bad of [{ ...reference, url: "https://evil.example.test/x" }, { ...reference, url: "http://ci.example.test/x" }, { repository: "team/website" }]) {
+      expect((await post(report(`pipe-${unique}-bad`, 1, bad))).status, JSON.stringify(bad)).toBe(422);
+    }
+    const changed = await post(report(`pipe-${unique}-a`, 1, { ...reference, number: "43" }));
+    expect(changed.status).toBe(409);
+    expect((await changed.json()).error).toBe("run_identity_conflict");
   });
 
   it("follows the service lifecycle contract: revisions, idempotence, stale conflicts and onboarding's association step", async () => {

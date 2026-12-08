@@ -33,6 +33,7 @@ the Keycloak image (`quay.io/keycloak/keycloak`), so it needs network access onc
 | `shots [--out DIR] [--set readme\|extended\|all]` | Captures screenshots. |
 | `status`, `logs` | Containers and readiness; recent logs. |
 | `down` | Removes everything, including the state directory and the image it built, and checks nothing is left. |
+| `audit --axe FILE` | Checks every captured page with the axe-core file you name, and for horizontal overflow; writes `audit.json`. Adds nothing to the repository. |
 | `selftest` | Runs the whole process on a separate compose project and state directory, verifies the result and cleans up. |
 
 Settings: `LAUNCHPAD_DEMO_FILLER_SERVICES` (0 to 200, default 0) adds quiet sandbox
@@ -66,10 +67,13 @@ is written to the database directly.
   An *expired* credential cannot be seeded because the API accepts only a future expiry.
 - **Five reporting identities** for **Woodpecker** and **GitHub Actions**, each
   with release and reporting grants and a credential (one about to expire).
-- **Releases** (OCI images and static bundles) and **eighteen deployment
+- **Releases** (OCI images and static bundles) and **nineteen deployment
   observations**: succeeded, **failed**, **rolled back**, no change, **in
   progress**, **disputed** (two finishing reports that disagree) and one
-  **unmatched release** (reported but never registered).
+  **unmatched release** (reported but never registered). Most carry a **pipeline
+  reference** with a link on the reporting system's own host (Woodpecker and GitHub
+  Actions), three do not (as before the field existed), and one pipeline run was tried
+  twice (attempt 2).
 - **One service left un-onboarded**, so the first-time and empty states can be
   seen and the guided onboarding can be walked by hand.
 - Event times are relative to when you seed, and always inside the platform's

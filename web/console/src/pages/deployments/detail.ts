@@ -6,6 +6,7 @@ import { h, mount, type Child } from "../../lib/dom";
 import { formatDuration, humanize, parseTime } from "../../lib/format";
 import { buildHash } from "../../lib/router";
 import { releaseHash, serviceHash } from "../services/shared";
+import { pipelineFacts } from "../../ui/pipeline";
 import { destinationSummary, flagPills, identifier, statePill, time, yesNoUnknown } from "../../ui/components";
 import { authorizationChip, correlationChip, disputedChip, evidenceChip, evidenceSection, externallyReportedChip, facts, staleChip, verifiedNone } from "../../ui/evidence";
 import { flagInfo, sortFlags } from "../../ui/flags";
@@ -99,7 +100,8 @@ function reportedSection(run: ObservationRun): HTMLElement {
     "reported",
     "What the pipeline reported",
     facts([
-      ["Run", h("span", null, identifier(r.run.id), `${r.run.attempt ? ` attempt ${r.run.attempt}` : ""}${r.run.job ? ` · job ${r.run.job}` : ""}`)],
+      ...pipelineFacts(run),
+      ["Run ID (opaque)", h("span", null, identifier(r.run.id), h("span", { class: "muted-text", text: " The identity of this run in Launchpad. A report that repeats it with a different attempt is a different run." }))],
       ["Kind", humanize(r.kind)],
       ["Release", releaseDetail(r.release)],
       ["Previous release", r.previousRelease ? releaseDetail(r.previousRelease) : null],

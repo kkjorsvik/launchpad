@@ -243,7 +243,7 @@ describe("editing and listing self-hosted connections", () => {
     open("#/providers");
     await settle();
     const cards = [...root.querySelectorAll(".provider-card")];
-    expect(cards.map((c) => c.querySelector("h3")!.textContent)).toEqual(["Team Forgejo", "Lab Gitea", "Corporate GitHub"]);
+    expect(cards.map((c) => c.querySelector("h2")!.textContent)).toEqual(["Team Forgejo", "Lab Gitea", "Corporate GitHub"]);
     expect(cards[0]!.textContent).toContain("https://scm.example.test:8443/git");
     expect(cards[1]!.textContent).toContain("https://git.lab.example.test");
     expect(cards[0]!.textContent).toContain("Forgejo");
