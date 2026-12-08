@@ -18,7 +18,7 @@ are authoritative for wire schemas, pagination and error codes.
 | `GET /health` | Unchanged liveness response; no identity required. |
 | `GET /ready` | Runtime executable readiness (bounded database pool probe); no identity required. See [runtime observability](runtime-observability.md). |
 | `GET /v1/me`, `GET /v1/environment-metadata` | Authorized [console context](../platform/api/console-context.md). |
-| `GET /v1/dashboard/summary`, `GET /v1/service-summaries` | Authorized operational read [summaries](../platform/api/operational-summaries.md), rolling time ranges and bounded service pages. |
+| `GET /v1/dashboard/summary`, `GET /v1/service-summaries` | Authorized operational read [summaries](../platform/api/operational-summaries.md), rolling windows, filtered/sorted service pages and action capabilities. |
 | `GET /v1/services` | Lists only services `domain.Authorize` says the caller may view. |
 | `POST /v1/services` | Registers service metadata for an owning team and optionally binds environments. |
 | `GET /v1/services/{serviceID}` | [Service detail](../platform/api/catalog-reads.md), same visibility as list. |
@@ -33,7 +33,7 @@ are authoritative for wire schemas, pagination and error codes.
 | `GET /v1/machine-identities/{machineID}/reporting-diagnostics` | Admin [reporting configuration and accepted evidence](../platform/api/reporting-diagnostics.md). |
 | `/v1/machine-identities`, `GET /v1/machine/self` | Admin [machine lifecycle](../platform/api/machine-identities.md), distinct machine identity inspection. |
 | `POST /v1/deployment-observations` | Machine [observation reporting](../platform/api/deployment-observations.md) with scope/replay checks. |
-| `GET /v1/deployment-observations`, `GET /v1/deployment-observations/{id}`, `GET /v1/deployment-observations/{id}/events` | Human service-visible history with bounded pagination. |
+| `GET /v1/deployment-observations`, `GET /v1/deployment-observations/{id}`, `GET /v1/deployment-observations/{id}/events` | Human service-visible history with bounded pagination, receipt-time and correlation filters. |
 | `/v1/destination-bindings`, `GET /v1/services/{serviceID}/destination-bindings` | Admin [revisioned bindings](../platform/api/destination-bindings.md) and [member-safe projection](../platform/api/service-destinations.md). |
 | `/v1/provider-connections` | Admin provider configuration, [restricted credential resolution](../platform/providers/RUNTIME_ROUTING.md). |
 | Organization, team, project, environment, and invitation routes | Authenticated management operations; access varies by route. See the platform setup guide. |

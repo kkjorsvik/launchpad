@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
+	"strings"
 
 	"github.com/kkjorsvik/launchpad/platform/domain"
 )
@@ -23,6 +24,9 @@ func parseOperationalQuery(raw string, services bool) (domain.ServiceSummaryQuer
 		allowed["limit"] = true
 		allowed["after"] = true
 		allowed["service_id"] = true
+		for _, key := range []string{"search", "team_id", "project_id", "environment_id", "reporting", "sort"} {
+			allowed[key] = true
+		}
 	}
 	if err != nil || !validQuery(q, allowed) {
 		return out, domain.ErrInvalidOperationalSummary
@@ -36,13 +40,28 @@ func parseOperationalQuery(raw string, services bool) (domain.ServiceSummaryQuer
 			return out, domain.ErrInvalidOperationalSummary
 		}
 	}
-	for _, k := range []string{"after", "service_id"} {
+	for _, k := range []string{"service_id", "team_id", "project_id", "environment_id"} {
 		if q.Has(k) && !identifierPattern.MatchString(q.Get(k)) {
 			return out, domain.ErrInvalidOperationalSummary
 		}
 	}
 	out.After = domain.ServiceID(q.Get("after"))
 	out.ServiceID = domain.ServiceID(q.Get("service_id"))
+	out.Search = strings.TrimSpace(q.Get("search"))
+	if q.Has("search") && out.Search == "" {
+		return out, domain.ErrInvalidOperationalSummary
+	}
+	out.TeamID = domain.TeamID(q.Get("team_id"))
+	out.ProjectID = domain.ProjectID(q.Get("project_id"))
+	out.EnvironmentID = domain.EnvironmentID(q.Get("environment_id"))
+	out.Reporting = q.Get("reporting")
+	out.Sort = domain.ServiceSummarySort(q.Get("sort"))
+	if out.After != "" {
+		anchor, e := out.CursorAnchor()
+		if e != nil || !identifierPattern.MatchString(string(anchor)) {
+			return out, domain.ErrInvalidOperationalSummary
+		}
+	}
 	return out, out.Validate()
 }
 func (h *Handler) operationalSummaryRepository(w http.ResponseWriter, r *http.Request) (OperationalSummaryRepository, Principal, bool) {

@@ -158,17 +158,23 @@ type DashboardSummary struct {
 	ByDestinationType      []SummaryBucket      `json:"by_destination_type"`
 }
 type ServiceSummaryQuery struct {
-	Range     SummaryRange
-	Limit     int
-	After     ServiceID
-	ServiceID ServiceID
+	Range         SummaryRange
+	Limit         int
+	After         ServiceID
+	ServiceID     ServiceID
+	Search        string
+	TeamID        TeamID
+	ProjectID     ProjectID
+	EnvironmentID EnvironmentID
+	Reporting     string
+	Sort          ServiceSummarySort
 }
 
 func (q ServiceSummaryQuery) Validate() error {
 	if _, err := q.Range.Duration(); err != nil || q.Limit < 1 || q.Limit > MaxSummaryLimit || (q.After != "" && q.ServiceID != "") {
 		return ErrInvalidOperationalSummary
 	}
-	return nil
+	return q.validateCatalogOptions()
 }
 
 type SummaryService struct {
@@ -199,6 +205,7 @@ type SummaryRelease struct {
 }
 type ServiceOperationalSummary struct {
 	Service                 SummaryService       `json:"service"`
+	Capabilities            ServiceCapabilities  `json:"capabilities"`
 	Environments            []SummaryEnvironment `json:"environments"`
 	LatestRegisteredRelease *SummaryRelease      `json:"latest_registered_release"`
 	Observations            SummaryCounts        `json:"observations"`
@@ -208,6 +215,7 @@ type ServiceOperationalSummary struct {
 }
 type ServiceSummaryPage struct {
 	Window    SummaryWindow               `json:"window"`
+	Total     int64                       `json:"total"`
 	Items     []ServiceOperationalSummary `json:"items"`
 	NextAfter *ServiceID                  `json:"next_after"`
 }

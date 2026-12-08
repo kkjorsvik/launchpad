@@ -107,8 +107,10 @@ func (store *Store) ListVisibleDeploymentObservations(ctx context.Context, actor
  AND ($9='' OR o.release_id=$9) AND ($10::timestamptz IS NULL OR o.first_received_at>=$10)
  AND ($11::timestamptz IS NULL OR (o.first_received_at,o.id)<($11,$12))
  AND ($13::boolean IS NULL OR (projection.run_state='in_progress' AND o.first_received_at<=$14)=$13)
+ AND ($16='' OR ($16='not_matched' AND o.release_match<>'matched') OR o.release_match=$16)
+ AND ($17::timestamptz IS NULL OR o.first_received_at<$17)
  ORDER BY o.first_received_at DESC,o.id DESC LIMIT $15`,
-		org, visible, q.EnvironmentID, q.DestinationType, q.BindingID, q.State, q.Kind, q.SourceSystem, q.ReleaseID, q.Since, afterTime, afterID, q.Stale, now.Add(-domain.DefaultObservationStaleAfter), q.Limit+1)
+		org, visible, q.EnvironmentID, q.DestinationType, q.BindingID, q.State, q.Kind, q.SourceSystem, q.ReleaseID, q.Since, afterTime, afterID, q.Stale, now.Add(-domain.DefaultObservationStaleAfter), q.Limit+1, q.ReleaseMatch, q.Until)
 	if err != nil {
 		return domain.ObservationPage{}, observationError(err)
 	}
@@ -129,15 +131,45 @@ func (store *Store) ListVisibleDeploymentObservations(ctx context.Context, actor
 		last := page.Items[len(page.Items)-1]
 		page.Next = &domain.ObservationCursor{ID: last.ID, FirstReceivedAt: last.FirstReceivedAt}
 	}
+	stored, err := loadSummaryObservationPageEvents(ctx, tx, org, page.Items)
+	if err != nil {
+		return domain.ObservationPage{}, err
+	}
 	for i := range page.Items {
-		stored, err := loadObservationEvents(ctx, tx, page.Items[i])
-		if err != nil {
-			return domain.ObservationPage{}, err
-		}
-		projectObservation(&page.Items[i], stored, now, 0)
+		projectObservation(&page.Items[i], stored[page.Items[i].ID], now, 0)
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return domain.ObservationPage{}, observationError(err)
 	}
 	return page, nil
+}
+
+// Hydrate only the authorized, bounded page in one event query. Keep the
+// existing projection and event ordering; no changes to ingestion or
+// individual-run reads. The immutable per-run event cap bounds memory.
+func loadSummaryObservationPageEvents(ctx context.Context, tx pgx.Tx, org domain.OrganizationID, runs []domain.ObservationRun) (map[domain.ObservationID][]storedObservationEvent, error) {
+	out := make(map[domain.ObservationID][]storedObservationEvent, len(runs))
+	if len(runs) == 0 {
+		return out, nil
+	}
+	ids := make([]string, 0, len(runs))
+	for _, run := range runs {
+		ids = append(ids, string(run.ID))
+	}
+	rows, err := tx.Query(ctx, `SELECT run_id,payload,received_at,ingest_sequence,reporter_identity_id,credential_id,binding_changed
+ FROM deployment_observation_events WHERE organization_id=$1 AND run_id=ANY($2::text[]) ORDER BY run_id,ingest_sequence`, org, ids)
+	if err != nil {
+		return nil, observationError(err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id domain.ObservationID
+		var item storedObservationEvent
+		e := &item.event
+		if err := rows.Scan(&id, &e.ObservationEventInput, &e.ReceivedAt, &e.IngestSequence, &e.ReporterID, &e.CredentialID, &e.BindingChanged); err != nil {
+			return nil, observationError(err)
+		}
+		out[id] = append(out[id], item)
+	}
+	return out, observationError(rows.Err())
 }
