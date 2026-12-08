@@ -30,6 +30,7 @@ are authoritative for wire schemas, pagination and error codes.
 | `POST /v1/deployment-requests/{requestID}/approval` | Records one immutable approval or rejection after explicit approver grant and policy checks; an approval queues a job. |
 | `GET /v1/deployment-requests/{requestID}/approval-status` | Requires service visibility, request, or approval access; reports whether the request satisfies environment policy. It never starts a job. |
 | `POST /v1/machine/services/{serviceID}/releases` | Scoped machine [release registration](../platform/api/releases.md). |
+| `GET /v1/machine-identities/{machineID}/reporting-diagnostics` | Admin [reporting configuration and accepted evidence](../platform/api/reporting-diagnostics.md). |
 | `/v1/machine-identities`, `GET /v1/machine/self` | Admin [machine lifecycle](../platform/api/machine-identities.md), distinct machine identity inspection. |
 | `POST /v1/deployment-observations` | Machine [observation reporting](../platform/api/deployment-observations.md) with scope/replay checks. |
 | `GET /v1/deployment-observations`, `GET /v1/deployment-observations/{id}`, `GET /v1/deployment-observations/{id}/events` | Human service-visible history with bounded pagination. |
