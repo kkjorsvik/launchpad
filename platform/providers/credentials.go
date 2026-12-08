@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/kkjorsvik/launchpad/platform/domain"
+	"github.com/kkjorsvik/launchpad/platform/sourcecontrol/forgejo"
 )
 
 var ErrCredentialUnavailable = errors.New("provider credential unavailable")
@@ -23,6 +24,7 @@ type CredentialGrant struct {
 	ProviderType   domain.ProviderType         `json:"provider_type"`
 	Slot           string                      `json:"slot"`
 	Reference      domain.CredentialReference  `json:"reference"`
+	BaseURL        string                      `json:"base_url,omitempty"`
 }
 
 // EnvCredentials is an immutable allowlist. It intentionally has no filesystem
@@ -48,7 +50,8 @@ func NewEnvCredentials(policy string) (*EnvCredentials, error) {
 		return nil, ErrInvalidCredentialPolicy
 	}
 	for _, g := range grants {
-		if g.OrganizationID == "" || g.ConnectionID == "" || g.ProviderType != "github" || g.Slot != "private_key" || g.Reference.Validate() != nil || !strings.HasPrefix(string(g.Reference), "env:") {
+		registered, ok := registry[g.ProviderType]
+		if g.OrganizationID == "" || g.ConnectionID == "" || !ok || registered.credentialSlot != g.Slot || g.Reference.Validate() != nil || !strings.HasPrefix(string(g.Reference), "env:") || (registered.pinsBaseURL && forgejo.ValidateBaseURL(g.BaseURL) != nil) || (!registered.pinsBaseURL && g.BaseURL != "") {
 			return nil, ErrInvalidCredentialPolicy
 		}
 		if _, exists := result.grants[g]; exists {
@@ -65,6 +68,9 @@ func (r *EnvCredentials) resolve(c domain.ProviderConnection, slot string) ([]by
 	}
 	ref := c.CredentialReferences[slot]
 	grant := CredentialGrant{OrganizationID: c.OrganizationID, ConnectionID: c.ID, ProviderType: c.ProviderType, Slot: slot, Reference: ref}
+	if registered, ok := registry[c.ProviderType]; ok && registered.pinsBaseURL {
+		grant.BaseURL = c.Configuration["base_url"]
+	}
 	if _, ok := r.grants[grant]; !ok {
 		return nil, ErrCredentialUnavailable
 	}
