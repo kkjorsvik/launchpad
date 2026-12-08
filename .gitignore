@@ -29,6 +29,7 @@ override.tf.json
 !.env.example
 *.pem
 *.key
+.claude/
 
 # Editor and OS
 .idea/
