@@ -13,6 +13,7 @@
 import { describe, expect, it } from "vitest";
 import {
   parseDashboardSummary,
+  parseRepositoryLink,
   parseReportingDiagnostics,
   parseServiceSummaryPage,
   parseDestinationBinding,
@@ -449,6 +450,105 @@ describe.skipIf(!base || !token)("live control plane contract", () => {
     // Unknown and foreign inputs are not found, and a non-administrator path is the server's to refuse.
     expect((await send("GET", `/v1/machine-identities/${identity.id}/reporting-diagnostics?service_id=svc_nope&environment_id=${env.id}`)).status).toBe(404);
     expect((await send("GET", `/v1/machine-identities/${identity.id}/reporting-diagnostics?service_id=${service.id}`)).status).toBe(400);
+  });
+
+  it("pages, filters and orders the service catalog on the server, with an exact total and opaque cursors", async () => {
+    const unique = Date.now().toString(36);
+    const [team] = parseTeams(await get("/v1/teams"));
+    const envs = (await get("/v1/environments")) as { id: string }[];
+    const env = envs[0]!;
+    for (const letter of ["c", "a", "b"]) await send("POST", "/v1/services", bodies.service({ slug: `cat-${unique}-${letter}`, name: `Cat ${unique} ${letter.toUpperCase()}`, owningTeamId: team!.id, environmentIds: [env.id] }));
+    const q = (params: string) => get(`/v1/service-summaries?${params}`).then((raw) => parseServiceSummaryPage(raw));
+    const search = encodeURIComponent(`cat ${unique}`);
+
+    // The search matches display name or slug, case-insensitively; the total is exact whatever the page size.
+    const first = await q(`search=${search}&sort=name_asc&limit=2`);
+    expect(first.total).toBe(3);
+    expect(first.items.map((i) => i.service.name)).toEqual([`Cat ${unique} A`, `Cat ${unique} B`]);
+    expect(typeof first.nextAfter).toBe("string");
+    for (const item of first.items) expect(item.capabilities).toEqual({ rename: true, associateEnvironment: true, manageRepositoryAssociations: true, manageRepositoryProviderConnection: true, registerRelease: true, manageTrustedDestinations: true });
+    // The cursor goes back untouched and continues the same ordering.
+    const second = await q(`search=${search}&sort=name_asc&limit=2&after=${encodeURIComponent(first.nextAfter!)}`);
+    expect(second.items.map((i) => i.service.name)).toEqual([`Cat ${unique} C`]);
+    expect(second.nextAfter).toBeNull();
+    expect(second.total).toBe(3);
+    // A cursor belongs to its query: a changed sort, filter or range is refused, and starting again works.
+    for (const changed of [`search=${search}&sort=name_desc`, `search=${search}&sort=name_asc&reporting=never`, `search=${search}&sort=name_asc&range=30d`]) {
+      expect((await send("GET", `/v1/service-summaries?${changed}&after=${encodeURIComponent(first.nextAfter!)}`)).status, changed).toBe(400);
+    }
+    expect((await q(`search=${search}&sort=name_desc&limit=1`)).items[0]!.service.name).toBe(`Cat ${unique} C`);
+    // Filters intersect, and an unknown or foreign value gives an empty page, not an error and not inventory.
+    expect((await q(`search=${search}&team_id=${team!.id}&environment_id=${env.id}&project_id=none&reporting=never`)).total).toBe(3);
+    expect((await q(`search=${search}&reporting=ever`)).total).toBe(0);
+    expect((await q(`search=${search}&team_id=team_does_not_exist`)).total).toBe(0);
+    expect((await q(`search=${search}&environment_id=env_does_not_exist`)).total).toBe(0);
+    // Every documented sort is accepted; an undocumented one is refused.
+    for (const sort of ["id", "name_asc", "name_desc", "owner_asc", "owner_desc", "last_received_asc", "last_received_desc", "failed_asc", "failed_desc"]) expect((await send("GET", `/v1/service-summaries?sort=${sort}&limit=3`)).status, sort).toBe(200);
+    expect((await send("GET", "/v1/service-summaries?sort=colour")).status).toBe(400);
+    expect((await send("GET", `/v1/service-summaries?search=${"x".repeat(201)}`)).status).toBe(400);
+  });
+
+  it("drills the observation list into the dashboard window with until, release_match and destination_type", async () => {
+    const dashboard = parseDashboardSummary(await get("/v1/dashboard/summary?range=30d"));
+    const { since, asOf } = dashboard.window;
+    const list = async (params: string) => parsePage(await get(`/v1/deployment-observations?${params}&limit=100`), "observations", parseObservationRun);
+    const window = `since=${encodeURIComponent(since)}&until=${encodeURIComponent(asOf)}`;
+    const all = await list(window);
+    expect(all.items.length).toBe(dashboard.observations.total);
+    // The aggregate drill-down counts what the dashboard counted: not_matched is the sum of the four non-matching categories.
+    const notMatched = await list(`${window}&release_match=not_matched`);
+    expect(notMatched.items.length).toBe(dashboard.releaseCorrelation.notMatched);
+    for (const run of notMatched.items) expect(["artifacts_only", "reference_only", "ambiguous", "unmatched"]).toContain(run.derived.release.match);
+    expect((await list(`${window}&release_match=matched`)).items.length).toBe(dashboard.releaseCorrelation.matched);
+    expect((await list(`${window}&release_match=unmatched`)).items.length).toBe(dashboard.releaseCorrelation.unmatched);
+    // Each reported destination type in the breakdown has exactly that many runs.
+    for (const type of dashboard.byDestinationType) {
+      const runs = await list(`${window}&destination_type=${encodeURIComponent(type.key)}`);
+      expect(runs.items.length, type.key).toBe(type.count);
+      for (const run of runs.items) expect(run.reported.destination.type).toBe(type.key);
+    }
+    // The upper bound is exclusive and the bounds must be ordered.
+    expect((await list("since=2000-01-01T00:00:00Z&until=2000-01-02T00:00:00Z")).items).toHaveLength(0);
+    expect((await send("GET", `/v1/deployment-observations?since=${encodeURIComponent(since)}&until=${encodeURIComponent(since)}`)).status).toBe(400); // since must precede until
+    expect((await send("GET", `/v1/deployment-observations?since=${encodeURIComponent(asOf)}&until=${encodeURIComponent(since)}`)).status).toBe(400);
+    expect((await send("GET", "/v1/deployment-observations?release_match=bogus")).status).toBe(400);
+  });
+
+  it("registers Forgejo and Gitea connections exactly as the form sends them, and routes and verifies a repository link", async () => {
+    const unique = Date.now().toString(36);
+    const forgejoBody = bodies.provider({ name: `Forgejo ${unique}`, providerType: "forgejo", enabled: true, configuration: { base_url: `https://scm-${unique}.example.test:8443/git` }, credentialReferences: { access_token: "env:LIVE_CONTRACT_NO_SUCH_TOKEN" } });
+    const forgejo = await send("POST", "/v1/provider-connections", forgejoBody);
+    expect(forgejo.status).toBe(201);
+    const parsed = parseProviderConnection(forgejo.json);
+    expect(parsed).toMatchObject({ providerType: "forgejo", capabilities: ["source-verification"], configuration: { base_url: `https://scm-${unique}.example.test:8443/git` }, credentialSlots: [{ slot: "access_token", referenceKind: "env" }] });
+    // The administrator API returns the reference (a name, not a secret); the console's parsed record keeps only its slot and kind.
+    expect(JSON.stringify(parsed)).not.toContain("LIVE_CONTRACT_NO_SUCH_TOKEN");
+    const gitea = await send("POST", "/v1/provider-connections", bodies.provider({ name: `Gitea ${unique}`, providerType: "gitea", enabled: true, configuration: { base_url: `https://git-${unique}.example.test` }, credentialReferences: { access_token: "env:LIVE_CONTRACT_NO_SUCH_TOKEN_2" } }));
+    expect(gitea.status).toBe(201);
+    // The client-side checks agree with the server: each of these form mistakes is also refused on save.
+    for (const bad of [{ base_url: "http://scm.example.test" }, { base_url: "https://scm.example.test/" }, { base_url: "https://SCM.example.test" }, { base_url: "https://scm.example.test/api/v1/" }]) {
+      const response = await send("POST", "/v1/provider-connections", bodies.provider({ name: "Bad", providerType: "forgejo", enabled: true, configuration: bad, credentialReferences: { access_token: "env:X_TOKEN" } }));
+      expect(response.status, bad.base_url).toBe(400);
+    }
+    expect((await send("POST", "/v1/provider-connections", bodies.provider({ name: "File", providerType: "gitea", enabled: true, configuration: { base_url: "https://git.example.test" }, credentialReferences: { access_token: "file:/run/secrets/t" } }))).status).toBe(400);
+
+    // A repository link routed through the connection. Nothing is contacted until verification, and the platform here has
+    // no token, allowlist entry or private CA for it, so verification says it is not configured.
+    const [team] = parseTeams(await get("/v1/teams"));
+    const env = ((await get("/v1/environments")) as { id: string }[])[0]!;
+    const service = parseService((await send("POST", "/v1/services", bodies.service({ slug: `scm-${unique}`, name: `Scm ${unique}`, owningTeamId: team!.id, environmentIds: [env.id] }))).json);
+    const url = `https://scm-${unique}.example.test:8443/git/team/repo`;
+    const linked = await send("POST", `/v1/services/${service.id}/repositories`, { repository_url: url, source_path: "." });
+    expect(linked.status).toBe(201);
+    const link = parseRepositoryLink(linked.json);
+    expect(link.providerConnectionId).toBe("");
+    expect((await send("PUT", `/v1/services/${service.id}/repositories/${link.id}/provider-connection`, { provider_connection_id: parsed.id })).status).toBe(204);
+    const links = (await get(`/v1/services/${service.id}/repositories`)) as unknown[];
+    expect(links.map((l) => parseRepositoryLink(l).providerConnectionId)).toEqual([parsed.id]);
+    const verified = await send("POST", `/v1/services/${service.id}/repositories/${link.id}/verify`);
+    expect([503, 502, 422]).toContain(verified.status);
+    expect(["source_control_not_configured", "source_control_provider_unavailable", "unsupported_repository_host", "repository_unavailable"]).toContain(verified.json.error);
+    expect(parseRepositoryLink(((await get(`/v1/services/${service.id}/repositories`)) as unknown[])[0]).verifiedAt).toBeNull();
   });
 
   it("follows the service lifecycle contract: revisions, idempotence, stale conflicts and onboarding's association step", async () => {

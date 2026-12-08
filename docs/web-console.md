@@ -182,8 +182,14 @@ range is in the address (`#/overview?range=30d`; 7d is the default and is left o
 Counting follows the backend: one count per immutable observation run, by when Launchpad first received it, at the run's
 current outcome. **Stale is a subset of in-progress**, so it is shown as a note on In progress and never added again.
 Every number is labelled as reports; the page never says uptime, availability or health, and a share of "reported
-succeeded" says it is a claim. Links from the Overview to Deployments carry `since=<window start>` so the list starts at the
-same instant as the count. Because reports can arrive after the page loaded, a list may hold a few more than the count.
+succeeded" says it is a claim. **Drill-downs reproduce the window exactly.** Every link from the Overview to Deployments carries
+`since=<window start>` (inclusive) and `until=<window end>` (exclusive), the server's own first-receipt bounds. "Did not match a
+registered release" uses `release_match=not_matched`, the aggregate (never the single `unmatched` category, which is shown
+as a part of it); the destination-type breakdown links with `destination_type=` (what the report said, not the registered
+destination); each non-empty day in the daily table links to that UTC day clamped to the window, so the first and last
+(partial) days are exact. The Deployments filter form has fields for all of these, and applying the form leaves a time the
+person did not touch exactly as it was (the inputs show minutes; a window has seconds). Late events can still change a run's
+outcome after the dashboard was read, so a count and the list behind it can differ by what arrived since.
 
 **Members** now get the Overview. `GET /v1/dashboard/summary` is authorization-aware (an administrator sees every
 authorized service, a member their teams' services), so the page asks the same question of everyone and requests no
@@ -193,19 +199,27 @@ members), a window with no reports (zeros and "No reports in this window", not f
 active membership: no retry), 503 `operational_summary_unavailable` (the installation's storage does not implement summaries:
 the rest of the console still works), and any other failure with a retry.
 
-**Services** (`#/services`, `src/pages/services/list.ts`) reads `GET /v1/service-summaries?limit=100` and shows, per
-service: owner (team and project), environments with their current destination type, the latest registered release, the
-latest reported deployment (outcome, environment, time) or a **Never reported** marker, and the counts for the range.
+**Services** (`#/services`, `src/pages/services/list.ts`) reads `GET /v1/service-summaries` one bounded page (25) at a time and
+shows, per service: owner (team and project), environments with their current destination type, the latest registered
+release, the latest reported deployment (outcome, environment, time) or a **Never reported** marker, and the counts for the
+range.
 
-*Filtering and sorting are exact over the whole catalog.* The server has no team, project, environment or reporting
-filter and only one order (service ID). So the page **follows the cursor to the end first** and only then filters and
-sorts in the browser; a filtered list is therefore the same as a server-side filter would give. If the read is cut short
-(50 pages, 5,000 services) the page says on the list that only the first N services were loaded and that filters apply to
-those, instead of showing a partial list as a result. Filters (team, project including "No project", environment,
-reporting: has reported or never reported), search, sort (name, owner, last received report, failed reports) and the
-range are all in the address. A missing value (never reported) sorts last in both directions. The cost is that opening
-Services reads the whole catalog; for the sizes the backend documents (a 100-service page in tens of milliseconds) that is
-acceptable, and a server-side filter would remove it (see the API gaps below).
+*The server does the work.* Search (a literal substring of name or slug), owning team, project (or "No project"), environment
+and reporting (`ever` or `never`, all-time and independent of the range), and the nine documented sort orders, are sent to
+the server, which applies them to the whole visible catalog **before** paging and returns the **exact total**. The page shows
+"Showing 25 of 87 services", or "12 matching services" when filtered, and a **Show more services** button that follows the
+server's cursor to the end: there is no page limit of the console's own. The cursor is opaque. It is sent back unchanged, never
+read, and is only valid for the query that produced it, so changing a filter, the sort or the range always starts again from the
+first page (an old cursor would be refused with 400). If the next page fails, what was loaded stays and the failure sits in the
+footer with a retry; if the server no longer accepts the cursor, the page says the catalog changed and offers **Reload the
+list**. Several quick changes cannot interleave: an answer to an older query is ignored. An empty catalog is shown as such, not
+as a filter that matched nothing, and a filter value from the address that the console does not know stays visible, marked "from
+the address", with the server's empty answer.
+
+*Address and history.* The filters, sort (`sort=failed_desc`) and range are in the address. Typing in the search box waits for
+a pause, replaces one history entry, and Enter searches at once; choosing a filter, a sort or a range adds an entry, so **Back**
+and **Forward** step through them and redraw the list from the address. The controls update in place, so keyboard focus stays
+where it was. Addresses the earlier console wrote (`reporting=reported`, `sort=received`) still work.
 
 **Service detail** (`#/services/{id}`) adds, above the existing Details, Manage, Releases, Deployments and Destinations
 sections:
@@ -217,22 +231,87 @@ sections:
   releases, and which destination revision it was reported against) kept apart, plus links to the environment's reports, the
   latest report, the reported release and, for administrators, the destination settings or registering one.
 
-Both read one `GET /v1/service-summaries?service_id=` request, so the page does not page the catalog. If it fails, only those
+Both read one `GET /v1/service-summaries?service_id=` request, so the page does not page the catalog. The same request carries
+the service's **capabilities**, which decide which controls exist (next section). If it fails, only those
 two blocks show an error with a retry. Nothing is labelled "currently running": registered means Launchpad was told it
 exists, reported means a CI/CD system said it deployed, and neither is checked against the running system. Service
-management, repository configuration and onboarding actions are unchanged.
+management, repository configuration and onboarding actions keep working as before, now offered by capability.
+
+### What a person may do with a service: capabilities, not roles
+
+Each service in `GET /v1/service-summaries` carries six booleans the server evaluated from the same snapshot as the summary.
+The console shows a control only when its boolean is true, and **never infers one from the organization role**:
+
+| Control | Capability |
+| --- | --- |
+| Rename (Manage this service) | `rename` |
+| Associate an environment | `associate_environment` |
+| Link, verify and unlink repositories | `manage_repository_associations` |
+| Route a repository through a provider connection | `manage_repository_provider_connection` |
+| Record a release | `register_release` |
+| Onboard into observed mode; register or open a destination | `manage_trusted_destinations` |
+
+An administrator gets all six, an owner or developer of the owning team gets rename, repositories and releases, and a viewer gets
+none. A visible action can still be refused if a permission or the service changed after the page was read, and the server's answer
+is shown as what it is (a refused unlink, a stale revision) without retrying. If the projection cannot be read, no management control is
+offered and the page says what could not be determined, even for an administrator.
+
+### Source repositories
+
+A service page has a **Source repositories** section (it replaces the v0.1 panel, which spoke only of GitHub). Each link shows its
+address (as text: the console never navigates to an address a person typed), source directory, **routing** (the original GitHub
+routing, or the connection it is routed through and that connection's base URL), and **verification** (when, by which provider,
+default branch). Administrators can route a link through a provider connection (only enabled connections that can verify sources are
+offered; the API has no call that removes an assignment, so the confirmation says so). **Verify** asks the link's provider to confirm
+the repository, its default branch and the source directory. The result is shown as exactly that: it says nothing about builds or
+deployments, and "registered" or "assigned" never reads as "tested". Failures are explained for the provider the link uses (see below).
+
+**A linked repository changes how releases are registered.** The server refuses a release that sends only a bare commit for a service that has linked repositories (`invalid_release_sources`): it must name each link as a source. The section and the reporter instructions say so; the reporter's target file takes the link's ID as `service_repository_id`.
+
+## Source-control providers: GitHub, Forgejo and Gitea
+
+`Providers` registers **provider connections**. GitHub is unchanged. **Forgejo** and **Gitea** connections
+([`platform/providers/SELF_HOSTED_SCM.md`](../platform/providers/SELF_HOSTED_SCM.md)) hold exactly two things:
+
+- the **installation base URL**: the root of the installation, not its API address; HTTPS, a lowercase host, an optional port and an
+  optional clean subpath, with no trailing slash, query, fragment or user information. The form checks it by the server's own rule
+  and explains each mistake; repositories must be linked with that same origin and path;
+- an **access token reference**: `env:NAME`, the name of an environment variable of the Launchpad process. Files are not supported
+  for these providers, and **the token itself is never requested, accepted or shown**: a pasted token is refused as "not a
+  reference", and a saved reference is never displayed or kept by this console (the administrator API returns it; the console
+  discards it on read).
+
+The provider of an existing connection cannot be changed. Register **one connection per installation**; the form warns when another
+connection of the same kind already uses the address, and the list is grouped by kind with each address visible.
+
+Saving checks form only. A connection that passes still verifies nothing until the **operator** has: set the token in the process
+environment, pinned the connection's exact base URL in the credential allowlist, added any private certificate authority to the
+process's trust store (`SSL_CERT_FILE` / `SSL_CERT_DIR`; verification cannot be turned off), and restarted Launchpad. The form and
+every self-hosted card carry that checklist, with the allowlist entry as copyable text (identifiers only, no secret; the reference is a
+placeholder because the console deliberately never keeps a saved reference). The console cannot see any of it, so it does not claim a connection works: the
+list says so, and the result of **Verify** on a link is the only evidence. With the setup missing, verification answers "not
+configured" and the page names what the operator must do. Other answers are explained in provider terms: an address outside the
+installation's base URL, a repository the token cannot read (`read:repository`), a server that cannot be reached or whose certificate
+is not trusted (private CA, restart).
+
+### API gaps and limits
+
+- **No way to unassign a link's provider connection**: only to replace it. The console says so before assigning.
+- **No per-connection view of links**: a connection page cannot list the repositories routed through it, because the API has no
+  such query. Routing is shown on each service.
+- **No visibility into operator setup** (token present, allowlist, trust store): it is described, never inspected.
+- **Cursors are not a frozen snapshot**: renames, new reports and window expiry can move a service between pages; reload to reconcile.
+- **Sorts that need history** (`last_received`, `failed`) are the server's cost to compute; the console only asks for them.
 
 ### API gaps found
 
-- **No server-side service filters.** `GET /v1/service-summaries` cannot filter by team, project, environment or
-  reporting status, and cannot sort. The console reads every page and filters locally (above). A filter and sort on the
-  server would let the console page instead of reading everything.
-- **No list filter for correlation.** `GET /v1/deployment-observations` cannot filter on release match, so the
-  Overview's "Unmatched" count links to the window's reports without that filter. A `release_match` filter would make the link exact.
-- **No destination-type filter** on the observation list, so the "Destination types" breakdown is not linked.
+Resolved since increment 2: server-side service filters and sorting with an exact total, the `release_match` and `destination_type`
+observation filters, an `until` bound, and per-service capabilities. Still open:
+
 - **No per-day or per-environment trend** in the service summary: the daily chart is organization-wide only.
-- **Window `since` is a lower bound only.** The list has no upper bound, so a report received after the page loaded can
-  appear in a list that a count did not include.
+- **Counts and lists can drift**: a report that arrives after the dashboard was read can change a run's outcome, or appear in a
+  list a count did not include.
+- **The catalog is not a frozen snapshot** across pages (see above).
 
 ## Reporting diagnostics (v0.2)
 
@@ -317,8 +396,9 @@ exist; the counts always cover all of them.
 | Overview, people, teams, invitations | `/v1/users`, `/v1/invitations`, `/v1/teams`, `/v1/projects` | admin | existing, unchanged |
 | Service registration, projects, releases, bindings, environments | `/v1/services`, `/v1/projects`, `/v1/environments`, `/v1/destination-bindings`, `/v1/services/{id}/releases` | admin | existing legacy forms, unchanged |
 | Overview | `GET /v1/dashboard/summary?range=` | member, admin (the server scopes the numbers) | **done** (v0.2 increment 2) |
-| Service catalog list | `GET /v1/service-summaries?range=&limit=100&after=` (every page is read before filtering), `GET /v1/catalog-metadata` for team and project names | member, admin | **done** (v0.2 increment 2) |
-| Service detail | `GET /v1/services/{id}`, `GET /v1/service-summaries?service_id=` | member, admin | **done**; 404 for a missing and a hidden service alike |
+| Service catalog list | `GET /v1/service-summaries?range=&limit=25&after=&search=&team_id=&project_id=&environment_id=&reporting=&sort=` (server-side filter, sort, page and total), `GET /v1/catalog-metadata` for team and project names | member, admin | **done** (v0.2 increments 2 and 4) |
+| Repository links | `GET/POST /v1/services/{id}/repositories`, `DELETE .../{linkId}`, `POST .../{linkId}/verify`, `PUT .../{linkId}/provider-connection` (administrator) | by service capability | **done** (increment 4) |
+| Service detail | `GET /v1/services/{id}`, `GET /v1/service-summaries?service_id=` (also the capabilities) | member, admin | **done**; 404 for a missing and a hidden service alike |
 | Rename a service | `PUT /v1/services/{id}` with `expected_revision` and `name` | offered to administrators, and to members with a note (the console cannot tell a team developer from a viewer); the server decides | **done** (increment 6) |
 | Associate an environment | `POST /v1/services/{id}/environments` with `expected_revision` and `environment_id` | administrators only | **done**, on the service page and in onboarding step 2. There is no removal control |
 | Service destinations | `GET /v1/services/{id}/destination-bindings` (reduced: type, state, revision, workload labels) | member, admin | **done** (increment 5); the same labels for both roles |

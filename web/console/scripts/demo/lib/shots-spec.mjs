@@ -10,12 +10,26 @@ const clickDetailButton = (label) =>
 const choose = (selectId, value) =>
   `(async () => { const el = document.getElementById(${JSON.stringify(selectId)}); await new Promise((r) => setTimeout(r, 1200)); el.value = ${JSON.stringify(value)}; el.dispatchEvent(new Event('change', { bubbles: true })); await new Promise((r) => setTimeout(r, 1500)); return el.value; })()`;
 
-/** @typedef {{ name: string, hash: string, w: number, h: number, scheme: "light" | "dark", as: "admin" | "member", js?: string, steps?: { key?: string, times?: number, shift?: boolean, click?: string, wait?: number }[], mobile?: boolean, full?: boolean, maxHeight?: number }} ShotSpec */
+/** @typedef {{ name: string, hash: string, w: number, h: number, scheme: "light" | "dark", as: "admin" | "member" | "viewer", js?: string, steps?: { key?: string, times?: number, shift?: boolean, click?: string, wait?: number }[], mobile?: boolean, full?: boolean, maxHeight?: number }} ShotSpec */
 
 export const VIEWPORT = { width: 1280, height: 800 };
 
 const SCROLL_TO_DIAGNOSTICS =
   "(async () => { await new Promise((r) => setTimeout(r, 1500)); const h = document.getElementById('section-diagnostics'); if (h) { h.scrollIntoView(); window.scrollBy(0, -84); } return !!h; })()";
+
+const scrollToSection = (id) =>
+  `(async () => { await new Promise((r) => setTimeout(r, 1800)); const h = document.getElementById(${JSON.stringify(id)}); if (h) { h.scrollIntoView(); window.scrollBy(0, -84); } return !!h; })()`;
+
+/** On the new-connection form: choose a provider and fill what a person would, with a reference and no token. */
+const fillProvider = (type, baseUrl, reference, name) =>
+  `(async () => { await new Promise((r) => setTimeout(r, 800)); const set = (n, v) => { const el = document.querySelector('[name="' + n + '"]'); if (!el) return; el.value = v; el.dispatchEvent(new Event('input', { bubbles: true })); el.dispatchEvent(new Event('change', { bubbles: true })); }; set('provider_type', ${JSON.stringify(type)}); set('name', ${JSON.stringify(name)}); set('base_url', ${JSON.stringify(baseUrl)}); set('token_reference', ${JSON.stringify(reference)}); await new Promise((r) => setTimeout(r, 300)); const f = document.querySelector('[name="base_url"]'); if (f) { f.scrollIntoView(); window.scrollBy(0, -140); } return true; })()`;
+
+/** Press Verify on the repository row that mentions \`needle\`, wait for the answer, and show the section. */
+const verifyRow = (needle) =>
+  `(async () => { await new Promise((r) => setTimeout(r, 1800)); const row = [...document.querySelectorAll('.repository-row')].find((r) => r.textContent.includes(${JSON.stringify(needle)})); const b = row && [...row.querySelectorAll('button')].find((x) => x.textContent === 'Verify'); if (!b) return false; b.click(); await new Promise((r) => setTimeout(r, 2500)); const h = document.getElementById('section-repositories'); if (h) { h.scrollIntoView(); window.scrollBy(0, -84); } return true; })()`;
+
+const clickShowMore =
+  "(async () => { await new Promise((r) => setTimeout(r, 1500)); const b = [...document.querySelectorAll('button')].find((x) => x.textContent === 'Show more services'); if (b) { b.click(); await new Promise((r) => setTimeout(r, 1500)); } window.scrollTo(0, document.body.scrollHeight); return !!b; })()";
 
 const SCROLL_TO_TIMELINE =
   "(() => { const h = [...document.querySelectorAll('h2,h3,h4')].find((x) => x.textContent.includes('Event timeline')); if (h) h.scrollIntoView(); return !!h; })()";
@@ -48,6 +62,10 @@ export function buildShotSpecs(ids, viewport = VIEWPORT) {
     // Reporting diagnostics: a complete configuration with its history, and a credential that lacks a grant added later.
     s("console-machine-diagnostics", `#/machines/${ids.machines["checkout-api"]}?${pair("checkout-api", "production")}`, { js: SCROLL_TO_DIAGNOSTICS }),
     s("console-diagnostics-scope", scenario("grant-added-later", "catalog-service", "dev"), { js: SCROLL_TO_DIAGNOSTICS }),
+    // Source control: the repositories of a service (routed through GitHub, Forgejo and Gitea) and the provider connections.
+    s("console-repositories", `#/services/${ids.services["checkout-api"]}`, { js: scrollToSection("section-repositories") }),
+    s("console-providers", "#/providers"),
+    s("console-provider-forgejo", "#/providers/new", { js: fillProvider("forgejo", "https://scm.example.test:8443/git", "env:EXAMPLE_SCM_TOKEN", "Team Forgejo") }),
     s("console-sidebar-collapsed", "#/services", { steps: [{ click: "#nav-collapse" }] }),
     // A phone: the sidebar is a drawer, and the deployment list becomes cards that keep every column.
     s("console-mobile-navigation", "#/services", { w: 390, h: 844, mobile: true, steps: [{ click: "#nav-toggle", wait: 600 }] }),
@@ -64,6 +82,21 @@ export function buildExtendedShotSpecs(ids, viewport = VIEWPORT) {
   const pair = (service, env) => `service_id=${ids.services[service]}&environment_id=${ids.environments[env]}`;
   const scenario = (key, service, env) => `#/machines/${ids.scenarios?.[key] ?? ""}?${pair(service, env)}`;
   return [
+    s("extra-repositories-verify-missing-setup", `#/services/${ids.services["checkout-api"]}`, { js: verifyRow("/git/storefront/checkout-api"), h: 1000 }),
+    s("extra-repositories-verify-github", `#/services/${ids.services["checkout-api"]}`, { js: verifyRow("github.com/example"), h: 1000 }),
+    s("extra-repositories-developer", `#/services/${ids.services["checkout-api"]}`, { as: "member", js: scrollToSection("section-repositories"), h: 1000 }),
+    s("extra-repositories-viewer", `#/services/${ids.services["checkout-api"]}`, { as: "viewer", js: scrollToSection("section-repositories"), h: 1000 }),
+    s("extra-capabilities-administrator", `#/services/${ids.services["checkout-api"]}`, { js: scrollToSection("section-manage"), h: 900 }),
+    s("extra-capabilities-developer", `#/services/${ids.services["checkout-api"]}`, { as: "member", js: scrollToSection("section-manage"), h: 900 }),
+    s("extra-capabilities-viewer", `#/services/${ids.services["checkout-api"]}`, { as: "viewer", js: scrollToSection("section-manage"), h: 900 }),
+    s("extra-services-viewer", "#/services", { as: "viewer" }),
+    s("extra-provider-gitea-form", "#/providers/new", { js: fillProvider("gitea", "https://gitea.example.test", "env:EXAMPLE_GITEA_TOKEN", "Lab Gitea"), h: 1000 }),
+    s("extra-provider-form-mistakes", "#/providers/new", { js: fillProvider("gitea", "http://Gitea.example.test/", "file:/run/secrets/token", "Lab Gitea") + ".then(async () => { document.querySelector('#providers-root form').dispatchEvent(new Event('submit', { cancelable: true })); await new Promise((r) => setTimeout(r, 400)); window.scrollTo(0, 0); return true; })", h: 1200 }),
+    s("extra-provider-form-dark", "#/providers/new", { scheme: "dark", js: fillProvider("forgejo", "https://scm.example.test:8443/git", "env:EXAMPLE_SCM_TOKEN", "Team Forgejo"), h: 1000 }),
+    s("extra-providers-narrow", "#/providers", { w: 390, h: 844, mobile: true, full: true, maxHeight: 3200 }),
+    s("extra-services-paged", "#/services", { js: clickShowMore, h: 900 }),
+    s("extra-services-combined-filters", `#/services?team=${ids.teams?.storefront ?? ""}&reporting=ever&sort=failed_desc&range=30d`),
+    s("extra-overview-drilldown-unmatched", "#/overview", { js: "(async () => { await new Promise((r) => setTimeout(r, 1800)); const a = document.querySelector('.attention-link[href*=\"release_match=not_matched\"]'); if (!a) return false; a.click(); await new Promise((r) => setTimeout(r, 1800)); return true; })()" }),
     s("extra-diagnostics-no-release-grant", scenario("no-release-grant", "payments-gateway", "staging"), { js: SCROLL_TO_DIAGNOSTICS }),
     s("extra-diagnostics-credential-revoked", scenario("credential-revoked", "web-storefront", "staging"), { js: SCROLL_TO_DIAGNOSTICS }),
     s("extra-diagnostics-grant-revoked", scenario("grant-revoked", "payments-gateway", "production"), { js: SCROLL_TO_DIAGNOSTICS }),

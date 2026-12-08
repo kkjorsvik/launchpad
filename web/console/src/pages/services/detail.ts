@@ -1,4 +1,4 @@
-import type { ServiceOperationalSummary, ServiceSummary } from "../../api/contract";
+import type { ServiceCapabilities, ServiceOperationalSummary, ServiceSummary } from "../../api/contract";
 import { getService, getServiceOperationalSummary, listObservations, listServiceDestinations } from "../../api/data";
 import { ApiError } from "../../api/errors";
 import { h, mount } from "../../lib/dom";
@@ -8,6 +8,7 @@ import { flashBanner, setFlash } from "../../ui/flash";
 import { facts } from "../../ui/evidence";
 import { emptyBlock, errorBlock, loadingBlock } from "../../ui/states";
 import { environmentCards, glanceFootnote, serviceGlance } from "./glance";
+import { repositorySection } from "./repositories";
 import { serviceDestinations } from "../destinations/service-section";
 import { associateEnvironmentForm, renameServiceForm, type LifecycleCallbacks } from "./lifecycle";
 import { asyncSection, deploymentsTable, isAbort, observedNote, releaseHistory, section, servicesHash, type ServicesContext } from "./shared";
@@ -70,26 +71,31 @@ export function renderServiceDetail(root: HTMLElement, context: ServicesContext,
     const deploymentsHost = h("div", { class: "section-host" });
     const destinationsHost = h("div", { class: "section-host" });
     const glanceHost = h("div", { class: "section-host" });
+    const actionsHost = h("div", { class: "detail-admin" });
+    const manageHost = h("div", { class: "section-host" });
+    const reposHost = h("div", { class: "section-host" });
+    mount(manageHost, loadingBlock("Checking what you may change…"));
     const environmentsHost = h("div", { class: "section-host" });
 
     mount(
       root,
       back,
       flashBanner(),
-      h("div", { class: "detail-header" }, h("div", null, h("p", { class: "eyebrow", text: "Service" }), h("h2", { text: service.name })), role === "admin" ? h("div", { class: "detail-admin" }, h("a", { class: "button button-secondary", attrs: { href: buildHash(["onboarding", service.id]) }, text: "Onboard into observed mode" }), ...adminPanelButtons(service, context)) : null),
+      h("div", { class: "detail-header" }, h("div", null, h("p", { class: "eyebrow", text: "Service" }), h("h2", { text: service.name })), actionsHost),
       section("At a glance", "glance", null, glanceHost),
       section("Environments", "environments", "Per environment: where deployments are expected to go, and what was last reported there.", environmentsHost),
       section("Details", "details", null, serviceFacts(service, context)),
-      section("Manage this service", "manage", null, manageBlock(service, context, controller.signal, callbacks, view)),
+      section("Manage this service", "manage", null, manageHost),
       section(
         "Registered releases",
         "releases",
         h("span", null, h("strong", { text: "Registered, not deployed." }), " A release is Launchpad's immutable record of a source snapshot and its artifacts. Registering one does not build, upload, check or deploy anything."),
         releasesHost,
       ),
+      section("Source repositories", "repositories", "Repositories this service's releases come from. A link is checked only when someone verifies it. Once a repository is linked, a release must name it as a source (the reporter's service_repository_id): a release that sends only a commit is refused.", reposHost),
       section("Recent reported deployments", "deployments", observedNote(), deploymentsHost),
       section("Registered destinations", "destinations", h("span", null, h("strong", { text: "Registered, not verified." }), " Where an administrator registered that this service's deployments to each environment are expected to go. Launchpad has not inspected the infrastructure it names."), destinationsHost),
-      role === "admin" ? adminNote() : null,
+      adminNote(),
     );
 
     // One request feeds both blocks. A failure shows an error with a retry in place and never hides the rest of the page.
@@ -101,8 +107,17 @@ export function renderServiceDetail(root: HTMLElement, context: ServicesContext,
       });
       return summary;
     };
-    asyncSection(glanceHost, "Loading the service summary…", loadSummary, (item) => (item ? h("div", null, serviceGlance(item, directory, role, "7d"), glanceFootnote()) : emptyBlock("No summary is available", "The summary service did not return this service.")), controller.signal);
-    asyncSection(environmentsHost, "Loading environments…", loadSummary, (item) => (item ? environmentCards(item, role) : null), controller.signal);
+    asyncSection(glanceHost, "Loading the service summary…", loadSummary, (item) => (item ? h("div", null, serviceGlance(item, directory, "7d"), glanceFootnote()) : emptyBlock("No summary is available", "The summary service did not return this service.")), controller.signal);
+    asyncSection(environmentsHost, "Loading environments…", loadSummary, (item) => (item ? environmentCards(item) : null), controller.signal);
+    // What this account may do with THIS service comes from the server's capability projection, not from a role. If it
+    // cannot be read, no management control is offered and the page says so.
+    const applyCapabilities = (caps: ServiceCapabilities | null): void => {
+      if (controller.signal.aborted) return;
+      actionsHost.replaceChildren(...serviceActions(service, context, caps));
+      mount(manageHost, manageBlock(service, context, controller.signal, callbacks, view, caps));
+      mount(reposHost, repositorySection({ service, capabilities: caps, signal: controller.signal }));
+    };
+    loadSummary().then((item) => applyCapabilities(item?.capabilities ?? null), () => applyCapabilities(null));
     releasesHost.append(releaseHistory(service.id, controller.signal));
     asyncSection(
       deploymentsHost,
@@ -155,13 +170,17 @@ function environmentList(service: ServiceSummary, context: ServicesContext): HTM
   return h("div", null, list, directory.environmentNamesAvailable ? null : h("p", { class: "field-hint", text: "Environment names could not be loaded; IDs are shown." }));
 }
 
-/** Record-a-release and source-repository panels: existing administrative forms that open below this page. */
-function adminPanelButtons(service: { id: string; name: string }, context: ServicesContext): HTMLElement[] {
+/**
+ * Header actions, each offered only when the server's capability projection allows it for this service. Onboarding
+ * configures destinations, identities and grants, so it follows the destination capability. A visible action can still be
+ * refused: the server decides again on every request.
+ */
+function serviceActions(service: { id: string; name: string }, context: ServicesContext, caps: ServiceCapabilities | null): HTMLElement[] {
+  const actions: HTMLElement[] = [];
+  if (caps?.manageTrustedDestinations) actions.push(h("a", { class: "button button-secondary", attrs: { href: buildHash(["onboarding", service.id]) }, text: "Onboard into observed mode" }));
   const open = context.openAdminPanel;
-  if (!open) return [];
-  const button = (label: string, panel: "releases" | "repositories"): HTMLElement =>
-    h("button", { class: "button button-secondary", attrs: { type: "button" }, text: label, on: { click: () => open(panel, service) } });
-  return [button("Record a release", "releases"), button("Source repositories", "repositories")];
+  if (caps?.registerRelease && open) actions.push(h("button", { class: "button button-secondary", attrs: { type: "button" }, text: "Record a release", on: { click: () => open("releases", service) } }));
+  return actions;
 }
 
 function adminNote(): HTMLElement {
@@ -173,33 +192,30 @@ function adminNote(): HTMLElement {
 }
 
 /**
- * Rename (anyone who may be allowed to) and associate an environment (administrators).
- * The console cannot tell a team developer from a viewer, so a member is offered the
- * rename and the server decides; an administrator-only control is never shown to a member.
+ * Rename and associate-an-environment, each shown only when the server says this account may do it for this service.
+ * With neither, the section says the service is read-only for this account. Without the projection, it offers nothing.
  */
-function manageBlock(service: ServiceSummary, context: ServicesContext, signal: AbortSignal, callbacks: LifecycleCallbacks, view: { notice?: string; draft?: string; open?: "rename" | "associate" }): HTMLElement {
-  const admin = context.role === "admin";
-  const rename = h(
-    "details",
-    { class: "step-disclosure manage-rename", attrs: view.open === "rename" ? { open: "" } : {} },
-    h("summary", { text: "Rename" }),
-    admin ? null : h("p", { class: "field-hint", text: "Allowed for administrators and for owners and developers of the owning team. If you are not one of them, Launchpad will refuse it and nothing changes." }),
-    renameServiceForm(service, signal, callbacks, view.open === "rename" ? view.draft : ""),
-  );
+function manageBlock(service: ServiceSummary, context: ServicesContext, signal: AbortSignal, callbacks: LifecycleCallbacks, view: { notice?: string; draft?: string; open?: "rename" | "associate" }, caps: ServiceCapabilities | null): HTMLElement {
+  if (caps === null) return h("p", { class: "muted-text", text: "What you may change here could not be determined, so no management control is offered. Reload the page to try again." });
+  const rename = caps.rename
+    ? h("details", { class: "step-disclosure manage-rename", attrs: view.open === "rename" ? { open: "" } : {} }, h("summary", { text: "Rename" }), renameServiceForm(service, signal, callbacks, view.open === "rename" ? view.draft : ""))
+    : null;
+  const associate = caps.associateEnvironment
+    ? h(
+        "details",
+        { class: "step-disclosure manage-associate", attrs: view.open === "associate" ? { open: "" } : {} },
+        h("summary", { text: "Associate an environment" }),
+        h("p", { class: "field-hint", text: "Associations cannot be removed. Launchpad has no way to take an environment off a service, so there is no control for it." }),
+        associateEnvironmentForm(service, context.directory, signal, callbacks, view.open === "associate" && view.draft ? { preselect: view.draft } : {}),
+      )
+    : null;
+  if (!rename && !associate) return h("p", { class: "muted-text", text: "You can view this service but not change it. Owners and developers of the owning team, and administrators, can rename it; only administrators can associate environments." });
   return h(
     "div",
     { class: "manage-service" },
     view.notice ? h("div", { class: "status-line status-error", attrs: { role: "alert" }, text: view.notice }) : null,
     h("p", { class: "field-hint", text: `Revision ${service.revision}. It covers the name and the environments, and every change is checked against it, so two people cannot overwrite each other.` }),
     rename,
-    admin
-      ? h(
-          "details",
-          { class: "step-disclosure manage-associate", attrs: view.open === "associate" ? { open: "" } : {} },
-          h("summary", { text: "Associate an environment" }),
-          h("p", { class: "field-hint", text: "Associations cannot be removed. Launchpad has no way to take an environment off a service, so there is no control for it." }),
-          associateEnvironmentForm(service, context.directory, signal, callbacks, view.open === "associate" && view.draft ? { preselect: view.draft } : {}),
-        )
-      : null,
+    associate,
   );
 }

@@ -28,6 +28,57 @@ beforeEach(() => {
 });
 afterEach(resetDom);
 
+describe("dashboard drill-down filters", () => {
+  const since = "2026-12-01T10:00:00Z";
+  const until = "2026-12-08T10:13:17Z";
+
+  it("sends the window's exact bounds, the aggregate release match and the reported destination type to the server", async () => {
+    const calls = stubFetch({ [listRoute]: () => page([]) });
+    mountList(`since=${since}&until=${until}&release_match=not_matched&destination_type=kubernetes`);
+    await settle();
+    expect(Object.fromEntries(calls[0]!.url.searchParams)).toMatchObject({ since, until, release_match: "not_matched", destination_type: "kubernetes" });
+  });
+
+  it("shows those filters in the form, labelled for what they are", async () => {
+    stubFetch({ [listRoute]: () => page([]) });
+    mountList(`since=${since}&until=${until}&release_match=not_matched&destination_type=aws-s3`);
+    await settle();
+    expect((root.querySelector('[name="release_match"]') as HTMLSelectElement).value).toBe("not_matched");
+    expect((root.querySelector('[name="destination_type"]') as HTMLSelectElement).value).toBe("aws-s3");
+    expect(root.querySelector('label[for^="filter-release_match"]')!.textContent).toBe("Release correlation (as recorded)");
+    expect(text()).toContain("Not matched (any reason)");
+    expect(text()).toContain("What the report said, not the registered destination");
+    expect(text()).toContain("The instant itself is excluded");
+  });
+
+  it("keeps a window boundary exactly when the filters are applied again without touching the times", async () => {
+    stubFetch({ [listRoute]: () => page([]) });
+    mountList(`since=${since}&until=${until}&release_match=not_matched`);
+    await settle();
+    // The date inputs show minutes; applying must not round 10:13:17 to 10:13.
+    (root.querySelector('[name="state"]') as HTMLSelectElement).value = "failed";
+    root.querySelector("form")!.dispatchEvent(new Event("submit", { cancelable: true }));
+    expect(navigate).toHaveBeenCalledTimes(1);
+    const target = { searchParams: new URLSearchParams(navigate.mock.calls[0]![0].split("?")[1]) };
+    expect(target.searchParams.get("until")).toBe(until);
+    expect(target.searchParams.get("since")).toBe(since);
+    expect(target.searchParams.get("release_match")).toBe("not_matched");
+    expect(target.searchParams.get("state")).toBe("failed");
+  });
+
+  it("uses what the person typed once a time was edited", async () => {
+    stubFetch({ [listRoute]: () => page([]) });
+    mountList(`since=${since}&until=${until}`);
+    await settle();
+    const control = root.querySelector('[name="until"]') as HTMLInputElement;
+    control.value = "2026-12-05T08:00";
+    root.querySelector("form")!.dispatchEvent(new Event("submit", { cancelable: true }));
+    const target = { searchParams: new URLSearchParams(navigate.mock.calls[0]![0].split("?")[1]) };
+    expect(target.searchParams.get("until")).toBe(new Date("2026-12-05T08:00").toISOString().replace(/\.\d{3}Z$/, "Z"));
+    expect(target.searchParams.get("since")).toBe(since);
+  });
+});
+
 describe("deployment list", () => {
   it("says up front that these deployments were observed, not executed or approved", async () => {
     stubFetch({ [listRoute]: () => page([]) });

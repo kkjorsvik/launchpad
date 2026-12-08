@@ -163,8 +163,14 @@ export function envSummaryJson(overrides: Record<string, unknown> = {}): Record<
   };
 }
 
+/** What the server's capability projection says for an administrator, an owning-team developer, and a viewer. */
+export const adminCapabilities = { rename: true, associate_environment: true, manage_repository_associations: true, manage_repository_provider_connection: true, register_release: true, manage_trusted_destinations: true };
+export const developerCapabilities = { rename: true, associate_environment: false, manage_repository_associations: true, manage_repository_provider_connection: false, register_release: true, manage_trusted_destinations: false };
+export const viewerCapabilities = { rename: false, associate_environment: false, manage_repository_associations: false, manage_repository_provider_connection: false, register_release: false, manage_trusted_destinations: false };
+
 export function serviceSummaryJson(overrides: Record<string, unknown> = {}): Record<string, any> {
   return {
+    capabilities: { ...adminCapabilities },
     service: { id: "svc_catalog", name: "Catalog API", slug: "catalog", owning_team_id: "team_a", project_id: "proj_a", revision: 1 },
     environments: [envSummaryJson(), envSummaryJson({ id: "env_prod", name: "Production", slug: "prod", destination: null, latest_reported_deployment: null })],
     latest_registered_release: { id: "rel_new", created_at: "2026-12-08T09:30:00Z", source_commit: "0123456789abcdef0123456789abcdef01234567" },
@@ -188,6 +194,6 @@ export function serviceSummaries(): Record<string, any>[] {
   ];
 }
 
-export function summaryPage(items: unknown[], next: string | null = null, range = "7d"): Record<string, any> {
-  return { window: { range, since: "2026-12-01T10:00:00Z", as_of: "2026-12-08T10:00:00Z" }, items, next_after: next };
+export function summaryPage(items: unknown[], next: string | null = null, range = "7d", total: number = items.length): Record<string, any> {
+  return { window: { range, since: "2026-12-01T10:00:00Z", as_of: "2026-12-08T10:00:00Z" }, total, items, next_after: next };
 }

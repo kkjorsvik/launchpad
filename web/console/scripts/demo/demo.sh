@@ -187,7 +187,8 @@ cmd_credentials() {
     const p = JSON.parse(fs.readFileSync(process.argv[1] + "/passwords.json", "utf8"));
     console.log("Console:        " + process.argv[2] + "/console/");
     console.log("Administrator:  avery  /  " + p.avery);
-    if (p.morgan) console.log("Team member:    morgan  /  " + p.morgan);
+    if (p.morgan) console.log("Team developer: morgan  /  " + p.morgan);
+    if (p.riley) console.log("Team viewer:    riley   /  " + p.riley);
     console.log("These are throwaway logins for this disposable installation only.");
   ' "$state" "$(base_url)"
 }
@@ -230,6 +231,8 @@ cmd_selftest() {
   # shellcheck disable=SC2064
   trap "'$self' down >/dev/null 2>&1 || true; rm -rf '$tmp'" EXIT
   echo "== selftest: up";     "$self" up >/dev/null
+  # More than one default page of services, so the paged catalog is exercised end to end.
+  export LAUNCHPAD_DEMO_FILLER_SERVICES=30
   echo "== selftest: seed";   "$self" seed
   echo "== selftest: verify"; node "$here/verify.mjs" --state "$LAUNCHPAD_DEMO_DIR" || rc=1
   if command -v chromium >/dev/null 2>&1 || command -v chromium-browser >/dev/null 2>&1 || command -v google-chrome-stable >/dev/null 2>&1 || command -v google-chrome >/dev/null 2>&1 || [[ -n "${CHROMIUM:-}" ]]; then

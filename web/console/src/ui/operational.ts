@@ -47,16 +47,35 @@ export function windowText(window: SummaryWindow): string {
 }
 
 /** The three ranges as links, so a range is part of the address and survives a reload. */
-export function rangeTabs(current: SummaryRange, hrefFor: (range: SummaryRange) => string): HTMLElement {
+export function rangeTabs(current: SummaryRange, hrefFor: (range: SummaryRange) => string, onSelect?: (range: SummaryRange) => void): HTMLElement {
   const nav = h("nav", { class: "range-tabs", attrs: { "aria-label": "Time range" } });
   for (const range of summaryRanges) {
-    nav.append(h("a", { class: `range-tab${range === current ? " is-current" : ""}`, attrs: { href: hrefFor(range), ...(range === current ? { "aria-current": "true" } : {}) }, text: rangeLabels[range] }));
+    const link = h("a", { class: `range-tab${range === current ? " is-current" : ""}`, attrs: { href: hrefFor(range), ...(range === current ? { "aria-current": "true" } : {}) }, text: rangeLabels[range] });
+    // A page that changes in place handles a plain click itself; a modified click still opens the address normally.
+    if (onSelect) {
+      link.addEventListener("click", (event) => {
+        if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+        event.preventDefault();
+        onSelect(range);
+      });
+    }
+    nav.append(link);
   }
   return nav;
 }
 
 /** A day-by-day bar chart of reports received. The table behind it carries the same numbers as text. */
-export function dailyChart(byDay: readonly { day: string; count: number }[], options: { title: string; summary: string }): HTMLElement {
+/** One UTC day's receipt bounds, clamped to a summary window: the start is inclusive, the end exclusive. */
+export function dayWindow(day: string, window: { since: string; asOf: string }): { since: string; until: string } {
+  const start = new Date(`${day}T00:00:00Z`);
+  const end = new Date(start.getTime() + 86_400_000);
+  const iso = (d: Date): string => d.toISOString().replace(/\.\d{3}Z$/, "Z");
+  const since = Date.parse(window.since) > start.getTime() ? window.since : iso(start);
+  const until = Date.parse(window.asOf) < end.getTime() ? window.asOf : iso(end);
+  return { since, until };
+}
+
+export function dailyChart(byDay: readonly { day: string; count: number }[], options: { title: string; summary: string; hrefFor?: (day: string) => string }): HTMLElement {
   const total = byDay.reduce((sum, d) => sum + d.count, 0);
   const max = Math.max(1, ...byDay.map((d) => d.count));
   const peak = byDay.reduce<{ day: string; count: number } | null>((best, d) => (d.count > (best?.count ?? 0) ? d : best), null);
@@ -67,9 +86,11 @@ export function dailyChart(byDay: readonly { day: string; count: number }[], opt
   byDay.forEach((d, i) => {
     if (d.count === 0) return;
     const height = Math.max(1, (d.count / max) * 38);
-    svg.append(rect({ class: "daily-bar", x: String(i * slot + slot * 0.12), y: String(39.4 - height), width: String(slot * 0.76), height: String(height) }));
+    const bar = rect({ class: "daily-bar", x: String(i * slot + slot * 0.12), y: String(39.4 - height), width: String(slot * 0.76), height: String(height) });
+    svg.append(bar);
   });
-  const rows = byDay.map((d) => h("tr", null, h("th", { attrs: { scope: "row" } }, h("time", { attrs: { datetime: d.day }, text: d.day })), h("td", { class: "num", text: String(d.count) })));
+  // The table is the accessible way in: each non-empty day links to that day's reports.
+  const rows = byDay.map((d) => h("tr", null, h("th", { attrs: { scope: "row" } }, options.hrefFor && d.count > 0 ? h("a", { attrs: { href: options.hrefFor(d.day) } }, h("time", { attrs: { datetime: d.day }, text: d.day })) : h("time", { attrs: { datetime: d.day }, text: d.day })), h("td", { class: "num", text: String(d.count) })));
   const table = h(
     "details",
     { class: "chart-table" },

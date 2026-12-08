@@ -3714,5 +3714,59 @@ a.activity-title:hover {
 .diag-credentials .short-id {
   flex-wrap: wrap;
 }
+.repositories {
+  display: grid;
+  gap: 12px;
+}
+.repositories-table th,
+.repositories-table td {
+  overflow-wrap: anywhere;
+  vertical-align: top;
+}
+.repositories-table th[scope=row] {
+  text-transform: none;
+  letter-spacing: 0;
+  font-size: 13px;
+  font-weight: 500;
+}
+.row-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.assign-control {
+  display: grid;
+  gap: 6px;
+  margin-top: 8px;
+  max-width: 320px;
+}
+.assign-control .field {
+  margin: 0;
+}
+.operator-checklist {
+  margin-top: 10px;
+}
+.operator-checklist .config-block {
+  margin-top: 10px;
+}
+.provider-fields {
+  display: grid;
+  gap: 12px;
+}
+.list-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin: 10px 0;
+}
+.catalog-body[aria-busy=true] .services-table tbody {
+  opacity: .6;
+}
+.repo-url {
+  overflow-wrap: anywhere;
+  white-space: normal;
+  font-size: 12.5px;
+}
 
 /* src/styles/index.css */

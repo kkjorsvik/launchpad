@@ -18,6 +18,7 @@ export const MAX_REPORT_AGE_MINUTES = 15;
 export const users = [
   { key: "avery", username: "avery", email: "avery@example.test", name: "Avery Demo", role: "admin" },
   { key: "morgan", username: "morgan", email: "morgan@example.test", name: "Morgan Demo", role: "member", team: "storefront", teamRole: "developer" },
+  { key: "riley", username: "riley", email: "riley@example.test", name: "Riley Demo", role: "member", team: "storefront", teamRole: "viewer" },
 ];
 
 export const teams = [
@@ -70,6 +71,38 @@ export const diagnosticScenarios = [
   { key: "second-identity", name: "Orders worker reporter (second identity)", service: "orders-worker", env: "dev", ci: "woodpecker", steps: [{ grant: "report" }, { grant: "release" }, { credential: ["report", "release"] }], expect: [] },
   { key: "disabled", name: "Retired reporter (disabled)", service: "checkout-api", env: "staging", ci: "woodpecker", steps: [{ grant: "report" }, { grant: "release" }, { credential: ["report", "release"] }, { disable: true }], expect: ["identity_disabled"] },
 ];
+
+/**
+ * Source-control provider connections. The token variables named here are NOT set in the demonstration platform and
+ * nothing is on its credential allowlist, so verifying a link routed through Forgejo or Gitea fails with "not
+ * configured": the missing-operator-setup case, on purpose. The hosts are reserved example.test names and never contacted.
+ */
+export const providerConnections = [
+  { key: "forgejo", name: "Team Forgejo (demo)", type: "forgejo", configuration: { base_url: "https://scm.example.test:8443/git" }, references: { access_token: "env:DEMO_FORGEJO_TOKEN" } },
+  { key: "gitea", name: "Lab Gitea (demo)", type: "gitea", configuration: { base_url: "https://gitea.example.test" }, references: { access_token: "env:DEMO_GITEA_TOKEN" } },
+  { key: "github", name: "Corporate GitHub (demo)", type: "github", configuration: { app_id: "123456", endpoint: "https://api.github.com" }, references: { private_key: "env:DEMO_GITHUB_APP_KEY" } },
+];
+
+/** Repository links, one routed through each kind of connection and one left on the original GitHub routing. */
+export const repositoryLinks = [
+  { service: "checkout-api", url: "https://github.com/example/checkout-api", path: ".", via: null },
+  { service: "checkout-api", url: "https://scm.example.test:8443/git/storefront/checkout-api", path: "deploy", via: "forgejo" },
+  { service: "catalog-service", url: "https://gitea.example.test/storefront/catalog-service", path: ".", via: "gitea" },
+  { service: "payments-gateway", url: "https://scm.example.test:8443/git/platform/payments-gateway", path: ".", via: "forgejo" },
+];
+
+/**
+ * Extra, quiet services so the catalog has more than one page. Off by default (the demonstration stays small); turn on with
+ * LAUNCHPAD_DEMO_FILLER_SERVICES=N (0 to 200). They belong to the platform team, which the demonstration team member and
+ * viewer are not part of, and they are never reported on.
+ */
+export function fillerServices(count) {
+  const n = Math.max(0, Math.min(200, Math.trunc(Number(count) || 0)));
+  return Array.from({ length: n }, (_, i) => {
+    const id = String(i + 1).padStart(2, "0");
+    return { slug: `sandbox-${id}`, name: `Sandbox service ${id}`, team: "platform", envs: ["dev"] };
+  });
+}
 
 export function sourceFor(service) {
   return { system: service.ci, instance: CI_HOSTS[service.ci] };

@@ -20,7 +20,9 @@ if (!args.includes("--shots-only")) {
   check(`${plan.teams.length} teams`, (await count("/v1/teams")) === plan.teams.length);
   check(`${plan.projects.length} projects`, (await count("/v1/projects")) === plan.projects.length);
   check(`${plan.environments.length} environments`, (await count("/v1/environments")) === plan.environments.length);
-  check(`${plan.services.length} services`, (await count("/v1/services")) === plan.services.length);
+  const filler = plan.fillerServices(process.env.LAUNCHPAD_DEMO_FILLER_SERVICES).length;
+  const allServices = plan.services.length + filler;
+  check(`${allServices} services`, (await count("/v1/services")) === allServices);
   const expectedBindings = plan.onboardedServices().reduce((n, s) => n + s.envs.length, 0);
   const bindings = await admin.items("/v1/destination-bindings");
   check(`${expectedBindings} destinations`, bindings.length === expectedBindings, String(bindings.length));
@@ -54,6 +56,42 @@ if (!args.includes("--shots-only")) {
   void types;
   const people = await admin.items("/v1/users");
   check("an administrator and a team member", people.length === plan.users.length, String(people.length));
+  // Source control: three connections of three kinds, and links routed through them.
+  const connections = await admin.items("/v1/provider-connections");
+  check(`${plan.providerConnections.length} provider connections (GitHub, Forgejo, Gitea)`, connections.length === plan.providerConnections.length && ["github", "forgejo", "gitea"].every((t) => connections.some((c) => c.provider_type === t)), connections.map((c) => c.provider_type).join(","));
+  const seeded = state.read("seed-ids.json", null);
+  let routed = 0;
+  for (const l of plan.repositoryLinks) {
+    const links = await admin.items(`/v1/services/${seeded.ids.services[l.service]}/repositories`);
+    const found = links.find((x) => x.repository_url === l.url);
+    if (found && (l.via ? found.provider_connection_id === seeded.connectionIds[l.via] : !found.provider_connection_id)) routed += 1;
+  }
+  check(`${plan.repositoryLinks.length} repository links, routed as planned`, routed === plan.repositoryLinks.length, String(routed));
+  // The server-side catalog: a bounded page, the exact total, a cursor that works and one that is refused when the query changes.
+  const firstPage = await admin.get("/v1/service-summaries?limit=2&sort=name_asc");
+  check("catalog page: 2 of the exact total, with a cursor", firstPage.items.length === 2 && firstPage.total === allServices && typeof firstPage.next_after === "string", `${firstPage.items.length}/${firstPage.total}`);
+  const secondPage = await admin.get(`/v1/service-summaries?limit=2&sort=name_asc&after=${encodeURIComponent(firstPage.next_after)}`);
+  check("catalog cursor continues the same ordering", secondPage.items.length === 2 && secondPage.items[0].service.name.toLowerCase() > firstPage.items[1].service.name.toLowerCase());
+  const mismatched = await admin.get(`/v1/service-summaries?limit=2&sort=name_desc&after=${encodeURIComponent(firstPage.next_after)}`).then(() => "accepted", (e) => (String(e.message).includes(" 400 ") ? "refused" : "error"));
+  check("a cursor is refused when the sort changes", mismatched === "refused", mismatched);
+  const never = await admin.get("/v1/service-summaries?reporting=never");
+  check("reporting=never finds the services that never reported", never.total === plan.services.filter((s) => s.onboarded === false).length + filler, String(never.total));
+  if (filler > 25) {
+    const bigFirst = await admin.get("/v1/service-summaries");
+    check("more than one default page, with a cursor and the exact total", bigFirst.items.length === 25 && bigFirst.total === allServices && bigFirst.next_after, `${bigFirst.items.length}/${bigFirst.total}`);
+  }
+  // Capabilities differ by account: an administrator, a team developer and a team viewer.
+  const capsFor = async (username) => {
+    const c = client(state.base, { session: await signIn(state, username) });
+    const page = await c.get("/v1/service-summaries?search=checkout");
+    return page.items[0]?.capabilities;
+  };
+  const adminCaps = (await admin.get("/v1/service-summaries?search=checkout")).items[0].capabilities;
+  const developerCaps = await capsFor("morgan");
+  const viewerCaps = await capsFor("riley");
+  check("an administrator may do everything", Object.values(adminCaps).every(Boolean), JSON.stringify(adminCaps));
+  check("a developer may rename, link repositories and register releases, but not associate environments or manage destinations", developerCaps.rename && developerCaps.register_release && developerCaps.manage_repository_associations && !developerCaps.associate_environment && !developerCaps.manage_trusted_destinations && !developerCaps.manage_repository_provider_connection, JSON.stringify(developerCaps));
+  check("a viewer may do nothing", Object.values(viewerCaps).every((v) => v === false), JSON.stringify(viewerCaps));
   const member = client(state.base, { session: await signIn(state, "morgan") });
   const memberServices = await member.items("/v1/services");
   const storefrontServices = plan.services.filter((s) => s.team === "storefront").length;

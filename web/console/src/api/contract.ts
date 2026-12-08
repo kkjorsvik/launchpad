@@ -562,6 +562,7 @@ export function parseRevisionPage(value: unknown): RevisionPage {
  */
 export interface ProviderConnection {
   id: string;
+  organizationId: string;
   name: string;
   providerType: string;
   enabled: boolean;
@@ -586,6 +587,7 @@ export function parseProviderConnection(item: unknown, path = "provider-connecti
   const references = r.credential_references === undefined || r.credential_references === null ? {} : rec(r.credential_references, `${path}.credential_references`);
   return {
     id: str(r.id, `${path}.id`),
+    organizationId: optStr(r.organization_id, `${path}.organization_id`) ?? "",
     name: str(r.name, `${path}.name`),
     providerType: str(r.provider_type, `${path}.provider_type`),
     enabled: bool(r.enabled, `${path}.enabled`),
@@ -790,8 +792,23 @@ export interface EnvironmentSummary {
   latestReportedDeployment: ActivityRun | null;
 }
 
+/**
+ * What this account may do with one service, evaluated by the server from the same snapshot as the summary. These are
+ * permissions at that instant, not promises: a write can still be refused when a permission or a resource changed.
+ */
+export interface ServiceCapabilities {
+  rename: boolean;
+  associateEnvironment: boolean;
+  manageRepositoryAssociations: boolean;
+  manageRepositoryProviderConnection: boolean;
+  registerRelease: boolean;
+  manageTrustedDestinations: boolean;
+}
+
 export interface ServiceOperationalSummary {
   service: { id: string; name: string; slug: string; owningTeamId: string; projectId: string | null; revision: number };
+  /** Null when the server sent no projection: then no management control is offered. */
+  capabilities: ServiceCapabilities | null;
   environments: EnvironmentSummary[];
   latestRegisteredRelease: { id: string; createdAt: string; sourceCommit: string } | null;
   observations: OutcomeCounts;
@@ -802,6 +819,8 @@ export interface ServiceOperationalSummary {
 
 export interface ServiceSummaryPage {
   window: SummaryWindow;
+  /** The exact number of visible services matching every filter, before the cursor. Absent on a server without catalog queries. */
+  total: number | null;
   items: ServiceOperationalSummary[];
   nextAfter: string | null;
 }
@@ -912,7 +931,18 @@ function parseServiceOperationalSummary(value: unknown, path: string): ServiceOp
   const i = rec(value, path);
   const s = rec(i.service, `${path}.service`);
   const release = i.latest_registered_release === undefined || i.latest_registered_release === null ? null : rec(i.latest_registered_release, `${path}.latest_registered_release`);
+  const caps = i.capabilities === undefined || i.capabilities === null ? null : rec(i.capabilities, `${path}.capabilities`);
   return {
+    capabilities: caps
+      ? {
+          rename: bool(caps.rename, `${path}.capabilities.rename`),
+          associateEnvironment: bool(caps.associate_environment, `${path}.capabilities.associate_environment`),
+          manageRepositoryAssociations: bool(caps.manage_repository_associations, `${path}.capabilities.manage_repository_associations`),
+          manageRepositoryProviderConnection: bool(caps.manage_repository_provider_connection, `${path}.capabilities.manage_repository_provider_connection`),
+          registerRelease: bool(caps.register_release, `${path}.capabilities.register_release`),
+          manageTrustedDestinations: bool(caps.manage_trusted_destinations, `${path}.capabilities.manage_trusted_destinations`),
+        }
+      : null,
     service: {
       id: str(s.id, `${path}.service.id`),
       name: str(s.name, `${path}.service.name`),
@@ -933,7 +963,7 @@ function parseServiceOperationalSummary(value: unknown, path: string): ServiceOp
 export function parseServiceSummaryPage(value: unknown): ServiceSummaryPage {
   const r = rec(value, "service-summaries");
   const page = parsePage(value, "service-summaries", parseServiceOperationalSummary);
-  return { window: parseWindow(r.window, "service-summaries.window"), items: page.items, nextAfter: page.nextAfter };
+  return { window: parseWindow(r.window, "service-summaries.window"), total: r.total === undefined || r.total === null ? null : count(r, "total", "service-summaries"), items: page.items, nextAfter: page.nextAfter };
 }
 
 // ---- reporting diagnostics (GET /v1/machine-identities/{id}/reporting-diagnostics) ---------------------------------
@@ -1081,4 +1111,39 @@ export function parseReportingDiagnostics(value: unknown): ReportingDiagnostics 
     configurationComplete: bool(r.configuration_complete, `${p}.configuration_complete`),
     issues: optArr(r.issues, `${p}.issues`).map((item, i) => str(item, `${p}.issues[${i}]`)),
   };
+}
+
+// ---- repository links (GET /v1/services/{id}/repositories) ---------------------------------------------------------
+
+export interface RepositoryLink {
+  id: string;
+  repositoryUrl: string;
+  sourcePath: string;
+  /** The provider the last verification identified (github, forgejo, gitea), or "" if never verified. */
+  provider: string;
+  defaultBranch: string;
+  verifiedAt: string | null;
+  /** The provider connection this link is routed through, or "" for the original GitHub routing. */
+  providerConnectionId: string;
+  routingRevision: number;
+  linkedAt: string;
+}
+
+export function parseRepositoryLink(value: unknown, path = "repository"): RepositoryLink {
+  const r = rec(value, path);
+  return {
+    id: str(r.id, `${path}.id`),
+    repositoryUrl: str(r.repository_url, `${path}.repository_url`),
+    sourcePath: optStr(r.source_path, `${path}.source_path`) ?? "",
+    provider: optStr(r.provider, `${path}.provider`) ?? "",
+    defaultBranch: optStr(r.default_branch, `${path}.default_branch`) ?? "",
+    verifiedAt: nullStr(r.verified_at, `${path}.verified_at`),
+    providerConnectionId: optStr(r.provider_connection_id, `${path}.provider_connection_id`) ?? "",
+    routingRevision: r.routing_revision === undefined || r.routing_revision === null ? 0 : num(r.routing_revision, `${path}.routing_revision`),
+    linkedAt: optStr(r.linked_at, `${path}.linked_at`) ?? "",
+  };
+}
+
+export function parseRepositoryLinks(value: unknown): RepositoryLink[] {
+  return optArr(value, "repositories").map((item, i) => parseRepositoryLink(item, `repositories[${i}]`));
 }

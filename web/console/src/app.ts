@@ -188,13 +188,13 @@ async function enter(session: Ready): Promise<() => void> {
     document.title = `${element("workspace-title").textContent ?? "Console"} · Launchpad`;
     if (announce && lastLocation !== null && lastLocation !== location) element("workspace-title").focus();
     // Panels opened under a service belong to that service: close them when the person goes elsewhere.
-    if (role === "admin" && lastLocation !== null && lastLocation !== location) legacy.closeServicePanels();
+    if (lastLocation !== null && lastLocation !== location) legacy.closeServicePanels();
     lastLocation = location;
     if (page === "deployments") {
       const deploymentsRoute: Route = requested.segments[0] === "deployments" ? requested : parseHash(buildHash(["deployments"]));
       dispose = renderDeployments(deploymentsHost, { directory, role, navigate }, deploymentsRoute);
     } else if (page === "services") {
-      dispose = renderServices(servicesHost, { directory, role, navigate, refreshDirectory, ...(role === "admin" ? { openAdminPanel } : {}) }, requested);
+      dispose = renderServices(servicesHost, { directory, role, navigate, refreshDirectory, openAdminPanel }, requested);
     } else if (page === "destinations") {
       dispose = renderDestinations(destinationsHost, { directory, role, navigate, refreshDirectory }, requested);
     } else if (page === "providers") {

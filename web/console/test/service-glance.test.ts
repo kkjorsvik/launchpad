@@ -3,7 +3,7 @@ import { parseEnvironmentMetadata, parseProjects, parseServices, parseTeams } fr
 import { Directory } from "../src/api/directory";
 import { parseHash } from "../src/lib/router";
 import { renderServices, type ServicesContext } from "../src/pages/services";
-import { activityJson, envSummaryJson, environments, outcomesJson, page, projects, releaseJson, serviceSummaries, serviceSummaryJson, services, summaryPage, teams } from "./fixtures";
+import { activityJson, developerCapabilities, envSummaryJson, environments, outcomesJson, page, projects, releaseJson, serviceSummaries, serviceSummaryJson, services, summaryPage, teams } from "./fixtures";
 import { apiError, resetDom, settle, stubFetch, type Recorded } from "./helpers";
 
 let root: HTMLElement;
@@ -106,8 +106,8 @@ describe("service detail: the developer's questions", () => {
     expect(prod).toContain("#/destinations/new?service_id=svc_catalog&environment_id=env_prod");
   });
 
-  it("offers a member no destination settings or registration links", async () => {
-    stubFetch(routes());
+  it("offers no destination settings or registration links to an account whose capabilities do not include them", async () => {
+    stubFetch(routes(serviceSummaries()[0], { [summaryRoute]: () => summaryPage([serviceSummaryJson({ capabilities: developerCapabilities })]) }));
     open("member");
     await settle();
     expect(root.querySelector('a[href^="#/destinations"]')).toBeNull();

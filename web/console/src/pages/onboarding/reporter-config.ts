@@ -231,6 +231,7 @@ const prerequisites = [
   "A reviewed launchpad-report binary on the CI runner (verified archives are described in packaging/release/README.md) and Python 3.",
   "prepare.py and observe.py copied from examples/reporting in the Launchpad repository into your pipeline's own repository, after you have reviewed them. The paths in the step are relative to your checkout, and Launchpad does not serve them.",
   "Your existing build and deployment steps, unchanged. Reporting runs around the deployment command; it does not replace it.",
+  "If the service has linked source repositories (Source repositories on its page), add each link's ID as service_repository_id to the target file. Once a repository is linked, a release that sends only a bare commit is refused, and its reports are then recorded without a registered release.",
 ];
 
 /**

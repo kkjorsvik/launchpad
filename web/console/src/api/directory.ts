@@ -47,6 +47,16 @@ export class Directory {
     return [...this.environments.values()].sort((a, b) => a.name.localeCompare(b.name));
   }
 
+  /** Teams this caller may see by name: all of them for an administrator, their own for a member. */
+  teamList(): NamedRecord[] {
+    return [...this.teams.values()].sort((a, b) => a.name.localeCompare(b.name));
+  }
+
+  /** Projects the visible services reference, by name where the server named them. */
+  projectList(): NamedRecord[] {
+    return [...this.projects.values()].sort((a, b) => a.name.localeCompare(b.name));
+  }
+
   /** Environment IDs reachable through the visible services, for members who cannot list environments. */
   visibleEnvironmentIds(): string[] {
     const ids = new Set<string>();

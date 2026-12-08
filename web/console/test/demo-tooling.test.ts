@@ -46,7 +46,9 @@ describe("demonstration data plan", () => {
     expect(plan.projects.length).toBeGreaterThan(1);
     expect(new Set(Object.values(plan.clusters)).size).toBeGreaterThan(1); // more than one Kubernetes cluster
     expect(plan.services.some((s) => s.onboarded === false)).toBe(true);
-    expect(plan.users.map((u) => u.role).sort()).toEqual(["admin", "member"]);
+    expect(plan.users.map((u) => u.role).sort()).toEqual(["admin", "member", "member"]);
+    // A developer and a viewer of the same team, so capability differences can be seen with the same data.
+    expect(plan.users.filter((u) => u.role === "member").map((u) => (u as { teamRole: string }).teamRole).sort()).toEqual(["developer", "viewer"]);
   });
 
   it("builds well-formed releases and destinations", () => {
@@ -114,6 +116,29 @@ describe("demonstration data plan", () => {
   });
 });
 
+describe("source-control demonstration data", () => {
+  const connections = plan.providerConnections as unknown as { key: string; type: string; configuration: Record<string, string>; references: Record<string, string> }[];
+  const links = plan.repositoryLinks as unknown as { service: string; url: string; via: string | null }[];
+
+  it("has a GitHub, a Forgejo and a Gitea connection, with reserved hosts and env: references only", () => {
+    expect(connections.map((c) => c.type).sort()).toEqual(["forgejo", "gitea", "github"]);
+    for (const c of connections) {
+      for (const ref of Object.values(c.references)) expect(ref).toMatch(/^env:[A-Z][A-Z0-9_]*$/);
+      if (c.type !== "github") expect(c.configuration.base_url).toMatch(/^https:\/\/[a-z0-9.-]+\.example\.test(:\d+)?(\/[a-z0-9-]+)*$/);
+    }
+    expect(JSON.stringify(connections)).not.toMatch(/ghp_|gta_|-----BEGIN|token\s*[:=]\s*[A-Za-z0-9]{16}/);
+  });
+
+  it("routes links through connections whose base URL they sit under, and leaves one on the original GitHub routing", () => {
+    for (const l of links.filter((x) => x.via)) {
+      const c = connections.find((x) => x.key === l.via)!;
+      expect(l.url === c.configuration.base_url || l.url.startsWith(`${c.configuration.base_url}/`), l.url).toBe(true);
+    }
+    expect(links.some((l) => l.via === null)).toBe(true);
+    expect(links.every((l) => plan.services.some((s) => s.slug === l.service))).toBe(true);
+  });
+});
+
 describe("reporting diagnostic scenarios", () => {
   const scenarios = plan.diagnosticScenarios as unknown as { key: string; name: string; service: string; env: string; ci: string; steps: Record<string, unknown>[]; expect: string[] }[];
 
@@ -172,7 +197,7 @@ describe("demonstration data is synthetic", () => {
         expect(["127.0.0.1", "localhost", "example.test", "github.com", "docs.aws.amazon.com", "quay.io"].some((h) => m[1] === h || m[1]!.endsWith(`.${h}`)), `${name}: host ${m[1]}`).toBe(true);
       }
       expect(text, name).not.toMatch(/AKIA[0-9A-Z]{16}|-----BEGIN [A-Z ]*PRIVATE KEY|ghp_[A-Za-z0-9]{20,}/);
-      expect(text, name).not.toMatch(/kkjorsvik|stenvik|forgejo|\.k8s\./i);
+      expect(text, name).not.toMatch(/kkjorsvik|stenvik|\.k8s\./i);
     }
   });
 
@@ -218,7 +243,7 @@ describe("screenshot specs", () => {
     expect(specs.map((s) => s.name)).toEqual([
       "console-overview", "console-overview-dark", "console-services", "console-services-filtered", "console-service-detail", "console-deployments",
       "console-deployment-detail", "console-deployment-timeline", "console-destinations", "console-onboarding-complete", "console-deployment-detail-dark",
-      "console-deployment-disputed", "console-machine-diagnostics", "console-diagnostics-scope", "console-sidebar-collapsed", "console-mobile-navigation", "console-mobile-overview", "console-mobile-deployments",
+      "console-deployment-disputed", "console-machine-diagnostics", "console-diagnostics-scope", "console-repositories", "console-providers", "console-provider-forgejo", "console-sidebar-collapsed", "console-mobile-navigation", "console-mobile-overview", "console-mobile-deployments",
     ]);
     // One desktop viewport for the gallery, and one phone viewport for the phone images.
     expect(new Set(specs.filter((s) => !s.mobile).map((s) => `${s.w}x${s.h}`))).toEqual(new Set(["1280x800"]));
@@ -231,6 +256,7 @@ describe("screenshot specs", () => {
   it("produces extra review pages, including a narrow viewport and a member session", () => {
     const specs = buildExtendedShotSpecs(shotIds);
     expect(specs.some((s) => s.as === "member")).toBe(true);
+    expect(specs.some((s) => s.as === "viewer")).toBe(true);
     const narrow = specs.find((s) => s.name === "extra-narrow-deployments")!;
     expect(narrow.w).toBe(390);
     expect(narrow.mobile).toBe(true);
