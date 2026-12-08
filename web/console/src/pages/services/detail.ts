@@ -1,5 +1,5 @@
-import type { ServiceSummary } from "../../api/contract";
-import { getService, listObservations, listServiceDestinations } from "../../api/data";
+import type { ServiceOperationalSummary, ServiceSummary } from "../../api/contract";
+import { getService, getServiceOperationalSummary, listObservations, listServiceDestinations } from "../../api/data";
 import { ApiError } from "../../api/errors";
 import { h, mount } from "../../lib/dom";
 import { buildHash } from "../../lib/router";
@@ -7,6 +7,7 @@ import { identifier } from "../../ui/components";
 import { flashBanner, setFlash } from "../../ui/flash";
 import { facts } from "../../ui/evidence";
 import { emptyBlock, errorBlock, loadingBlock } from "../../ui/states";
+import { environmentCards, glanceFootnote, serviceGlance } from "./glance";
 import { serviceDestinations } from "../destinations/service-section";
 import { associateEnvironmentForm, renameServiceForm, type LifecycleCallbacks } from "./lifecycle";
 import { asyncSection, deploymentsTable, isAbort, observedNote, releaseHistory, section, servicesHash, type ServicesContext } from "./shared";
@@ -68,12 +69,16 @@ export function renderServiceDetail(root: HTMLElement, context: ServicesContext,
     const releasesHost = h("div", { class: "section-host" });
     const deploymentsHost = h("div", { class: "section-host" });
     const destinationsHost = h("div", { class: "section-host" });
+    const glanceHost = h("div", { class: "section-host" });
+    const environmentsHost = h("div", { class: "section-host" });
 
     mount(
       root,
       back,
       flashBanner(),
       h("div", { class: "detail-header" }, h("div", null, h("p", { class: "eyebrow", text: "Service" }), h("h2", { text: service.name })), role === "admin" ? h("div", { class: "detail-admin" }, h("a", { class: "button button-secondary", attrs: { href: buildHash(["onboarding", service.id]) }, text: "Onboard into observed mode" }), ...adminPanelButtons(service, context)) : null),
+      section("At a glance", "glance", null, glanceHost),
+      section("Environments", "environments", "Per environment: where deployments are expected to go, and what was last reported there.", environmentsHost),
       section("Details", "details", null, serviceFacts(service, context)),
       section("Manage this service", "manage", null, manageBlock(service, context, controller.signal, callbacks, view)),
       section(
@@ -87,6 +92,17 @@ export function renderServiceDetail(root: HTMLElement, context: ServicesContext,
       role === "admin" ? adminNote() : null,
     );
 
+    // One request feeds both blocks. A failure shows an error with a retry in place and never hides the rest of the page.
+    let summary: Promise<ServiceOperationalSummary | null> | null = null;
+    const loadSummary = (): Promise<ServiceOperationalSummary | null> => {
+      summary ??= getServiceOperationalSummary(service.id, "7d", controller.signal).catch((error: unknown) => {
+        summary = null;
+        throw error;
+      });
+      return summary;
+    };
+    asyncSection(glanceHost, "Loading the service summary…", loadSummary, (item) => (item ? h("div", null, serviceGlance(item, directory, role, "7d"), glanceFootnote()) : emptyBlock("No summary is available", "The summary service did not return this service.")), controller.signal);
+    asyncSection(environmentsHost, "Loading environments…", loadSummary, (item) => (item ? environmentCards(item, role) : null), controller.signal);
     releasesHost.append(releaseHistory(service.id, controller.signal));
     asyncSection(
       deploymentsHost,

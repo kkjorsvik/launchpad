@@ -186,8 +186,8 @@ that need an administrator are not shown to members.
 
 | | |
 | --- | --- |
-| ![Overview](docs/images/console-overview.png)<br>**Overview:** the newest reports and their outcomes, and the places to start. | ![Services](docs/images/console-services.png)<br>**Services:** each service with its owning team, project and environments. |
-| ![Service detail](docs/images/console-service-detail.png)<br>**Service detail:** identity, environments, registered releases, and (for administrators) recording a release or linking a repository. | ![Deployment history](docs/images/console-deployments.png)<br>**Deployments:** a compact list: outcome, service, release and how it compares with registered releases, destination, reporter, flags, received. |
+| ![Overview](docs/images/console-overview.png)<br>**Overview:** reports, outcomes, release correlation and what needs attention for a 24 hour, 7 day or 30 day window, counted by the server. | ![Services](docs/images/console-services.png)<br>**Services:** owner, environments, latest registered release, latest reported deployment and counts, with team, project, environment and reporting filters. |
+| ![Service detail](docs/images/console-service-detail.png)<br>**Service detail:** who owns it, where it is expected to deploy, what was registered and what was reported, per environment, and (for administrators) recording a release or linking a repository. | ![Deployment history](docs/images/console-deployments.png)<br>**Deployments:** a compact list: outcome, service, release and how it compares with registered releases, destination, reporter, flags, received. |
 | ![Disputed deployment](docs/images/console-deployment-disputed.png)<br>**A disputed deployment:** reports that disagree are shown as evidence, with markers for what was reported and what Launchpad derived. No verdict is chosen. | ![Event timeline](docs/images/console-deployment-timeline.png)<br>**Event timeline:** two clocks per event, reported and received. |
 | ![Registered destinations](docs/images/console-destinations.png)<br>**Destinations:** registered configuration, not an inspection of infrastructure. | ![Guided onboarding](docs/images/console-onboarding-complete.png)<br>**Guided onboarding:** each step reads Launchpad's records, so it can be resumed. |
 | ![Collapsed navigation](docs/images/console-sidebar-collapsed.png)<br>**Collapsed navigation:** icons only, remembered between visits. | ![Dark theme](docs/images/console-deployment-detail-dark.png)<br>**Dark theme:** follows the operating system, with a manual toggle. |
@@ -197,6 +197,7 @@ On a phone the sidebar is a drawer, and the deployment list becomes cards that k
 | | |
 | --- | --- |
 | ![Navigation drawer on a phone](docs/images/console-mobile-navigation.png) | ![Deployment cards on a phone](docs/images/console-mobile-deployments.png) |
+| ![Overview on a phone](docs/images/console-mobile-overview.png) | ![Filtered services](docs/images/console-services-filtered.png)<br>**Filtered services** (team and reporting, newest report first), and the Overview in the dark theme: ![Overview, dark](docs/images/console-overview-dark.png) |
 
 *All screenshots show demonstration data: a fictional organization, synthetic
 services and reserved example domains. See the [console guide](docs/web-console.md).*
@@ -257,29 +258,31 @@ Please read these before relying on Launchpad.
   experimental and validation-only; it is not a delivery path and the worker
   does nothing with cloud execution disabled.
 - **Console rough edges.** The console is being redesigned in stages. The
-  navigation, the deployment list and the evidence markers are new, but the
-  Overview, Projects, Environments, Organization and Experimental pages still run
-  on the older administrator code, there is no operational dashboard or
-  per-environment service summary yet, and some pages still repeat explanatory
-  text. See [Direction](#direction).
-- **Release status.** v0.1 is in release-candidate validation. It is intended
-  for single-instance, observed-mode installations. See the
-  [release candidate assessment](docs/v0.1-release-candidate.md), the
-  [acceptance evidence](docs/v0.1-acceptance-results.md) and the
-  [draft release notes](docs/v0.1.0-release-notes.md). No tag or published
-  release is implied by this repository.
+  navigation, the Overview, the Services pages, the deployment list and the
+  evidence markers are new. Projects, Environments, Organization and
+  Experimental still run on the older administrator code, the Overview shows
+  counts only for a rolling 24 hour, 7 day or 30 day window, and some pages still
+  repeat explanatory text. See [Direction](#direction).
+- **Release status.** v0.1.0 is released. It is intended for single-instance,
+  observed-mode installations; see the [release candidate
+  assessment](docs/v0.1-release-candidate.md), the [acceptance
+  evidence](docs/v0.1-acceptance-results.md) and the [release
+  notes](docs/v0.1.0-release-notes.md). v0.2 development is under way on `main`
+  and is not a release: the [v0.2 UX backlog](docs/v0.2-ux-backlog.md) says what
+  has landed.
 
 ## Direction
 
 The feature set for v0.1 is frozen. Next:
 
-- **v0.2 console redesign.** Under way. The first increment (a grouped,
-  collapsible sidebar, a compact deployment list, and one shared way of marking
-  what was reported, derived, registered or verified) is in the console. Still to
-  come: an operational overview with deployment summaries, service-centric
-  environment views and better reporting diagnostics. The
-  [v0.2 UX backlog](docs/v0.2-ux-backlog.md) records what is proposed, what is
-  done and which items need backend work.
+- **v0.2 console redesign.** Under way. Delivered: a grouped, collapsible
+  sidebar, a compact deployment list and one shared way of marking what was
+  reported, derived, registered or verified (increment 1); an operational
+  Overview and service pages built on the dashboard and service summary APIs,
+  with team, project, environment and reporting filters (increment 2). Still to
+  come: reporting diagnostics, and moving the remaining administrator pages off
+  the older code. The [v0.2 UX backlog](docs/v0.2-ux-backlog.md) records what is
+  proposed, what is done and which items need backend work.
 - **Later, not scheduled.** The architecture documents describe managed
   execution, policy enforcement, infrastructure discovery, identity federation
   and high availability as possible future work. None of it exists in v0.1, and

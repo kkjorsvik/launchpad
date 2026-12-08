@@ -1,11 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { parseEnvironmentMetadata, parseServices } from "../src/api/contract";
-import { Directory } from "../src/api/directory";
-import { renderRecentReports, summarize, RECENT_WINDOW } from "../src/pages/overview/recent";
 import { activityList, chartFrame, dashPanel, loadPanel, metricCard, metricGrid, statusSummary } from "../src/ui/dashboard";
-import { parseObservationRun } from "../src/api/contract";
-import { environments, page, runJson, services } from "./fixtures";
-import { apiError, resetDom, settle, stubFetch } from "./helpers";
+import { resetDom, settle } from "./helpers";
 
 // FIXTURES: everything below is demonstration data used only by these tests. Nothing in src/ ships numbers like these.
 
@@ -140,61 +135,5 @@ describe("loadPanel states", () => {
     finish(["x"]);
     await settle();
     expect(root.textContent).not.toContain("late");
-  });
-});
-
-describe("recent reports on the overview (real data, honestly scoped)", () => {
-  const listRoute = "GET /v1/deployment-observations";
-  const directory = () => new Directory(parseServices(services), parseEnvironmentMetadata(environments));
-
-  it("summarizes outcomes, most concerning first, and only those that occur", () => {
-    const runs = [runJson(), runJson({ id: "o2", derived: { state: "failed" } }), runJson({ id: "o3", derived: { state: "succeeded" } }), runJson({ id: "o4", derived: { state: "rolled_back" } })].map((j) => parseObservationRun(j));
-    expect(summarize(runs).map((s) => [s.key, s.count, s.tone])).toEqual([["failed", 1, "danger"], ["rolled_back", 1, "warn"], ["succeeded", 2, "ok"]]);
-  });
-
-  it("lists the newest reports with their names and says the counts cover only the window", async () => {
-    const calls = stubFetch({ [listRoute]: () => page([runJson(), runJson({ id: "obs_two", derived: { state: "failed", service_id: "svc_web", environment_id: "env_prod" } })], "cursor_1") });
-    renderRecentReports(root, { directory: directory() });
-    await settle();
-    expect(calls.filter((c) => c.url.pathname === "/v1/deployment-observations")).toHaveLength(1); // one request feeds both panels
-    expect(calls[0]!.url.searchParams.get("limit")).toBe(String(RECENT_WINDOW));
-    const items = [...root.querySelectorAll(".activity-item")];
-    expect(items).toHaveLength(2);
-    expect(items[0]!.textContent).toContain("Catalog API → Development");
-    expect(items[0]!.querySelector("a")!.getAttribute("href")).toBe("#/deployments/obs_example");
-    expect(items[0]!.textContent).toContain("Reported outcome: Succeeded");
-    const scope = root.querySelector(".chart-summary")!.textContent!;
-    expect(scope).toContain("Based on the 2 most recent reports");
-    expect(scope).toContain("older reports are not counted");
-    expect(scope).toContain("claims, not verified results");
-  });
-
-  it("does not claim older reports are missing when there are none", async () => {
-    stubFetch({ [listRoute]: () => page([runJson()]) });
-    renderRecentReports(root, { directory: directory() });
-    await settle();
-    expect(root.querySelector(".chart-summary")!.textContent).not.toContain("older reports");
-  });
-
-  it("shows an empty state that points to onboarding, with no numbers", async () => {
-    stubFetch({ [listRoute]: () => page([]) });
-    renderRecentReports(root, { directory: directory() });
-    await settle();
-    expect(root.textContent).toContain("No deployments have been reported yet");
-    expect(root.querySelector('a[href="#/onboarding"]')).not.toBeNull();
-    expect(root.querySelector(".status-count")).toBeNull();
-  });
-
-  it("shows an error with a retry, and never a number, when the reports cannot be read", async () => {
-    let attempts = 0;
-    const calls = stubFetch({ [listRoute]: () => (++attempts === 1 ? apiError(500, "internal_error") : page([runJson()])) });
-    renderRecentReports(root, { directory: directory() });
-    await settle();
-    expect(root.querySelectorAll(".state-error")).toHaveLength(2);
-    expect(root.querySelector(".status-count")).toBeNull();
-    root.querySelector<HTMLButtonElement>(".state-error button")!.click();
-    await settle();
-    expect(root.querySelector(".activity-item")).not.toBeNull();
-    expect(calls.filter((c) => c.url.pathname === "/v1/deployment-observations").length).toBeLessThanOrEqual(3);
   });
 });

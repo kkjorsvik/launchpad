@@ -29,7 +29,9 @@ export function buildShotSpecs(ids, viewport = VIEWPORT) {
   return [
     // The README set. Names are the files in docs/images.
     s("console-overview", ""),
+    s("console-overview-dark", "#/overview", { scheme: "dark" }),
     s("console-services", "#/services"),
+    s("console-services-filtered", `#/services?team=${ids.teams?.storefront ?? ""}&reporting=reported&sort=received`),
     s("console-service-detail", `#/services/${ids.services["checkout-api"]}`),
     s("console-deployments", "#/deployments"),
     s("console-deployment-detail", `#/deployments/${ids.rolledBackObservation}`),
@@ -41,6 +43,7 @@ export function buildShotSpecs(ids, viewport = VIEWPORT) {
     s("console-sidebar-collapsed", "#/services", { steps: [{ click: "#nav-collapse" }] }),
     // A phone: the sidebar is a drawer, and the deployment list becomes cards that keep every column.
     s("console-mobile-navigation", "#/services", { w: 390, h: 844, mobile: true, steps: [{ click: "#nav-toggle", wait: 600 }] }),
+    s("console-mobile-overview", "#/overview", { w: 390, h: 844, mobile: true, full: true, maxHeight: 2600 }),
     s("console-mobile-deployments", "#/deployments", { w: 390, h: 844, mobile: true, js: "(() => { document.querySelector('.obs-table').scrollIntoView(); return true; })()" }),
   ];
 }
@@ -51,6 +54,22 @@ export function buildExtendedShotSpecs(ids, viewport = VIEWPORT) {
   const { width: w, height: h } = viewport;
   const s = (name, hash, extra = {}) => ({ name, hash, w, h, scheme: "light", as: "admin", ...extra });
   return [
+    s("extra-overview-24h", "#/overview?range=24h", { full: true, maxHeight: 2200 }),
+    s("extra-overview-30d", "#/overview?range=30d", { full: true, maxHeight: 2200 }),
+    s("extra-overview-full", "#/overview", { full: true, maxHeight: 2200 }),
+    s("extra-overview-member", "#/overview", { as: "member", full: true, maxHeight: 2200 }),
+    s("extra-overview-tablet", "#/overview", { w: 820, h: 1000, full: true, maxHeight: 2600 }),
+    s("extra-overview-keyboard-range", "#/overview", { steps: [{ key: "Tab", times: 12 }] }),
+    s("extra-services-never-reported", "#/services?reporting=never"),
+    s("extra-services-sorted-failures", "#/services?sort=failed"),
+    s("extra-services-member", "#/services", { as: "member" }),
+    s("extra-services-narrow", "#/services", { w: 390, h: 844, mobile: true, full: true, maxHeight: 2600 }),
+    s("extra-services-tablet", "#/services", { w: 820, h: 1000 }),
+    s("extra-service-detail-full", `#/services/${ids.services["checkout-api"]}`, { full: true, maxHeight: 2600 }),
+    s("extra-service-detail-never-reported", `#/services/${ids.services["notifications-service"]}`, { full: true, maxHeight: 2200 }),
+    s("extra-service-detail-member", `#/services/${ids.services["checkout-api"]}`, { as: "member", full: true, maxHeight: 2600 }),
+    s("extra-service-detail-narrow", `#/services/${ids.services["checkout-api"]}`, { w: 390, h: 844, mobile: true, full: true, maxHeight: 3200 }),
+    s("extra-service-detail-dark", `#/services/${ids.services["checkout-api"]}`, { scheme: "dark", full: true, maxHeight: 2600 }),
     s("extra-sidebar-collapsed-dark", "#/deployments", { scheme: "dark", steps: [{ click: "#nav-collapse" }] }),
     s("extra-keyboard-focus-in-navigation", "#/services", { steps: [{ key: "Tab", times: 6 }] }),
     s("extra-mobile-closed", "#/overview", { w: 390, h: 844, mobile: true }),

@@ -488,6 +488,127 @@
     if (secret === "") throw new ContractError("issued-credential.secret", "a non-empty string");
     return { credential: parseMachineCredential(r.credential, "issued-credential.credential"), secret };
   }
+  var summaryRanges = ["24h", "7d", "30d"];
+  function count(r, key, path) {
+    const value = num(r[key], `${path}.${key}`);
+    if (!Number.isInteger(value) || value < 0) throw new ContractError(`${path}.${key}`, "a non-negative integer");
+    return value;
+  }
+  function nullStr(value, path) {
+    return value === void 0 || value === null ? null : str(value, path);
+  }
+  function parseWindow(value, path) {
+    const w = rec(value, path);
+    return { range: str(w.range, `${path}.range`), since: str(w.since, `${path}.since`), asOf: str(w.as_of, `${path}.as_of`) };
+  }
+  function parseOutcomeCounts(value, path) {
+    const r = rec(value, path);
+    return {
+      total: count(r, "total", path),
+      succeeded: count(r, "succeeded", path),
+      failed: count(r, "failed", path),
+      rolledBack: count(r, "rolled_back", path),
+      disputed: count(r, "disputed", path),
+      inProgress: count(r, "in_progress", path),
+      cancelled: count(r, "cancelled", path),
+      noChange: count(r, "no_change", path),
+      refused: count(r, "refused", path),
+      stale: count(r, "stale", path)
+    };
+  }
+  function parseCorrelationCounts(value, path) {
+    const r = rec(value, path);
+    return {
+      matched: count(r, "matched", path),
+      notMatched: count(r, "not_matched", path),
+      artifactsOnly: count(r, "artifacts_only", path),
+      referenceOnly: count(r, "reference_only", path),
+      ambiguous: count(r, "ambiguous", path),
+      unmatched: count(r, "unmatched", path)
+    };
+  }
+  function parseActivityRun(value, path) {
+    const r = rec(value, path);
+    return {
+      id: str(r.id, `${path}.id`),
+      serviceId: str(r.service_id, `${path}.service_id`),
+      environmentId: str(r.environment_id, `${path}.environment_id`),
+      firstReceivedAt: str(r.first_received_at, `${path}.first_received_at`),
+      lastReceivedAt: str(r.last_received_at, `${path}.last_received_at`),
+      state: str(r.state, `${path}.state`),
+      stale: bool(r.stale, `${path}.stale`),
+      sourceSystem: str(r.source_system, `${path}.source_system`),
+      destinationType: str(r.destination_type, `${path}.destination_type`),
+      releaseId: nullStr(r.release_id, `${path}.release_id`),
+      releaseMatch: str(r.release_match, `${path}.release_match`),
+      bindingId: nullStr(r.binding_id, `${path}.binding_id`),
+      bindingRevision: r.binding_revision === void 0 || r.binding_revision === null ? null : num(r.binding_revision, `${path}.binding_revision`),
+      bindingMatch: str(r.binding_match, `${path}.binding_match`)
+    };
+  }
+  function parseKeyed(value, path) {
+    return optArr(value, path).map((item, i) => {
+      const k = rec(item, `${path}[${i}]`);
+      return { key: str(k.key, `${path}[${i}].key`), count: count(k, "count", `${path}[${i}]`) };
+    });
+  }
+  function parseDashboardSummary(value) {
+    const r = rec(value, "dashboard");
+    return {
+      window: parseWindow(r.window, "dashboard.window"),
+      visibleServices: count(r, "visible_services", "dashboard"),
+      associatedEnvironments: count(r, "associated_environments", "dashboard"),
+      registeredDestinations: count(r, "registered_destinations", "dashboard"),
+      neverReportedServices: count(r, "never_reported_services", "dashboard"),
+      observations: parseOutcomeCounts(r.observations, "dashboard.observations"),
+      releaseCorrelation: parseCorrelationCounts(r.release_correlation, "dashboard.release_correlation"),
+      recentActivity: optArr(r.recent_activity, "dashboard.recent_activity").map((item, i) => parseActivityRun(item, `dashboard.recent_activity[${i}]`)),
+      byDay: optArr(r.by_day, "dashboard.by_day").map((item, i) => {
+        const d = rec(item, `dashboard.by_day[${i}]`);
+        return { day: str(d.day, `dashboard.by_day[${i}].day`), count: count(d, "count", `dashboard.by_day[${i}]`) };
+      }),
+      bySourceSystem: parseKeyed(r.by_source_system, "dashboard.by_source_system"),
+      otherSourceSystemCount: count(r, "other_source_system_count", "dashboard"),
+      byDestinationType: parseKeyed(r.by_destination_type, "dashboard.by_destination_type")
+    };
+  }
+  function parseEnvironmentSummary(value, path) {
+    const e = rec(value, path);
+    const d = e.destination === void 0 || e.destination === null ? null : rec(e.destination, `${path}.destination`);
+    return {
+      id: str(e.id, `${path}.id`),
+      name: str(e.name, `${path}.name`),
+      slug: str(e.slug, `${path}.slug`),
+      destination: d ? { id: str(d.id, `${path}.destination.id`), revision: num(d.revision, `${path}.destination.revision`), type: str(d.type, `${path}.destination.type`), enabled: bool(d.enabled, `${path}.destination.enabled`) } : null,
+      latestReportedDeployment: e.latest_reported_deployment === void 0 || e.latest_reported_deployment === null ? null : parseActivityRun(e.latest_reported_deployment, `${path}.latest_reported_deployment`)
+    };
+  }
+  function parseServiceOperationalSummary(value, path) {
+    const i = rec(value, path);
+    const s = rec(i.service, `${path}.service`);
+    const release = i.latest_registered_release === void 0 || i.latest_registered_release === null ? null : rec(i.latest_registered_release, `${path}.latest_registered_release`);
+    return {
+      service: {
+        id: str(s.id, `${path}.service.id`),
+        name: str(s.name, `${path}.service.name`),
+        slug: str(s.slug, `${path}.service.slug`),
+        owningTeamId: str(s.owning_team_id, `${path}.service.owning_team_id`),
+        projectId: nullStr(s.project_id, `${path}.service.project_id`),
+        revision: num(s.revision, `${path}.service.revision`)
+      },
+      environments: optArr(i.environments, `${path}.environments`).map((item, n) => parseEnvironmentSummary(item, `${path}.environments[${n}]`)),
+      latestRegisteredRelease: release ? { id: str(release.id, `${path}.latest_registered_release.id`), createdAt: str(release.created_at, `${path}.latest_registered_release.created_at`), sourceCommit: optStr(release.source_commit, `${path}.latest_registered_release.source_commit`) ?? "" } : null,
+      observations: parseOutcomeCounts(i.observations, `${path}.observations`),
+      releaseCorrelation: parseCorrelationCounts(i.release_correlation, `${path}.release_correlation`),
+      lastReceivedAt: nullStr(i.last_received_at, `${path}.last_received_at`),
+      neverReported: bool(i.never_reported, `${path}.never_reported`)
+    };
+  }
+  function parseServiceSummaryPage(value) {
+    const r = rec(value, "service-summaries");
+    const page = parsePage(value, "service-summaries", parseServiceOperationalSummary);
+    return { window: parseWindow(r.window, "service-summaries.window"), items: page.items, nextAfter: page.nextAfter };
+  }
 
   // src/api/data.ts
   var observationFilterKeys = ["service_id", "environment_id", "release_id", "state", "kind", "source_system", "stale", "since"];
@@ -601,6 +722,31 @@
       return null;
     }
   }
+  async function getDashboardSummary(range, signal) {
+    return parseDashboardSummary(await get("/v1/dashboard/summary", { range }, signal));
+  }
+  var serviceSummaryPageSize = 100;
+  async function listServiceSummaryPage(range, after, signal, limit = serviceSummaryPageSize) {
+    const query = { range, limit, after: after ?? void 0 };
+    return parseServiceSummaryPage(await get("/v1/service-summaries", query, signal));
+  }
+  async function getServiceOperationalSummary(serviceId, range, signal) {
+    const page = parseServiceSummaryPage(await get("/v1/service-summaries", { range, service_id: serviceId }, signal));
+    return page.items[0] ?? null;
+  }
+  async function listAllServiceSummaries(range, signal, maxPages = 50) {
+    const items = [];
+    let after = null;
+    let window2 = null;
+    for (let n = 0; n < maxPages; n += 1) {
+      const page = await listServiceSummaryPage(range, after, signal);
+      window2 ??= page.window;
+      items.push(...page.items);
+      if (!page.nextAfter) return { items, complete: true, window: window2 };
+      after = page.nextAfter;
+    }
+    return { items, complete: false, window: window2 };
+  }
 
   // src/api/directory.ts
   var Directory = class {
@@ -664,12 +810,12 @@
     }
   };
   async function loadDirectory(services, environments, signal) {
-    const catalog2 = await bestEffort(() => getCatalogMetadata(signal));
-    return new Directory(services, environments, { teams: catalog2?.teams ?? null, projects: catalog2?.projects ?? null });
+    const catalog3 = await bestEffort(() => getCatalogMetadata(signal));
+    return new Directory(services, environments, { teams: catalog3?.teams ?? null, projects: catalog3?.projects ?? null });
   }
   async function reloadDirectory(directory, signal) {
-    const [services, environments, catalog2] = await Promise.all([listServices(signal), bestEffort(() => listEnvironmentMetadata(signal)), bestEffort(() => getCatalogMetadata(signal))]);
-    directory.update(services, environments, { teams: catalog2?.teams ?? null, projects: catalog2?.projects ?? null });
+    const [services, environments, catalog3] = await Promise.all([listServices(signal), bestEffort(() => listEnvironmentMetadata(signal)), bestEffort(() => getCatalogMetadata(signal))]);
+    directory.update(services, environments, { teams: catalog3?.teams ?? null, projects: catalog3?.projects ?? null });
   }
 
   // src/legacy/console.js
@@ -692,7 +838,7 @@
   var deploymentIdempotencyKey = newDeploymentIdempotencyKey();
   var activeConsolePage = "overview";
   var consolePages = {
-    overview: ["Overview", "Your organization, recent reports and the places to start.", "Workspace"],
+    overview: ["Overview", "What your pipelines have reported for the services you can view, and what needs attention. Counts are reports, not uptime.", "Workspace"],
     services: ["Services", "The services registered in Launchpad, who owns them, and the releases registered for them. Registering a release records what was built; it does not deploy it.", "Workspace"],
     deployments: ["Deployments", "What your CI/CD systems have reported deploying. Launchpad records and correlates these reports; it did not run the deployments.", "Workspace"],
     onboarding: ["Onboarding", "Bring an existing service into observed mode: Launchpad records what your pipeline reports. It never runs, approves or verifies a deployment.", "Workspace"],
@@ -766,29 +912,29 @@
     return Array.from(bytes, (value) => value.toString(16).padStart(2, "0")).join("");
   }
   function createCell(text) {
-    const cell2 = document.createElement("td");
-    cell2.textContent = text || "\u2014";
-    return cell2;
+    const cell3 = document.createElement("td");
+    cell3.textContent = text || "\u2014";
+    return cell3;
   }
   function createPill(value) {
-    const cell2 = document.createElement("td");
+    const cell3 = document.createElement("td");
     const pill = document.createElement("span");
     const state = String(value || "unknown").toLowerCase();
     pill.className = `pill pill-${state}`;
     pill.textContent = state;
-    cell2.append(pill);
-    return cell2;
+    cell3.append(pill);
+    return cell3;
   }
   function renderPeople(users) {
     const body = byId("people-rows");
     body.replaceChildren();
     byId("people-empty").hidden = users.length !== 0;
     for (const user of users) {
-      const row = document.createElement("tr");
-      row.append(createCell(user.email));
-      row.append(createCell(user.organization_role));
-      row.append(createPill(user.status));
-      body.append(row);
+      const row2 = document.createElement("tr");
+      row2.append(createCell(user.email));
+      row2.append(createCell(user.organization_role));
+      row2.append(createPill(user.status));
+      body.append(row2);
     }
     byId("people-count").textContent = String(users.length);
   }
@@ -799,11 +945,11 @@
     const pending2 = invitations.filter((item) => item.status === "pending");
     byId("invitation-count").textContent = String(pending2.length);
     for (const invitation of invitations) {
-      const row = document.createElement("tr");
-      row.append(createCell(invitation.email));
-      row.append(createCell(invitation.organization_role));
-      row.append(createPill(invitation.status));
-      row.append(createCell(formatDate(invitation.expires_at)));
+      const row2 = document.createElement("tr");
+      row2.append(createCell(invitation.email));
+      row2.append(createCell(invitation.organization_role));
+      row2.append(createPill(invitation.status));
+      row2.append(createCell(formatDate(invitation.expires_at)));
       const actions2 = document.createElement("td");
       if (invitation.status === "pending") {
         const revoke = document.createElement("button");
@@ -813,8 +959,8 @@
         revoke.addEventListener("click", () => revokeInvitation(invitation.id, invitation.email));
         actions2.append(revoke);
       }
-      row.append(actions2);
-      body.append(row);
+      row2.append(actions2);
+      body.append(row2);
     }
   }
   function renderTeams(teams) {
@@ -823,9 +969,9 @@
     byId("teams-empty").hidden = teams.length !== 0;
     byId("team-count").textContent = String(teams.length);
     for (const team of teams) {
-      const row = document.createElement("tr");
-      row.append(createCell(team.name));
-      row.append(createCell(team.slug));
+      const row2 = document.createElement("tr");
+      row2.append(createCell(team.name));
+      row2.append(createCell(team.slug));
       const actions2 = document.createElement("td");
       const manage = document.createElement("button");
       manage.className = "button button-small button-manage";
@@ -833,8 +979,8 @@
       manage.textContent = "Manage members";
       manage.addEventListener("click", () => openTeam(team));
       actions2.append(manage);
-      row.append(actions2);
-      body.append(row);
+      row2.append(actions2);
+      body.append(row2);
     }
   }
   function renderProjects(projects) {
@@ -843,10 +989,10 @@
     byId("projects-empty").hidden = projects.length !== 0;
     byId("project-count").textContent = String(projects.length);
     for (const project of projects) {
-      const row = document.createElement("tr");
-      row.append(createCell(project.name));
-      row.append(createCell(project.slug));
-      body.append(row);
+      const row2 = document.createElement("tr");
+      row2.append(createCell(project.name));
+      row2.append(createCell(project.slug));
+      body.append(row2);
     }
   }
   function renderServiceFormOptions(teams, projects, environments) {
@@ -946,12 +1092,12 @@
     byId("clear-service-filters").hidden = !hasFilters2;
     byId("catalog-result-count").textContent = hasFilters2 ? `${filteredServices.length} of ${services.length} services` : `${services.length} ${services.length === 1 ? "service" : "services"}`;
     for (const service of filteredServices) {
-      const row = document.createElement("tr");
-      row.append(createCell(service.name));
-      row.append(createCell(service.slug));
-      row.append(createCell(teamNames.get(service.owning_team_id) || service.owning_team_id));
-      row.append(createCell(service.project_id ? projectNames.get(service.project_id) || service.project_id : "\u2014"));
-      row.append(createCell((service.environment_ids || []).map((id) => environmentNames.get(id) || id).join(", ") || "\u2014"));
+      const row2 = document.createElement("tr");
+      row2.append(createCell(service.name));
+      row2.append(createCell(service.slug));
+      row2.append(createCell(teamNames.get(service.owning_team_id) || service.owning_team_id));
+      row2.append(createCell(service.project_id ? projectNames.get(service.project_id) || service.project_id : "\u2014"));
+      row2.append(createCell((service.environment_ids || []).map((id) => environmentNames.get(id) || id).join(", ") || "\u2014"));
       const actions2 = document.createElement("td");
       const releases = document.createElement("button");
       releases.className = "button button-small button-manage";
@@ -965,8 +1111,8 @@
       repositories.textContent = "Repositories";
       repositories.addEventListener("click", () => openServiceRepositories(service));
       actions2.append(repositories);
-      row.append(actions2);
-      body.append(row);
+      row2.append(actions2);
+      body.append(row2);
     }
   }
   function updateCatalogSortHeaders() {
@@ -984,11 +1130,11 @@
       ["service-environment-filter", environments, "All environments"]
     ];
     for (const [id, items, allLabel] of definitions) {
-      const select2 = byId(id);
-      const currentValue = select2.value;
-      select2.replaceChildren(new Option(allLabel, ""));
-      for (const item of items) select2.add(new Option(item.name, item.id));
-      if (items.some((item) => item.id === currentValue)) select2.value = currentValue;
+      const select3 = byId(id);
+      const currentValue = select3.value;
+      select3.replaceChildren(new Option(allLabel, ""));
+      for (const item of items) select3.add(new Option(item.name, item.id));
+      if (items.some((item) => item.id === currentValue)) select3.value = currentValue;
     }
   }
   function renderReleases(releases) {
@@ -997,7 +1143,7 @@
     byId("releases-empty").hidden = releases.length !== 0;
     const usersByID = new Map(organizationUsers.map((user) => [user.id, user]));
     for (const release of releases) {
-      const row = document.createElement("tr");
+      const row2 = document.createElement("tr");
       const sourcesCell = document.createElement("td");
       if (Array.isArray(release.sources) && release.sources.length > 0) {
         const list2 = document.createElement("ul");
@@ -1015,11 +1161,11 @@
       } else {
         sourcesCell.textContent = `Unattributed \xB7 ${release.source_commit || "commit unavailable"}`;
       }
-      row.append(sourcesCell);
-      row.append(createCell(releaseArtifactSummary(release)));
-      row.append(createCell(usersByID.get(release.created_by)?.email || release.created_by));
-      row.append(createCell(formatDate(release.created_at)));
-      body.append(row);
+      row2.append(sourcesCell);
+      row2.append(createCell(releaseArtifactSummary(release)));
+      row2.append(createCell(usersByID.get(release.created_by)?.email || release.created_by));
+      row2.append(createCell(formatDate(release.created_at)));
+      body.append(row2);
     }
   }
   function renderReleaseSourceFields(repositories) {
@@ -1096,15 +1242,15 @@
     const releasesByID = new Map((selectedService?.releases || []).map((release) => [release.id, release]));
     const usersByID = new Map(organizationUsers.map((user) => [user.id, user]));
     for (const request2 of requests) {
-      const row = document.createElement("tr");
-      row.append(createCell(environmentsByID.get(request2.environment_id)?.name || request2.environment_id));
+      const row2 = document.createElement("tr");
+      row2.append(createCell(environmentsByID.get(request2.environment_id)?.name || request2.environment_id));
       const release = releasesByID.get(request2.release_id);
-      row.append(createCell(release ? release.source_commit.slice(0, 12) : request2.release_id));
-      row.append(createCell(usersByID.get(request2.requested_by)?.email || request2.requested_by));
-      row.append(createCell(request2.approval_decision ? `${request2.approval_decision} \xB7 ${usersByID.get(request2.decided_by)?.email || request2.decided_by}` : formatApprovalPolicy(request2.approval_policy)));
-      row.append(createCell(request2.job_id ? request2.job_id.slice(0, 12) : "\u2014"));
-      row.append(createPill(request2.status));
-      row.append(renderDeploymentAttemptHistory(request2));
+      row2.append(createCell(release ? release.source_commit.slice(0, 12) : request2.release_id));
+      row2.append(createCell(usersByID.get(request2.requested_by)?.email || request2.requested_by));
+      row2.append(createCell(request2.approval_decision ? `${request2.approval_decision} \xB7 ${usersByID.get(request2.decided_by)?.email || request2.decided_by}` : formatApprovalPolicy(request2.approval_policy)));
+      row2.append(createCell(request2.job_id ? request2.job_id.slice(0, 12) : "\u2014"));
+      row2.append(createPill(request2.status));
+      row2.append(renderDeploymentAttemptHistory(request2));
       const actions2 = document.createElement("td");
       if (request2.can_approve) {
         for (const decision of ["approved", "rejected"]) {
@@ -1116,16 +1262,16 @@
           actions2.append(button);
         }
       }
-      row.append(actions2);
-      body.append(row);
+      row2.append(actions2);
+      body.append(row2);
     }
   }
   function renderDeploymentAttemptHistory(request2) {
-    const cell2 = document.createElement("td");
+    const cell3 = document.createElement("td");
     const attempts = Array.isArray(request2.attempts) ? request2.attempts : [];
     if (!attempts.length) {
-      cell2.textContent = request2.job_id ? "No attempts yet" : "No job queued";
-      return cell2;
+      cell3.textContent = request2.job_id ? "No attempts yet" : "No job queued";
+      return cell3;
     }
     const details = document.createElement("details");
     details.className = "job-history";
@@ -1157,8 +1303,8 @@
       list2.append(item);
     }
     details.append(list2);
-    cell2.append(details);
-    return cell2;
+    cell3.append(details);
+    return cell3;
   }
   function formatOutcomeCode(code) {
     const labels = {
@@ -1226,10 +1372,10 @@
     fillPicker(byId("experimental-service"), "Choose a service", catalogServices.map((x) => [x.id, x.name]), experimentalService?.id);
     fillPicker(byId("experimental-environment"), "Choose an environment", organizationEnvironments.map((x) => [x.id, x.name]), selectedEnvironment?.id);
   }
-  function fillPicker(select2, placeholder, entries, selectedId) {
-    select2.replaceChildren(new Option(placeholder, ""));
-    for (const [id, name] of entries) select2.append(new Option(name, id));
-    select2.value = selectedId && entries.some(([id]) => id === selectedId) ? selectedId : "";
+  function fillPicker(select3, placeholder, entries, selectedId) {
+    select3.replaceChildren(new Option(placeholder, ""));
+    for (const [id, name] of entries) select3.append(new Option(name, id));
+    select3.value = selectedId && entries.some(([id]) => id === selectedId) ? selectedId : "";
   }
   function closeServicePanels() {
     byId("service-release-detail").hidden = true;
@@ -1246,7 +1392,7 @@
     body.replaceChildren();
     byId("service-repositories-empty").hidden = links.length !== 0;
     for (const link2 of links) {
-      const row = document.createElement("tr");
+      const row2 = document.createElement("tr");
       const urlCell = document.createElement("td");
       const anchor = document.createElement("a");
       anchor.href = link2.repository_url;
@@ -1254,14 +1400,14 @@
       anchor.target = "_blank";
       anchor.rel = "noopener noreferrer";
       urlCell.append(anchor);
-      row.append(urlCell, createCell(link2.source_path));
+      row2.append(urlCell, createCell(link2.source_path));
       const verificationCell = document.createElement("td");
       if (link2.verified_at) {
         verificationCell.textContent = `Verified ${formatDate(link2.verified_at)} \xB7 ${link2.provider || "provider"}${link2.default_branch ? ` \xB7 ${link2.default_branch}` : ""}`;
       } else {
         verificationCell.textContent = "Not verified";
       }
-      row.append(verificationCell);
+      row2.append(verificationCell);
       const actionCell = document.createElement("td");
       const verify = document.createElement("button");
       verify.className = "button button-small button-manage";
@@ -1274,8 +1420,8 @@
       unlink.textContent = "Unlink";
       unlink.addEventListener("click", () => unlinkServiceRepository(link2, unlink));
       actionCell.append(verify, unlink);
-      row.append(actionCell);
-      body.append(row);
+      row2.append(actionCell);
+      body.append(row2);
     }
   }
   async function verifyServiceRepository(link2, button) {
@@ -1429,10 +1575,10 @@
     byId("environments-empty").hidden = environments.length !== 0;
     byId("environment-count").textContent = String(environments.length);
     for (const environment of environments) {
-      const row = document.createElement("tr");
-      row.append(createCell(environment.name));
-      row.append(createCell(environment.slug));
-      row.append(createCell(formatApprovalPolicy(environment.approval_policy)));
+      const row2 = document.createElement("tr");
+      row2.append(createCell(environment.name));
+      row2.append(createCell(environment.slug));
+      row2.append(createCell(formatApprovalPolicy(environment.approval_policy)));
       const actions2 = document.createElement("td");
       const manage = document.createElement("button");
       manage.className = "button button-small button-manage";
@@ -1443,8 +1589,8 @@
         void openEnvironmentGrants(environment);
       });
       actions2.append(manage);
-      row.append(actions2);
-      body.append(row);
+      row2.append(actions2);
+      body.append(row2);
     }
   }
   function formatCapability(capability) {
@@ -1492,7 +1638,7 @@
     const usersByID = new Map(organizationUsers.map((user) => [user.id, user]));
     const teamsByID = new Map(organizationTeams.map((team) => [team.id, team]));
     for (const grant of grants) {
-      const row = document.createElement("tr");
+      const row2 = document.createElement("tr");
       let principalLabel = grant.principal.user_id;
       if (grant.principal.kind === "team") {
         const team = teamsByID.get(grant.principal.team_id);
@@ -1501,10 +1647,10 @@
         const user = usersByID.get(grant.principal.user_id);
         principalLabel = user?.email || grant.principal.user_id;
       }
-      row.append(createCell(principalLabel));
-      row.append(createCell(formatCapability(grant.capability)));
-      row.append(createCell(formatDate(grant.granted_at)));
-      row.append(createPill(grant.revoked_at ? "revoked" : "active"));
+      row2.append(createCell(principalLabel));
+      row2.append(createCell(formatCapability(grant.capability)));
+      row2.append(createCell(formatDate(grant.granted_at)));
+      row2.append(createPill(grant.revoked_at ? "revoked" : "active"));
       const actionCell = document.createElement("td");
       if (!grant.revoked_at) {
         const revoke = document.createElement("button");
@@ -1514,8 +1660,8 @@
         revoke.addEventListener("click", () => revokeEnvironmentGrant(environment, grant, principalLabel));
         actionCell.append(revoke);
       }
-      row.append(actionCell);
-      body.append(row);
+      row2.append(actionCell);
+      body.append(row2);
     }
   }
   async function openEnvironmentGrants(environment, preserveNotice = false) {
@@ -1569,16 +1715,16 @@
     }
   }
   function makeSelect(options, selected, label) {
-    const select2 = document.createElement("select");
-    select2.setAttribute("aria-label", label);
+    const select3 = document.createElement("select");
+    select3.setAttribute("aria-label", label);
     for (const [value, text] of options) {
       const option = document.createElement("option");
       option.value = value;
       option.textContent = text;
       option.selected = value === selected;
-      select2.append(option);
+      select3.append(option);
     }
-    return select2;
+    return select3;
   }
   function renderTeamMembers(team, members) {
     const body = byId("team-member-rows");
@@ -1606,17 +1752,17 @@
       }
     }
     for (const member of members) {
-      const row = document.createElement("tr");
-      row.append(createCell(member.email || member.user_id));
-      row.append(createPill(member.user_status));
+      const row2 = document.createElement("tr");
+      row2.append(createCell(member.email || member.user_id));
+      row2.append(createPill(member.user_status));
       const roleCell = document.createElement("td");
       const role = makeSelect([["owner", "Owner"], ["developer", "Developer"], ["viewer", "Viewer"]], member.role, `Team role for ${member.email || member.user_id}`);
       roleCell.append(role);
-      row.append(roleCell);
+      row2.append(roleCell);
       const statusCell = document.createElement("td");
       const status = makeSelect([["active", "Active"], ["suspended", "Suspended"]], member.membership_status, `Membership state for ${member.email || member.user_id}`);
       statusCell.append(status);
-      row.append(statusCell);
+      row2.append(statusCell);
       const actionCell = document.createElement("td");
       const save = document.createElement("button");
       save.className = "button button-small button-save";
@@ -1624,8 +1770,8 @@
       save.textContent = "Save";
       save.addEventListener("click", () => updateTeamMember(team, member, role.value, status.value, save));
       actionCell.append(save);
-      row.append(actionCell);
-      body.append(row);
+      row2.append(actionCell);
+      body.append(row2);
     }
   }
   async function openTeam(team, preserveNotice = false) {
@@ -2028,6 +2174,10 @@
   function formatUtc(value) {
     const date = parseTime(value);
     return date ? date.toISOString() : "\u2014";
+  }
+  function formatUtcMinute(value) {
+    const date = parseTime(value);
+    return date ? `${date.toISOString().slice(0, 16).replace("T", " ")} UTC` : "\u2014";
   }
   function relativeTime(value, now = /* @__PURE__ */ new Date()) {
     const date = parseTime(value);
@@ -2439,13 +2589,13 @@
   function isAbort(error) {
     return error instanceof DOMException && error.name === "AbortError";
   }
-  function asyncSection(host, loadingLabel, fetchData, render2, signal) {
+  function asyncSection(host, loadingLabel, fetchData, render3, signal) {
     const run = async () => {
       mount(host, loadingBlock(loadingLabel));
       try {
         const data = await fetchData();
         if (signal.aborted) return;
-        mount(host, render2(data));
+        mount(host, render3(data));
       } catch (error) {
         if (signal.aborted || isAbort(error)) return;
         mount(host, errorBlock(error, () => void run()));
@@ -2453,9 +2603,9 @@
     };
     void run();
   }
-  function section(title, id, intro3, body) {
+  function section(title, id, intro2, body) {
     const headingId = `section-${id}`;
-    return h("section", { class: "catalog-section", attrs: { "aria-labelledby": headingId } }, h("h3", { text: title, attrs: { id: headingId } }), intro3 ? h("div", { class: "section-intro" }, intro3) : null, body);
+    return h("section", { class: "catalog-section", attrs: { "aria-labelledby": headingId } }, h("h3", { text: title, attrs: { id: headingId } }), intro2 ? h("div", { class: "section-intro" }, intro2) : null, body);
   }
   function registeredBy(release) {
     if (release.createdByMachineId) {
@@ -2819,7 +2969,7 @@
     const list2 = h("ol", { class: "timeline" });
     const footer = h("div", { class: "list-footer" });
     mount(host, list2, footer);
-    const render2 = (items) => {
+    const render3 = (items) => {
       for (const event of items) list2.append(timelineItem(event));
     };
     const renderFooter = (cursor) => {
@@ -2830,7 +2980,7 @@
         button.disabled = true;
         try {
           const next = await more(cursor);
-          render2(next.items);
+          render3(next.items);
           renderFooter(next.nextAfter);
         } catch {
           button.disabled = false;
@@ -2843,7 +2993,7 @@
       list2.append(h("li", { class: "muted-text", text: "No events." }));
       return;
     }
-    render2(events);
+    render3(events);
     renderFooter(nextAfter);
   }
   function timelineItem(event) {
@@ -3149,11 +3299,11 @@
         h("div", { class: "form-actions" }, confirm, cancel)
       );
       const backdrop = h("div", { class: "dialog-backdrop" }, panel);
-      const close = (answer) => {
+      const close = (answer2) => {
         document.removeEventListener("keydown", onKey, true);
         backdrop.remove();
         opener?.focus();
-        resolve(answer);
+        resolve(answer2);
       };
       const focusable2 = () => [...panel.querySelectorAll("button, input")].filter((element2) => !element2.disabled);
       const onKey = (event) => {
@@ -3343,13 +3493,13 @@
         if (disposed) return;
         const connections = binding.executionConnectionId ? await bestEffort(() => listProviderConnections(controller.signal)) : null;
         if (disposed) return;
-        render2(binding, connections?.find((connection) => connection.id === binding.executionConnectionId)?.name);
+        render3(binding, connections?.find((connection) => connection.id === binding.executionConnectionId)?.name);
       } catch (error) {
         if (disposed || isAbort(error)) return;
         mount(root, back, errorBlock(error, () => void load()));
       }
     }
-    function render2(binding, connectionName) {
+    function render3(binding, connectionName) {
       const { directory } = context;
       const historyHost = h("div", { class: "section-host" });
       const deploymentsHost = h("div", { class: "section-host" });
@@ -3881,13 +4031,13 @@
       try {
         const connections = await bestEffort(() => listProviderConnections(controller.signal));
         if (disposed) return;
-        render2(connections);
+        render3(connections);
       } catch (error) {
         if (disposed || isAbort(error)) return;
         mount(root, back, errorBlock(error, () => void load()));
       }
     }
-    function render2(connections) {
+    function render3(connections) {
       const { directory } = context;
       const services = directory.serviceList();
       if (services.length === 0) {
@@ -3957,13 +4107,13 @@
       try {
         const [binding, connections] = await Promise.all([getDestinationBinding(bindingId, controller.signal), bestEffort(() => listProviderConnections(controller.signal))]);
         if (disposed) return;
-        render2(binding, connections);
+        render3(binding, connections);
       } catch (error) {
         if (disposed || isAbort(error)) return;
         mount(root, back, errorBlock(error, () => void load()));
       }
     }
-    function render2(binding, connections) {
+    function render3(binding, connections) {
       const { directory } = context;
       const settings = destinationSettingsFields({ existing: binding, connections, enabledHint: binding.enabled ? "Untick to disable. You can also use Disable on the destination page." : "This destination is disabled. Tick Enabled and save to make it acceptable for new work again." });
       const editable = destinationTypeSpec(binding.destinationType) !== void 0;
@@ -4060,7 +4210,7 @@
     tableWrap.hidden = true;
     const wrap = h("div", { class: "destination-pages" }, tableWrap, footer, h("p", { class: "field-hint", text: "\u201CEnabled\u201D means the registration is acceptable for new work. It does not mean the destination was checked." }));
     let shown = 0;
-    const row = (binding) => h(
+    const row2 = (binding) => h(
       "tr",
       { class: "destination-row", attrs: { "data-binding-id": binding.id } },
       h("th", { attrs: { scope: "row" } }, h("a", { class: "row-link", attrs: { href: destinationHash(binding.id), "aria-label": `Open destination for ${directory.serviceName(binding.serviceId)} in ${directory.environmentName(binding.environmentId)}` }, text: directory.serviceName(binding.serviceId) })),
@@ -4079,7 +4229,7 @@
           footer.replaceChildren(emptyBlock(Object.keys(filters).length > 0 ? "No destination matches these filters" : "No destinations are registered", Object.keys(filters).length > 0 ? "Change or clear a filter." : "Until one is registered, deployment reports for a service and environment cannot be compared with a registered destination."));
           return;
         }
-        for (const binding of page.items) tbody.append(row(binding));
+        for (const binding of page.items) tbody.append(row2(binding));
         shown += page.items.length;
         tableWrap.hidden = false;
         footer.replaceChildren(h("span", { class: "muted-text", text: `${shown} destination${shown === 1 ? "" : "s"} shown${page.nextAfter ? "" : ". That is all of them."}`, attrs: { role: "status" } }));
@@ -4487,13 +4637,13 @@
           mount(root, back, emptyBlock("Machine identity not found", "It does not exist in this organization."));
           return;
         }
-        render2(identity);
+        render3(identity);
       } catch (error) {
         if (disposed || isAbort(error)) return;
         mount(root, back, errorBlock(error, () => void load()));
       }
     }
-    function render2(identity) {
+    function render3(identity) {
       const admin = context.role === "admin";
       const active = identity.status === "active";
       const grantsHost = h("div", { class: "section-host" });
@@ -5245,15 +5395,15 @@
     const usable2 = loaded.identities.filter((entry) => entry.identity.status === "active");
     if (usable2.length > 0) {
       const reporterIds = new Set(progress.reporters.map((entry) => entry.identity.id));
-      const select2 = selectField({
+      const select3 = selectField({
         name: "onboarding_identity",
         label: "Use an existing machine identity",
         options: [["", "Choose an identity"], ...usable2.map((entry) => [entry.identity.id, `${entry.identity.name} (${sourceLabel(entry.identity)})${reporterIds.has(entry.identity.id) ? ", already reports here" : ""}`])],
         value: active?.identity.id ?? "",
         hint: "Reusing an identity avoids creating a second one. A pipeline boundary should have its own, so choose one only if it belongs to this service's pipeline."
       });
-      select2.control.addEventListener("change", () => sc.choose({ machineId: select2.control.value || null }));
-      host.append(select2.root);
+      select3.control.addEventListener("change", () => sc.choose({ machineId: select3.control.value || null }));
+      host.append(select3.root);
     }
     if (active && active.identity.status === "active" && active.identity.source === null) {
       host.append(sourceForm2(sc, active.identity));
@@ -5330,11 +5480,11 @@
     const identity = progress.activeIdentity;
     if (!identity) return h("p", { class: "muted-text", text: "Choose an identity first." });
     const { directory } = sc.context;
-    const environmentName = directory.environmentName(sc.environmentId);
+    const environmentName2 = directory.environmentName(sc.environmentId);
     const lines = h(
       "ul",
       { class: "plain-list" },
-      h("li", null, progress.reportGrant ? "Done: " : "Needed: ", h("strong", { text: "report deployments" }), ` for ${loaded.service.name} in ${environmentName}.`),
+      h("li", null, progress.reportGrant ? "Done: " : "Needed: ", h("strong", { text: "report deployments" }), ` for ${loaded.service.name} in ${environmentName2}.`),
       h("li", null, progress.releaseGrant ? "Done: " : "Optional: ", h("strong", { text: "register releases" }), ` for ${loaded.service.name}. The reporting examples register a release before the deployment report.`)
     );
     if (progress.reportGrant && (progress.releaseGrant || false)) return h("div", null, lines, h("p", { class: "field-hint", text: "Grants are exact. They do not cover other services or environments." }));
@@ -5709,6 +5859,18 @@
   }
 
   // src/ui/dashboard.ts
+  function metricCard(options) {
+    const body = [
+      h("p", { class: "metric-label", text: options.label }),
+      h("p", { class: "metric-value", text: String(options.value) }),
+      options.detail ? h("p", { class: "metric-detail", text: options.detail }) : null
+    ];
+    const tone = options.tone ?? "neutral";
+    return h("article", { class: `metric-card metric-${tone}` }, options.href ? h("a", { class: "metric-link", attrs: { href: options.href } }, ...body) : h("div", { class: "metric-body" }, ...body));
+  }
+  function metricGrid(label, ...cards) {
+    return h("div", { class: "metric-grid", attrs: { role: "group", "aria-label": label } }, ...cards);
+  }
   var SVG_NS = "http://www.w3.org/2000/svg";
   function svgElement(tag, attrs) {
     const element2 = document.createElementNS(SVG_NS, tag);
@@ -5727,9 +5889,9 @@
     }
     const legend = h("ul", { class: "status-legend" });
     for (const segment of segments) {
-      const share = total === 0 ? 0 : Math.round(segment.count / total * 100);
+      const share2 = total === 0 ? 0 : Math.round(segment.count / total * 100);
       legend.append(
-        h("li", null, h("span", { class: `swatch swatch-${segment.tone}`, attrs: { "aria-hidden": "true" } }), h("span", { class: "status-label", text: segment.label }), h("span", { class: "status-count", text: String(segment.count) }), h("span", { class: "muted-text", text: total === 0 ? "" : ` ${share}%` }))
+        h("li", null, h("span", { class: `swatch swatch-${segment.tone}`, attrs: { "aria-hidden": "true" } }), h("span", { class: "status-label", text: segment.label }), h("span", { class: "status-count", text: String(segment.count) }), h("span", { class: "muted-text", text: total === 0 ? "" : ` ${share2}%` }))
       );
     }
     return chartFrame({ title: options.title, summary: options.scope, chart: total === 0 ? null : bar, legend });
@@ -5762,96 +5924,224 @@
       body
     );
   }
-  function loadPanel(host, loader) {
-    let controller = new AbortController();
+
+  // src/ui/operational.ts
+  var rangeLabels = { "24h": "Last 24 hours", "7d": "Last 7 days", "30d": "Last 30 days" };
+  function parseRange(value) {
+    return summaryRanges.includes(value ?? "") ? value : "7d";
+  }
+  var outcomeTones = { succeeded: "ok", failed: "danger", disputed: "danger", rolled_back: "warn", refused: "warn", in_progress: "info", no_change: "neutral", cancelled: "neutral" };
+  var outcomeTone = (state) => outcomeTones[state] ?? "neutral";
+  function outcomeSegments(c) {
+    const rows = [["failed", c.failed], ["disputed", c.disputed], ["rolled_back", c.rolledBack], ["refused", c.refused], ["in_progress", c.inProgress], ["succeeded", c.succeeded], ["no_change", c.noChange], ["cancelled", c.cancelled]];
+    return rows.map(([key, count2]) => ({ key, label: stateLabel(key), count: count2, tone: outcomeTone(key) }));
+  }
+  var correlationLabels = {
+    matched: "Matches a registered release",
+    artifacts_only: "Artifacts match a registered release",
+    reference_only: "Release ID only, not compared",
+    ambiguous: "Several registered releases match",
+    unmatched: "No registered release matches"
+  };
+  function correlationSegments(c) {
+    const rows = [["matched", c.matched, "ok"], ["artifacts_only", c.artifactsOnly, "ok"], ["reference_only", c.referenceOnly, "info"], ["ambiguous", c.ambiguous, "warn"], ["unmatched", c.unmatched, "warn"]];
+    return rows.map(([key, count2, tone]) => ({ key, label: correlationLabels[key] ?? key, count: count2, tone }));
+  }
+  function share(part, total) {
+    if (total <= 0) return "\u2014";
+    return `${Math.floor(part / total * 100)}%`;
+  }
+  function windowText(window2) {
+    return `${formatUtcMinute(window2.since)} to ${formatUtcMinute(window2.asOf)}, counted by when Launchpad received each report`;
+  }
+  function rangeTabs(current, hrefFor) {
+    const nav = h("nav", { class: "range-tabs", attrs: { "aria-label": "Time range" } });
+    for (const range of summaryRanges) {
+      nav.append(h("a", { class: `range-tab${range === current ? " is-current" : ""}`, attrs: { href: hrefFor(range), ...range === current ? { "aria-current": "true" } : {} }, text: rangeLabels[range] }));
+    }
+    return nav;
+  }
+  function dailyChart(byDay, options) {
+    const total = byDay.reduce((sum, d) => sum + d.count, 0);
+    const max = Math.max(1, ...byDay.map((d) => d.count));
+    const peak = byDay.reduce((best, d) => d.count > (best?.count ?? 0) ? d : best, null);
+    const slot = 100 / Math.max(1, byDay.length);
+    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    for (const [name, value] of Object.entries({ class: "daily-bars", viewBox: "0 0 100 40", preserveAspectRatio: "none", "aria-hidden": "true", focusable: "false" })) svg.setAttribute(name, value);
+    svg.append(rect({ class: "daily-baseline", x: "0", y: "39.6", width: "100", height: "0.4" }));
+    byDay.forEach((d, i) => {
+      if (d.count === 0) return;
+      const height = Math.max(1, d.count / max * 38);
+      svg.append(rect({ class: "daily-bar", x: String(i * slot + slot * 0.12), y: String(39.4 - height), width: String(slot * 0.76), height: String(height) }));
+    });
+    const rows = byDay.map((d) => h("tr", null, h("th", { attrs: { scope: "row" } }, h("time", { attrs: { datetime: d.day }, text: d.day })), h("td", { class: "num", text: String(d.count) })));
+    const table2 = h(
+      "details",
+      { class: "chart-table" },
+      h("summary", { text: "Show the daily counts as a table" }),
+      h("table", { class: "data-table" }, h("caption", { class: "visually-hidden", text: "Reports first received per UTC day" }), h("thead", null, h("tr", null, h("th", { text: "Day (UTC)", attrs: { scope: "col" } }), h("th", { text: "Reports", attrs: { scope: "col" } }))), h("tbody", null, ...rows))
+    );
+    const first = byDay[0];
+    const last = byDay[byDay.length - 1];
+    const legend = h(
+      "div",
+      null,
+      h("p", { class: "chart-axis muted-text" }, h("span", { text: first?.day ?? "" }), h("span", { text: total === 0 ? "No reports in this window" : `Busiest day: ${peak?.day} (${peak?.count})` }), h("span", { text: last?.day ?? "" })),
+      table2
+    );
+    return chartFrame({ title: options.title, summary: options.summary, chart: total === 0 ? null : svg, legend });
+  }
+  function rect(attrs) {
+    const el = document.createElementNS("http://www.w3.org/2000/svg", "rect");
+    for (const [name, value] of Object.entries(attrs)) el.setAttribute(name, value);
+    return el;
+  }
+  function barList(items, options) {
+    const total = items.reduce((sum, i) => sum + i.count, 0) + (options.other ?? 0);
+    const list2 = h("ul", { class: "bar-list", attrs: { "aria-label": options.label } });
+    const row2 = (label, count2, extra) => h(
+      "li",
+      null,
+      h("span", { class: "bar-label" }, label),
+      h("span", { class: "bar-count", text: String(count2) }),
+      barTrack(total === 0 ? 0 : count2 / total * 100, extra)
+    );
+    for (const item of items) list2.append(row2(item.href ? h("a", { attrs: { href: item.href }, text: item.key }) : item.key, item.count));
+    if (options.other) list2.append(row2(h("span", { class: "muted-text", text: "All other systems" }), options.other, "bar-other"));
+    return list2;
+  }
+  function barTrack(percent, extra) {
+    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    for (const [name, value] of Object.entries({ class: "bar-track", viewBox: "0 0 100 4", preserveAspectRatio: "none", "aria-hidden": "true", focusable: "false" })) svg.setAttribute(name, value);
+    svg.append(rect({ class: `bar-fill${extra ? ` ${extra}` : ""}`, x: "0", y: "0", width: String(percent), height: "4" }));
+    return svg;
+  }
+  function summaryProblem(error, noun) {
+    if (error instanceof ApiError && error.status === 503) {
+      return { kind: "unavailable", title: `${noun} are not available on this installation`, detail: "The server reports that operational summaries are not implemented by its storage. Deployment reports and the service pages still work." };
+    }
+    if (error instanceof ApiError && error.status === 403) {
+      return { kind: "forbidden", title: `${noun} are not available to this account`, detail: "Launchpad did not find an active organization membership for this sign-in. Ask an organization administrator." };
+    }
+    return describeError(error);
+  }
+
+  // src/pages/overview/index.ts
+  var overviewHash = (range) => buildHash(["overview"], range === "7d" ? void 0 : { range });
+  function renderOverview(root, context, route) {
+    const range = parseRange(route.query.get("range"));
+    const controller = new AbortController();
     let disposed = false;
-    const run = async () => {
-      controller.abort();
-      controller = new AbortController();
-      host.setAttribute("aria-busy", "true");
-      mount(host, loadingBlock(loader.loadingLabel));
+    if (route.query.has("range") && range === "7d") replaceHash(overviewHash(range));
+    const body = h("div", { class: "overview-body" });
+    mount(root, h("div", { class: "overview-toolbar" }, rangeTabs(range, overviewHash)), body);
+    async function load() {
+      body.setAttribute("aria-busy", "true");
+      mount(body, loadingBlock("Loading the operational summary\u2026"));
       try {
-        const data = await loader.load(controller.signal);
+        const summary = await getDashboardSummary(range, controller.signal);
         if (disposed) return;
-        mount(host, loader.isEmpty(data) ? emptyBlock(loader.empty.title, loader.empty.detail) : loader.render(data));
+        mount(body, ...render(summary, range, context));
       } catch (error) {
         if (disposed || error instanceof DOMException && error.name === "AbortError") return;
-        mount(host, errorBlock(error, () => void run()));
+        mount(body, describedErrorBlock(summaryProblem(error, "Operational summaries"), () => void load()));
       } finally {
-        if (!disposed) host.removeAttribute("aria-busy");
+        if (!disposed) body.removeAttribute("aria-busy");
       }
-    };
-    void run();
+    }
+    void load();
     return () => {
       disposed = true;
       controller.abort();
     };
   }
-
-  // src/pages/overview/recent.ts
-  var RECENT_WINDOW = 25;
-  var SHOWN = 6;
-  var tones = { succeeded: "ok", failed: "danger", disputed: "danger", rolled_back: "warn", refused: "warn", in_progress: "info", no_change: "neutral", cancelled: "neutral" };
-  function summarize(runs) {
-    const counts = /* @__PURE__ */ new Map();
-    for (const run of runs) counts.set(run.derived.state, (counts.get(run.derived.state) ?? 0) + 1);
-    const order = ["failed", "disputed", "rolled_back", "refused", "in_progress", "succeeded", "no_change", "cancelled"];
-    const rank2 = (state) => order.includes(state) ? order.indexOf(state) : order.length;
-    return [...counts].sort(([a], [b]) => rank2(a) - rank2(b) || a.localeCompare(b)).map(([state, count]) => ({ key: state, label: stateLabel(state), count, tone: tones[state] ?? "neutral" }));
+  function deploymentsLink(window2, filters = {}) {
+    return buildHash(["deployments"], { ...filters, since: window2.since });
   }
-  function renderRecentReports(root, context) {
-    const listHost = h("div");
-    const summaryHost = h("div");
-    mount(
-      root,
+  function render(summary, range, context) {
+    const { observations: o, releaseCorrelation: c, window: window2 } = summary;
+    if (summary.visibleServices === 0) {
+      return [
+        emptyBlock(
+          context.role === "admin" ? "No services are registered yet" : "No services are visible to you",
+          context.role === "admin" ? h("span", null, "Register a service under ", h("a", { attrs: { href: buildHash(["services"]) }, text: "Services" }), ", then connect a pipeline with ", h("a", { attrs: { href: buildHash(["onboarding"]) }, text: "Onboarding" }), ". Nothing is counted until a service exists.") : "Overview shows the services that belong to your teams. Ask a team owner or an organization administrator if you expect to see one."
+        )
+      ];
+    }
+    const scope = h("p", { class: "overview-window muted-text" }, evidenceChip("reported"), ` ${rangeLabels[range]}: ${windowText(window2)}. Counts are deployment reports your CI/CD systems sent, not uptime and not independently verified.`);
+    const catalog3 = metricGrid(
+      "Your services",
+      metricCard({ label: "Services", value: summary.visibleServices, detail: "visible to you", href: buildHash(["services"]) }),
+      metricCard({ label: "Environments", value: summary.associatedEnvironments, detail: "associated with them" }),
+      metricCard({ label: "Registered destinations", value: summary.registeredDestinations, detail: "including disabled" }),
+      metricCard({ label: "Never reported", value: summary.neverReportedServices, detail: summary.neverReportedServices === 0 ? "every service has reported" : "services with no report, ever", tone: summary.neverReportedServices > 0 ? "warn" : "ok", href: buildHash(["services"], { reporting: "never" }) })
+    );
+    const activity = metricGrid(
+      `Deployment reports, ${rangeLabels[range].toLowerCase()}`,
+      metricCard({ label: "Reports received", value: o.total, detail: rangeLabels[range].toLowerCase(), href: deploymentsLink(window2) }),
+      metricCard({ label: "Reported succeeded", value: o.succeeded, detail: o.total === 0 ? "no reports" : `${share(o.succeeded, o.total)} of reports; a claim, not verified`, tone: o.succeeded > 0 ? "ok" : "neutral", href: o.succeeded > 0 ? deploymentsLink(window2, { state: "succeeded" }) : void 0 }),
+      metricCard({ label: "Reported failed", value: o.failed, detail: o.total === 0 ? "no reports" : `${share(o.failed, o.total)} of reports`, tone: o.failed > 0 ? "danger" : "neutral", href: o.failed > 0 ? deploymentsLink(window2, { state: "failed" }) : void 0 }),
+      metricCard({ label: "In progress", value: o.inProgress, detail: o.stale > 0 ? `${o.stale} stale (no finish in 24 h)` : "none stale", tone: o.stale > 0 ? "warn" : "info", href: o.inProgress > 0 ? deploymentsLink(window2, { state: "in_progress" }) : void 0 })
+    );
+    const attention = attentionList(summary);
+    const recent = recentList(summary.recentActivity, context.directory);
+    const outcomes = statusSummary(outcomeSegments(o), {
+      title: "Reported outcomes",
+      scope: `${o.total} report${o.total === 1 ? "" : "s"}. Stale runs (${o.stale}) are counted within In progress, not separately. Outcomes are claims.`
+    });
+    const correlation2 = statusSummary(correlationSegments(c), {
+      title: "Release correlation",
+      scope: `${c.matched} matched, ${c.notMatched} not matched, as stored when each report arrived. Correlation compares a report with registered releases; it does not verify the destination.`
+    });
+    const daily = dailyChart(summary.byDay, { title: "Reports received per day", summary: `Counted by UTC day of first receipt, ${summary.byDay.length} days. A later event can change the outcome of an earlier day's run.` });
+    const bySystem = barList(summary.bySourceSystem.map((s) => ({ ...s, href: deploymentsLink(window2, { source_system: s.key }) })), { label: "Reports by reporting system", other: summary.otherSourceSystemCount });
+    const byType = barList(summary.byDestinationType, { label: "Reports by destination type" });
+    return [
+      scope,
+      catalog3,
+      activity,
+      h("div", { class: "dash-grid dash-spaced" }, dashPanel("Needs attention", attention), dashPanel("Recent deployment reports", recent, { href: buildHash(["deployments"]), label: "All deployments" })),
+      h("div", { class: "dash-grid" }, dashPanel("Outcomes", o.total === 0 ? emptyBlock("No reports in this window", "Reports appear here once a pipeline sends one.") : outcomes), dashPanel("Release correlation", o.total === 0 ? emptyBlock("No reports in this window", "Nothing to correlate yet.") : correlation2)),
+      h("div", { class: "dash-grid dash-single" }, dashPanel("Activity by day", daily)),
       h(
         "div",
         { class: "dash-grid" },
-        dashPanel("Recent deployments", listHost, { href: buildHash(["deployments"]), label: "All deployments" }),
-        dashPanel("Latest reports by outcome", summaryHost)
+        dashPanel("Reporting systems", o.total === 0 ? emptyBlock("No reports in this window", "") : h("div", null, bySystem, h("p", { class: "field-hint", text: "The system each pipeline reported itself as. Launchpad lists up to 20 and groups the rest." }))),
+        dashPanel("Destination types", o.total === 0 ? emptyBlock("No reports in this window", "") : h("div", null, byType, h("p", { class: "field-hint", text: "The destination type each report named. It is reported, not inspected." })))
       )
+    ];
+  }
+  function attentionList(summary) {
+    const { observations: o, releaseCorrelation: c, window: window2 } = summary;
+    const rows = [
+      { key: "failed", label: "Reported failed", count: o.failed, href: deploymentsLink(window2, { state: "failed" }) },
+      { key: "disputed", label: "Disputed: reports disagree", count: o.disputed, href: deploymentsLink(window2, { state: "disputed" }) },
+      { key: "rolled_back", label: "Reported rolled back", count: o.rolledBack, href: deploymentsLink(window2, { state: "rolled_back" }) },
+      { key: "refused", label: "Reported refused", count: o.refused, href: deploymentsLink(window2, { state: "refused" }) },
+      { key: "stale", label: "Stale: in progress for 24 h or more", count: o.stale, href: deploymentsLink(window2, { state: "in_progress", stale: "true" }), note: "Outcome unknown, not a failure." },
+      { key: "unmatched", label: "Unmatched: no registered release", count: c.unmatched, href: deploymentsLink(window2), note: "The Deployments list cannot filter on this yet; open the reports to see which." },
+      { key: "never", label: "Services that have never reported", count: summary.neverReportedServices, href: buildHash(["services"], { reporting: "never" }) }
+    ].filter((r) => r.count > 0);
+    if (rows.length === 0) return emptyBlock("Nothing needs attention", "No failed, disputed, rolled back, refused, stale or unmatched reports in this window, and every service has reported at least once.");
+    const list2 = h("ul", { class: "attention-list", attrs: { "aria-label": "Reports and services needing attention" } });
+    for (const r of rows) {
+      list2.append(h("li", null, h("a", { class: "attention-link", attrs: { href: r.href ?? "#" } }, h("span", { class: "attention-count", text: String(r.count) }), h("span", { class: "attention-text" }, h("span", { text: r.label }), r.note ? h("span", { class: "muted-text", text: ` ${r.note}` }) : null))));
+    }
+    return list2;
+  }
+  function recentList(runs, directory) {
+    if (runs.length === 0) return emptyBlock("No reports in this window", "The newest reports appear here, newest first.");
+    return activityList(
+      runs.map((run) => ({
+        id: run.id,
+        href: buildHash(["deployments", run.id]),
+        title: `${directory.serviceName(run.serviceId)} \u2192 ${directory.environmentName(run.environmentId)}`,
+        detail: h("span", null, evidenceChip("reported"), ` ${run.sourceSystem} \xB7 ${run.destinationType} `, correlationChip(run.releaseMatch, matchLabel(run.releaseMatch))),
+        badge: statePill(run.state, run.stale),
+        time: time(run.firstReceivedAt, { compact: true })
+      })),
+      { label: "Most recent deployment reports" }
     );
-    const controller = new AbortController();
-    let shared = null;
-    const recentWindow = () => {
-      shared ??= listObservations({}, null, controller.signal, RECENT_WINDOW).catch((error) => {
-        shared = null;
-        throw error;
-      });
-      return shared;
-    };
-    const stopList = loadPanel(listHost, {
-      loadingLabel: "Loading recent deployments\u2026",
-      load: recentWindow,
-      isEmpty: (data) => data.items.length === 0,
-      empty: { title: "No deployments have been reported yet", detail: h("span", null, "Connect a pipeline with ", h("a", { attrs: { href: buildHash(["onboarding"]) }, text: "Onboarding" }), ".") },
-      render: (data) => activityList(
-        data.items.slice(0, SHOWN).map((run) => ({
-          id: run.id,
-          href: buildHash(["deployments", run.id]),
-          title: `${context.directory.serviceName(run.derived.serviceId)} \u2192 ${context.directory.environmentName(run.derived.environmentId)}`,
-          detail: h("span", null, evidenceChip("reported"), ` ${run.identity.source.system}`),
-          badge: statePill(run.derived.state, run.derived.stale),
-          time: time(run.derived.firstReceivedAt, { compact: true })
-        })),
-        { label: "Most recent deployment reports" }
-      )
-    });
-    const stopSummary = loadPanel(summaryHost, {
-      loadingLabel: "Loading outcomes\u2026",
-      load: recentWindow,
-      isEmpty: (data) => data.items.length === 0,
-      empty: { title: "Nothing to summarize yet", detail: "Outcomes appear here once a pipeline has reported." },
-      render: (data) => statusSummary(summarize(data.items), {
-        title: "Outcomes as reported",
-        scope: `Based on the ${data.items.length} most recent report${data.items.length === 1 ? "" : "s"}${data.nextAfter ? "; older reports are not counted" : ""}. These are claims, not verified results.`
-      })
-    });
-    return () => {
-      controller.abort();
-      stopList();
-      stopSummary();
-    };
   }
 
   // src/pages/providers/form.ts
@@ -5863,7 +6153,7 @@
     h("strong", { text: "Saving checks the form of the values only." }),
     " Launchpad does not contact GitHub, read the credential, or test the connection."
   );
-  function render(root, context, signal, existing) {
+  function render2(root, context, signal, existing) {
     const back = h("a", { class: "back-link", attrs: { href: providersHash() }, text: "\u2190 All provider connections" });
     const name = textField2({ name: "name", label: "Name", required: true, maxlength: 120, value: existing?.name ?? "", hint: "A label for people, for example \u201CCorporate GitHub\u201D. Not unique.", check: (value) => checkRequired(value, "Name") });
     const appId = textField2({ name: "app_id", label: "GitHub App ID", required: true, monospace: true, value: existing?.configuration.app_id ?? "", hint: "The numeric App ID from the GitHub App's settings page.", check: checkGithubAppId });
@@ -5914,7 +6204,7 @@
   }
   function renderProviderCreate(root, context) {
     const controller = new AbortController();
-    render(root, context, controller.signal, null);
+    render2(root, context, controller.signal, null);
     return () => controller.abort();
   }
   function renderProviderEdit(root, context, connectionId) {
@@ -5926,7 +6216,7 @@
       try {
         const connection = await getProviderConnection(connectionId, controller.signal);
         if (disposed) return;
-        render(root, context, controller.signal, connection);
+        render2(root, context, controller.signal, connection);
       } catch (error) {
         if (disposed || isAbort(error)) return;
         mount(root, back, errorBlock(error, () => void load()));
@@ -6082,13 +6372,13 @@
       try {
         const [teams, projects] = await Promise.all([listTeams(controller.signal), listProjects(controller.signal)]);
         if (disposed) return;
-        render2(teams, projects);
+        render3(teams, projects);
       } catch (error) {
         if (disposed || isAbort(error)) return;
         mount(root, back, errorBlock(error, () => void load()));
       }
     }
-    function render2(teams, projects) {
+    function render3(teams, projects) {
       const { directory } = context;
       if (teams.length === 0) {
         mount(root, back, h("h2", { class: "form-heading", text: "Register a service" }), emptyBlock("No teams exist yet", h("span", null, "A service belongs to a team. Create one in ", h("a", { attrs: { href: "#/organization" }, text: "Organization & access" }), " first.")));
@@ -6133,6 +6423,186 @@
       disposed = true;
       controller.abort();
     };
+  }
+
+  // src/pages/services/catalog-model.ts
+  var defaultView = { q: "", team: "", project: "", environment: "", reporting: "all", sort: "name", dir: "asc" };
+  var sortKeys = ["name", "team", "received", "failed"];
+  function viewFromQuery(query) {
+    const sort = query.get("sort");
+    const reporting = query.get("reporting");
+    const dir = query.get("dir");
+    return {
+      q: query.get("q")?.trim() ?? "",
+      team: query.get("team") ?? "",
+      project: query.get("project") ?? "",
+      environment: query.get("environment") ?? "",
+      reporting: reporting === "never" || reporting === "reported" ? reporting : "all",
+      sort: sort && sortKeys.includes(sort) ? sort : "name",
+      dir: dir === "desc" || dir === "asc" ? dir : sort === "received" || sort === "failed" ? "desc" : "asc"
+    };
+  }
+  function queryFromView(view) {
+    return {
+      q: view.q || void 0,
+      team: view.team || void 0,
+      project: view.project || void 0,
+      environment: view.environment || void 0,
+      reporting: view.reporting === "all" ? void 0 : view.reporting,
+      sort: view.sort === "name" ? void 0 : view.sort,
+      dir: view.dir === defaultView.dir && view.sort === "name" ? void 0 : view.dir
+    };
+  }
+  function isFiltered(view) {
+    return Boolean(view.q || view.team || view.project || view.environment || view.reporting !== "all");
+  }
+  function matches2(item, view, directory) {
+    const { service } = item;
+    if (view.team && service.owningTeamId !== view.team) return false;
+    if (view.project === "none" ? service.projectId !== null : view.project && service.projectId !== view.project) return false;
+    if (view.environment && !item.environments.some((e) => e.id === view.environment)) return false;
+    if (view.reporting === "never" && !item.neverReported) return false;
+    if (view.reporting === "reported" && item.neverReported) return false;
+    if (view.q) {
+      const haystack = `${service.name} ${service.slug} ${directory.teamName(service.owningTeamId)}`.toLowerCase();
+      if (!haystack.includes(view.q.toLowerCase())) return false;
+    }
+    return true;
+  }
+  function latestReported(item) {
+    let best = null;
+    for (const env of item.environments) {
+      const run = env.latestReportedDeployment;
+      if (run && (!best || run.firstReceivedAt > best.firstReceivedAt || run.firstReceivedAt === best.firstReceivedAt && run.id > best.id)) best = run;
+    }
+    return best;
+  }
+  function sortItems(items, view, directory) {
+    const sign = view.dir === "asc" ? 1 : -1;
+    const byName = (a, b) => a.service.name.localeCompare(b.service.name) || a.service.id.localeCompare(b.service.id);
+    return [...items].sort((a, b) => {
+      switch (view.sort) {
+        case "team":
+          return sign * directory.teamName(a.service.owningTeamId).localeCompare(directory.teamName(b.service.owningTeamId)) || byName(a, b);
+        case "received": {
+          if (a.lastReceivedAt === null || b.lastReceivedAt === null) return a.lastReceivedAt === b.lastReceivedAt ? byName(a, b) : a.lastReceivedAt === null ? 1 : -1;
+          return sign * a.lastReceivedAt.localeCompare(b.lastReceivedAt) || byName(a, b);
+        }
+        case "failed":
+          return sign * (a.observations.failed - b.observations.failed) || byName(a, b);
+        default:
+          return sign * byName(a, b);
+      }
+    });
+  }
+  function filterOptions(items, directory) {
+    const teams = /* @__PURE__ */ new Map();
+    const projects = /* @__PURE__ */ new Map();
+    const environments = /* @__PURE__ */ new Map();
+    let withoutProject = false;
+    for (const item of items) {
+      teams.set(item.service.owningTeamId, directory.teamName(item.service.owningTeamId));
+      if (item.service.projectId) projects.set(item.service.projectId, directory.projectName(item.service.projectId));
+      else withoutProject = true;
+      for (const env of item.environments) environments.set(env.id, env.name);
+    }
+    const toOptions = (map) => [...map].map(([value, label]) => ({ value, label })).sort((a, b) => a.label.localeCompare(b.label));
+    const projectOptions = toOptions(projects);
+    if (withoutProject) projectOptions.push({ value: "none", label: "No project" });
+    return { teams: toOptions(teams), projects: projectOptions, environments: toOptions(environments) };
+  }
+
+  // src/pages/services/glance.ts
+  function serviceGlance(item, directory, role, range) {
+    const { service } = item;
+    const latest = latestReported(item);
+    const team = directory.hasTeamName(service.owningTeamId) ? directory.teamName(service.owningTeamId) : `${service.owningTeamId} (team names are shown for teams you belong to)`;
+    const project = service.projectId ? directory.hasProjectName(service.projectId) ? directory.projectName(service.projectId) : `${service.projectId} (project names are visible to administrators)` : "Not part of a project";
+    const destinations = item.environments.filter((e) => e.destination);
+    const o = item.observations;
+    const answers = h(
+      "div",
+      { class: "answer-grid" },
+      answer("Who owns it", h("span", null, h("strong", { text: team }), h("br"), h("span", { class: "muted-text", text: project }))),
+      answer(
+        "Where it is expected to deploy",
+        destinations.length === 0 ? h("span", { class: "muted-text", text: item.environments.length === 0 ? "No environment is attached." : "No destination is registered yet." }) : h("span", null, h("strong", { text: `${destinations.length} of ${item.environments.length} environment${item.environments.length === 1 ? "" : "s"}` }), h("br"), h("span", { class: "muted-text", text: destinations.map((e) => `${e.name}: ${e.destination?.type}${e.destination?.enabled ? "" : " (disabled)"}`).join(" \xB7 ") })),
+        evidenceChip("registered")
+      ),
+      answer(
+        "Latest registered release",
+        item.latestRegisteredRelease ? h("span", null, h("a", { class: "row-link", attrs: { href: releaseHash(service.id, item.latestRegisteredRelease.id) }, text: item.latestRegisteredRelease.id }), h("br"), time(item.latestRegisteredRelease.createdAt, { relative: true }), item.latestRegisteredRelease.sourceCommit ? h("span", null, h("br"), identifier(item.latestRegisteredRelease.sourceCommit, "commit")) : null) : h("span", { class: "muted-text", text: "None registered" }),
+        evidenceChip("registered")
+      ),
+      answer(
+        "Latest reported deployment",
+        latest ? h("span", null, h("a", { class: "row-link", attrs: { href: buildHash(["deployments", latest.id]), "aria-label": "Open the latest reported deployment" } }, statePill(latest.state, latest.stale)), h("br"), h("span", { class: "muted-text" }, `${environmentName(item, latest.environmentId)} \xB7 `, time(latest.firstReceivedAt, { relative: true }))) : h("span", { class: "muted-text", text: "Nothing reported yet" }),
+        evidenceChip("reported")
+      ),
+      answer(
+        "Has it ever reported",
+        item.neverReported ? h("span", null, h("strong", { text: "Never" }), h("br"), h("span", { class: "muted-text", text: role === "admin" ? "No report has been received. Onboarding connects a pipeline." : "No report has been received for this service." })) : h("span", null, h("strong", { text: "Yes" }), h("br"), h("span", { class: "muted-text" }, "Last report received ", time(item.lastReceivedAt, { relative: true }))),
+        evidenceChip("reported")
+      ),
+      answer(
+        `Reports, ${rangeLabels[range].toLowerCase()}`,
+        o.total === 0 ? h("span", { class: "muted-text", text: item.neverReported ? "\u2014" : "None in this window" }) : h("span", null, h("strong", { text: String(o.total) }), h("br"), h("span", { class: "muted-text", text: `${o.succeeded} reported succeeded \xB7 ${o.failed} failed \xB7 ${o.rolledBack} rolled back${o.disputed ? ` \xB7 ${o.disputed} disputed` : ""}${o.inProgress ? ` \xB7 ${o.inProgress} in progress${o.stale ? ` (${o.stale} stale)` : ""}` : ""}` })),
+        evidenceChip("reported")
+      )
+    );
+    return h("div", null, answers);
+  }
+  function environmentName(item, id) {
+    return item.environments.find((e) => e.id === id)?.name ?? id;
+  }
+  function answer(question, body, chip) {
+    return h("div", { class: "env-card" }, h("p", { class: "metric-label" }, question, chip ? h("span", null, " ", chip) : null), h("div", { class: "answer-body" }, body));
+  }
+  function environmentCards(item, role) {
+    if (item.environments.length === 0) return h("p", { class: "muted-text", text: "No environment is attached to this service." });
+    const grid = h("div", { class: "env-cards" });
+    for (const env of item.environments) grid.append(environmentCard(item, env, role));
+    return grid;
+  }
+  function environmentCard(item, env, role) {
+    const run = env.latestReportedDeployment;
+    const destination = env.destination ? h("span", null, h("strong", { text: env.destination.type }), h("span", { class: "muted-text", text: ` \xB7 revision ${env.destination.revision} \xB7 ${env.destination.enabled ? "enabled" : "disabled"}` })) : h("span", { class: "muted-text", text: "No destination is registered for this environment." });
+    const links = h(
+      "div",
+      { class: "env-card-links" },
+      h("a", { attrs: { href: buildHash(["deployments"], { service_id: item.service.id, environment_id: env.id }) }, text: "All reports for this environment" }),
+      run ? h("a", { attrs: { href: buildHash(["deployments", run.id]) }, text: "Latest report" }) : null,
+      run?.releaseId ? h("a", { attrs: { href: releaseHash(item.service.id, run.releaseId) }, text: "Reported release" }) : null,
+      role === "admin" && env.destination ? h("a", { attrs: { href: buildHash(["destinations", env.destination.id]) }, text: "Destination settings" }) : null,
+      role === "admin" && !env.destination ? h("a", { attrs: { href: buildHash(["destinations", "new"], { service_id: item.service.id, environment_id: env.id }) }, text: "Register a destination" }) : null
+    );
+    return h(
+      "section",
+      { class: "env-card", attrs: { "aria-label": `Environment ${env.name}` } },
+      h("h4", { text: env.name }),
+      h(
+        "dl",
+        null,
+        h("div", null, h("dt", null, "Expected destination ", evidenceChip("registered")), h("dd", null, destination)),
+        h("div", null, h("dt", null, "Latest reported deployment ", evidenceChip("reported")), h("dd", null, run ? reportedBlock(run, env) : h("span", { class: "muted-text", text: "Nothing has been reported for this environment." })))
+      ),
+      links
+    );
+  }
+  function reportedBlock(run, env) {
+    const current = env.destination;
+    const against = run.bindingId ? current && current.id === run.bindingId && current.revision !== run.bindingRevision ? `Reported against destination revision ${run.bindingRevision}; the registered destination is now revision ${current.revision}.` : `${bindingMatchLabel(run.bindingMatch)}${run.bindingRevision ? ` (revision ${run.bindingRevision})` : ""}.` : bindingMatchLabel(run.bindingMatch) + ".";
+    return h(
+      "div",
+      { class: "summary-cell" },
+      h("span", null, statePill(run.state, run.stale), " ", time(run.firstReceivedAt, { relative: true })),
+      h("span", { class: "muted-text", text: `${run.sourceSystem} reported ${run.destinationType}` }),
+      h("span", null, correlationChip(run.releaseMatch, matchLabel(run.releaseMatch))),
+      h("span", { class: "muted-text", text: against })
+    );
+  }
+  function glanceFootnote() {
+    return h("p", { class: "field-hint", text: "Registered means Launchpad was told it exists. Reported means a CI/CD system said it deployed. Neither is checked against the running system, and the latest of either is not necessarily what is running now." });
   }
 
   // src/pages/destinations/service-section.ts
@@ -6198,7 +6668,7 @@
       try {
         const service = await getService(serviceId, controller.signal);
         if (disposed) return;
-        render2(service);
+        render3(service);
       } catch (error) {
         if (disposed || isAbort(error)) return;
         if (error instanceof ApiError && error.status === 404) {
@@ -6208,26 +6678,30 @@
         mount(root, back, errorBlock(error, () => void load()));
       }
     }
-    function render2(service, view = {}) {
+    function render3(service, view = {}) {
       const { directory, role } = context;
       const callbacks = {
         onApplied: async (updated, message) => {
           await context.refreshDirectory().catch(() => void 0);
           setFlash(message);
-          render2(updated);
+          render3(updated);
         },
         onConflict: (fresh, message, draft, form) => {
-          render2(fresh, { notice: message, draft, open: form });
+          render3(fresh, { notice: message, draft, open: form });
         }
       };
       const releasesHost = h("div", { class: "section-host" });
       const deploymentsHost = h("div", { class: "section-host" });
       const destinationsHost = h("div", { class: "section-host" });
+      const glanceHost = h("div", { class: "section-host" });
+      const environmentsHost = h("div", { class: "section-host" });
       mount(
         root,
         back,
         flashBanner(),
         h("div", { class: "detail-header" }, h("div", null, h("p", { class: "eyebrow", text: "Service" }), h("h2", { text: service.name })), role === "admin" ? h("div", { class: "detail-admin" }, h("a", { class: "button button-secondary", attrs: { href: buildHash(["onboarding", service.id]) }, text: "Onboard into observed mode" }), ...adminPanelButtons(service, context)) : null),
+        section("At a glance", "glance", null, glanceHost),
+        section("Environments", "environments", "Per environment: where deployments are expected to go, and what was last reported there.", environmentsHost),
         section("Details", "details", null, serviceFacts(service, context)),
         section("Manage this service", "manage", null, manageBlock(service, context, controller.signal, callbacks, view)),
         section(
@@ -6240,6 +6714,16 @@
         section("Registered destinations", "destinations", h("span", null, h("strong", { text: "Registered, not verified." }), " Where an administrator registered that this service's deployments to each environment are expected to go. Launchpad has not inspected the infrastructure it names."), destinationsHost),
         role === "admin" ? adminNote() : null
       );
+      let summary = null;
+      const loadSummary = () => {
+        summary ??= getServiceOperationalSummary(service.id, "7d", controller.signal).catch((error) => {
+          summary = null;
+          throw error;
+        });
+        return summary;
+      };
+      asyncSection(glanceHost, "Loading the service summary\u2026", loadSummary, (item) => item ? h("div", null, serviceGlance(item, directory, role, "7d"), glanceFootnote()) : emptyBlock("No summary is available", "The summary service did not return this service."), controller.signal);
+      asyncSection(environmentsHost, "Loading environments\u2026", loadSummary, (item) => item ? environmentCards(item, role) : null, controller.signal);
       releasesHost.append(releaseHistory(service.id, controller.signal));
       asyncSection(
         deploymentsHost,
@@ -6321,19 +6805,21 @@
   function renderServiceList(root, context, query) {
     const controller = new AbortController();
     let disposed = false;
+    const range = parseRange(query.get("range"));
+    let view = viewFromQuery(query);
     async function load() {
       mount(root, loadingBlock("Loading services\u2026"));
       try {
-        const services = await listServices(controller.signal);
+        const result = await listAllServiceSummaries(range, controller.signal);
         if (disposed) return;
-        if (services.length === 0) {
+        if (result.items.length === 0) {
           mount(root, registerAction(context), emptyServices(context));
           return;
         }
-        mount(root, intro2(), registerAction(context), searchAndTable(services, context, query.get("q")?.trim() ?? ""));
+        mount(root, registerAction(context), catalog2(result.items, result.complete, range, view, context, (next) => view = next));
       } catch (error) {
         if (disposed || isAbort(error)) return;
-        mount(root, errorBlock(error, () => void load()));
+        mount(root, describedErrorBlock(summaryProblem(error, "Service summaries"), () => void load()));
       }
     }
     void load();
@@ -6345,69 +6831,114 @@
   function registerAction(context) {
     return context.role === "admin" ? h("p", { class: "page-actions" }, h("a", { class: "button button-primary", attrs: { href: "#/services/new" }, text: "Register a service" }), h("a", { class: "button button-secondary", attrs: { href: "#/onboarding" }, text: "Onboard a service into observed mode" })) : null;
   }
-  function intro2() {
-    return h("p", { class: "page-intro", text: "Services registered in Launchpad. Each service's page shows its ownership, the releases registered for it, and the deployments your CI/CD systems have reported." });
-  }
   function emptyServices(context) {
     if (context.role === "admin") {
-      return emptyBlock("No services are registered yet", h("span", null, "Register a service in ", h("a", { attrs: { href: "#/catalog" }, text: "Catalog" }), ". Services appear here once they exist."));
+      return emptyBlock("No services are registered yet", h("span", null, "Register a service with the button above. Services appear here once they exist."));
     }
     return emptyBlock("No services are visible to you", "You can see services that belong to your teams. Ask a team owner or an organization administrator if you expect to see one.");
   }
-  function searchAndTable(services, context, initial) {
-    const { directory, role } = context;
-    const sorted = [...services].sort((a, b) => a.name.localeCompare(b.name));
-    const count = h("p", { class: "muted-text list-count", attrs: { role: "status", "aria-live": "polite" } });
-    const input = h("input", { attrs: { id: "services-page-search", type: "search", name: "q", autocomplete: "off", maxlength: "80", placeholder: "Name, slug or team" } });
-    input.value = initial;
+  function select2(id, label, options, value, allLabel, onChange) {
+    const control = h("select", { attrs: { id, name: id } }, h("option", { attrs: { value: "" }, text: allLabel }), ...options.map((o) => h("option", { attrs: { value: o.value }, text: o.label })));
+    control.value = options.some((o) => o.value === value) ? value : "";
+    control.addEventListener("change", () => onChange(control.value));
+    return h("div", { class: "field" }, h("label", { attrs: { for: id }, text: label }), control);
+  }
+  function catalog2(items, complete, range, initial, context, remember) {
+    const { directory } = context;
+    const options = filterOptions(items, directory);
+    let view = { ...initial };
+    const count2 = h("p", { class: "muted-text list-count", attrs: { role: "status", "aria-live": "polite" } });
     const tbody = h("tbody");
-    const rowFor2 = (service) => {
-      const teamKnown = directory.hasTeamName(service.owningTeamId);
-      const environmentCell = directory.environmentNamesAvailable ? service.environmentIds.map((id) => directory.environmentName(id)).join(", ") || "None" : `${service.environmentIds.length} environment${service.environmentIds.length === 1 ? "" : "s"}`;
-      return h(
-        "tr",
-        { class: "service-row", attrs: { "data-service-id": service.id } },
-        h("th", { attrs: { scope: "row" } }, h("a", { class: "row-link", attrs: { href: serviceHash(service.id) }, text: service.name }), h("div", { class: "muted-text", text: service.slug })),
-        h("td", null, h("span", { text: directory.teamName(service.owningTeamId), attrs: { title: teamKnown ? service.owningTeamId : "Team names are shown for teams you belong to; showing the ID" } })),
-        h("td", null, service.projectId ? h("span", { text: directory.projectName(service.projectId), attrs: { title: directory.hasProjectName(service.projectId) ? service.projectId : "Project names are visible to administrators; showing the ID" } }) : h("span", { class: "muted-text", text: "\u2014" })),
-        h("td", null, environmentCell)
-      );
-    };
-    const matches2 = (service, needle) => {
-      if (!needle) return true;
-      const haystack = `${service.name} ${service.slug} ${directory.teamName(service.owningTeamId)}`.toLowerCase();
-      return haystack.includes(needle.toLowerCase());
-    };
+    const headers = /* @__PURE__ */ new Map();
     const apply = () => {
-      const needle = input.value.trim();
-      const visible = sorted.filter((service) => matches2(service, needle));
-      tbody.replaceChildren(...visible.map(rowFor2));
-      if (visible.length === 0) {
-        tbody.append(h("tr", null, h("td", { attrs: { colspan: "4" } }, h("span", { class: "muted-text", text: "No services match this search." }))));
+      remember(view);
+      const shown = sortItems(items.filter((item) => matches2(item, view, directory)), view, directory);
+      tbody.replaceChildren(...shown.map((item) => row(item, context)));
+      if (shown.length === 0) tbody.append(h("tr", { class: "empty-row" }, h("td", { attrs: { colspan: "6" } }, h("span", { class: "muted-text", text: "No services match these filters." }))));
+      count2.textContent = isFiltered(view) ? `${shown.length} of ${items.length} service${items.length === 1 ? "" : "s"}${complete ? "" : " loaded"}` : `${items.length} service${items.length === 1 ? "" : "s"}${complete ? "" : " loaded"}`;
+      for (const [key, button] of headers) {
+        button.setAttribute("aria-pressed", String(view.sort === key));
+        button.dataset.dir = view.sort === key ? view.dir : "";
+        button.closest("th")?.setAttribute("aria-sort", view.sort === key ? view.dir === "asc" ? "ascending" : "descending" : "none");
       }
-      count.textContent = needle ? `${visible.length} of ${sorted.length} services` : `${sorted.length} service${sorted.length === 1 ? "" : "s"}`;
-      replaceHash(servicesHash(needle ? { q: needle } : void 0));
+      clear.hidden = !isFiltered(view);
+      replaceHash(buildHash(["services"], { ...queryFromView(view), range: range === "7d" ? void 0 : range }));
     };
-    input.addEventListener("input", apply);
+    const set = (patch) => {
+      view = { ...view, ...patch };
+      apply();
+    };
+    const search = h("input", { attrs: { id: "services-page-search", type: "search", name: "q", autocomplete: "off", maxlength: "80", placeholder: "Name, slug or team" } });
+    search.value = view.q;
+    search.addEventListener("input", () => set({ q: search.value.trim() }));
+    const reporting = select2("services-filter-reporting", "Reporting", [{ value: "reported", label: "Has reported" }, { value: "never", label: "Never reported" }], view.reporting === "all" ? "" : view.reporting, "All services", (v) => set({ reporting: v === "never" || v === "reported" ? v : "all" }));
+    const clear = h("button", { class: "button button-secondary", attrs: { type: "button" }, text: "Clear filters" });
+    clear.addEventListener("click", () => {
+      view = { ...defaultView, sort: view.sort, dir: view.dir };
+      search.value = "";
+      for (const el of toolbar.querySelectorAll("select")) el.value = "";
+      apply();
+    });
+    const toolbar = h(
+      "div",
+      { class: "catalog-toolbar" },
+      h("div", { class: "field field-search" }, h("label", { text: "Find a service", attrs: { for: "services-page-search" } }), search),
+      select2("services-filter-team", "Team", options.teams, view.team, "All teams", (v) => set({ team: v })),
+      select2("services-filter-project", "Project", options.projects, view.project, "All projects", (v) => set({ project: v })),
+      select2("services-filter-environment", "Environment", options.environments, view.environment, "All environments", (v) => set({ environment: v })),
+      reporting,
+      clear,
+      rangeTabs(range, (r) => buildHash(["services"], { ...queryFromView(view), range: r === "7d" ? void 0 : r }))
+    );
+    const sortable = (key, label) => {
+      const button = h("button", { class: "sort-button", attrs: { type: "button", "aria-pressed": "false" }, text: label });
+      button.addEventListener("click", () => set(view.sort === key ? { dir: view.dir === "asc" ? "desc" : "asc" } : { sort: key, dir: key === "received" || key === "failed" ? "desc" : "asc" }));
+      headers.set(key, button);
+      return h("th", { attrs: { scope: "col", "aria-sort": "none" } }, button);
+    };
+    const plain = (label) => h("th", { text: label, attrs: { scope: "col" } });
+    const table2 = h(
+      "table",
+      { class: "data-table services-table" },
+      h("caption", { class: "visually-hidden", text: "Services you can view" }),
+      h("thead", null, h("tr", null, sortable("name", "Service"), sortable("team", "Owner"), plain("Environments"), plain("Latest release"), sortable("received", "Latest report"), sortable("failed", `Reports (${range})`))),
+      tbody
+    );
     apply();
-    const columns2 = ["Service", "Owning team", "Project", "Environments"];
     return h(
       "div",
       null,
-      h("div", { class: "field service-search" }, h("label", { text: "Find a service", attrs: { for: "services-page-search" } }), input),
-      count,
-      h(
-        "div",
-        { class: "table-wrap" },
-        h(
-          "table",
-          { class: "data-table services-table" },
-          h("caption", { class: "visually-hidden", text: "Services you can view" }),
-          h("thead", null, h("tr", null, ...columns2.map((column) => h("th", { text: column, attrs: { scope: "col" } })))),
-          tbody
-        )
-      ),
-      role === "member" ? h("p", { class: "field-hint", text: "Project names are visible to administrators, and team names to the teams you belong to; this view shows IDs where a name is not available to you." }) : null
+      toolbar,
+      count2,
+      complete ? null : h("div", { class: "status-line status-warning", attrs: { role: "status" }, text: `Only the first ${items.length} services could be loaded. Filters and sorting apply to those, not to the whole catalog.` }),
+      h("div", { class: "results-host" }, table2),
+      h("p", { class: "field-hint" }, evidenceChip("registered"), " is what an administrator or a pipeline recorded. ", evidenceChip("reported"), " is what a CI/CD system said happened: Launchpad did not run it and has not verified it. Neither says what is running now."),
+      context.role === "member" ? h("p", { class: "field-hint", text: "Project names are visible to administrators, and team names to the teams you belong to; this view shows IDs where a name is not available to you." }) : null
+    );
+  }
+  function cell2(label, ...children) {
+    return h("td", { attrs: { "data-label": label } }, ...children);
+  }
+  function row(item, context) {
+    const { directory } = context;
+    const { service } = item;
+    const teamKnown = directory.hasTeamName(service.owningTeamId);
+    const latest = latestReported(item);
+    const envNameOf = (id) => item.environments.find((e) => e.id === id)?.name ?? id;
+    const environments = item.environments.length === 0 ? h("span", { class: "muted-text", text: "None attached" }) : h("ul", { class: "plain-list env-lines" }, ...item.environments.map((env) => h("li", null, h("span", { text: env.name }), env.destination ? h("span", { class: "muted-text", text: ` \xB7 ${env.destination.type}${env.destination.enabled ? "" : " (disabled)"}` }) : h("span", { class: "muted-text", text: " \xB7 no destination" }))));
+    const release = item.latestRegisteredRelease ? h("span", { class: "summary-cell" }, h("a", { class: "row-link", attrs: { href: releaseHash(service.id, item.latestRegisteredRelease.id), title: item.latestRegisteredRelease.id }, text: shortRunId(item.latestRegisteredRelease.id) }), time(item.latestRegisteredRelease.createdAt, { compact: true })) : h("span", { class: "muted-text", text: "None registered" });
+    const reported = latest ? h("span", { class: "summary-cell" }, h("a", { class: "row-link", attrs: { href: buildHash(["deployments", latest.id]), "aria-label": `Open the latest reported deployment of ${service.name}` } }, statePill(latest.state, latest.stale)), h("span", { class: "muted-text" }, `${envNameOf(latest.environmentId)} \xB7 `, time(latest.firstReceivedAt, { compact: true }))) : item.neverReported ? h("span", { class: "chip chip-stale", text: "Never reported", attrs: { title: "Launchpad has never received a deployment report for this service." } }) : h("span", { class: "muted-text", text: "No latest report" });
+    const o = item.observations;
+    const counts = o.total === 0 ? h("span", { class: "muted-text", text: item.neverReported ? "\u2014" : "None in this window" }) : h("span", { class: "summary-cell" }, h("span", { text: `${o.total} report${o.total === 1 ? "" : "s"}` }), h("span", { class: "mini-counts muted-text", text: [o.failed ? `${o.failed} failed` : "", o.rolledBack ? `${o.rolledBack} rolled back` : "", o.disputed ? `${o.disputed} disputed` : "", o.stale ? `${o.stale} stale` : ""].filter(Boolean).join(" \xB7 ") || `${o.succeeded} reported succeeded` }));
+    return h(
+      "tr",
+      { class: "service-row", attrs: { "data-service-id": service.id } },
+      h("th", { attrs: { scope: "row" } }, h("a", { class: "row-link", attrs: { href: serviceHash(service.id) }, text: service.name }), h("div", { class: "muted-text", text: service.slug })),
+      cell2("Owner", h("span", { text: directory.teamName(service.owningTeamId), attrs: { title: teamKnown ? service.owningTeamId : "Team names are shown for teams you belong to; showing the ID" } }), h("div", { class: "muted-text", text: service.projectId ? directory.projectName(service.projectId) : "No project" })),
+      cell2("Environments", environments),
+      cell2("Latest registered release", release),
+      cell2("Latest reported deployment", reported),
+      cell2("Reports", counts)
     );
   }
 
@@ -6422,7 +6953,7 @@
       try {
         const [service, release] = await Promise.all([getService(serviceId, controller.signal), getRelease(serviceId, releaseId, controller.signal)]);
         if (disposed) return;
-        render2(service, release);
+        render3(service, release);
       } catch (error) {
         if (disposed || isAbort(error)) return;
         if (error instanceof ApiError && error.status === 404) {
@@ -6432,7 +6963,7 @@
         mount(root, back, errorBlock(error, () => void load()));
       }
     }
-    function render2(service, release) {
+    function render3(service, release) {
       const deploymentsHost = h("div", { class: "section-host" });
       mount(
         root,
@@ -6635,9 +7166,9 @@
   }
 
   // src/app.ts
-  var legacyPages = /* @__PURE__ */ new Set(["overview", "projects", "environments", "organization", "experimental"]);
+  var legacyPages = /* @__PURE__ */ new Set(["projects", "environments", "organization", "experimental"]);
   var pageAliases = { catalog: "services", delivery: "environments" };
-  var sharedPages = /* @__PURE__ */ new Set(["deployments", "services"]);
+  var sharedPages = /* @__PURE__ */ new Set(["overview", "deployments", "services"]);
   var adminPages = /* @__PURE__ */ new Set(["destinations", "providers", "machines", "onboarding"]);
   var defaultBrandContext = "Platform";
   function element(id) {
@@ -6721,7 +7252,7 @@
     badge.textContent = role === "admin" ? "Administrator" : "Member";
     badge.title = "Your organization role, as reported by Launchpad. The server still enforces access on every request.";
     brandContext().textContent = session.me.organization.name;
-    for (const button of document.querySelectorAll("[data-legacy-page], [data-admin-page]")) button.hidden = role !== "admin";
+    for (const button of document.querySelectorAll("[data-legacy-page], [data-admin-page], [data-admin-only]")) button.hidden = role !== "admin";
     syncNavGroups();
     const directoryPromise = loadDirectory(session.services, session.environments);
     if (role === "admin") {
@@ -6751,14 +7282,14 @@
       dispose();
       dispose = () => void 0;
       let requested = parseHash(window.location.hash);
-      let page = requested.segments[0] ?? (role === "admin" ? "overview" : "deployments");
+      let page = requested.segments[0] ?? "overview";
       const alias = pageAliases[page];
       if (alias) {
         requested = { segments: [alias, ...requested.segments.slice(1)], query: requested.query };
         page = alias;
         replaceHash(buildHash(requested.segments, Object.fromEntries(requested.query)));
       }
-      if (!sharedPages.has(page) && !(role === "admin" && (legacyPages.has(page) || adminPages.has(page)))) page = role === "admin" ? "overview" : "deployments";
+      if (!sharedPages.has(page) && !(role === "admin" && (legacyPages.has(page) || adminPages.has(page)))) page = "overview";
       suppressNavigationEvent = true;
       try {
         showConsolePage(page);
@@ -6784,7 +7315,7 @@
       } else if (page === "machines") {
         dispose = renderMachines(machinesHost, { directory, role, navigate, refreshDirectory }, requested);
       } else if (page === "overview") {
-        dispose = renderRecentReports(overviewRecentHost, { directory });
+        dispose = renderOverview(overviewRecentHost, { directory, role }, requested);
       }
     }
     const onPage = (event) => {
@@ -6853,7 +7384,7 @@
     const button = doc.getElementById("theme-toggle");
     const meta = doc.querySelector('meta[name="theme-color"]');
     let preference = readPreference(storage);
-    const render2 = () => {
+    const render3 = () => {
       applyPreference(root, preference);
       const dark = preference === "dark" || preference === "system" && prefersDark(media);
       meta?.setAttribute("content", dark ? THEME_COLORS.dark : THEME_COLORS.light);
@@ -6867,13 +7398,13 @@
     const onClick = () => {
       preference = nextPreference(preference);
       writePreference(storage, preference);
-      render2();
+      render3();
     };
     const onSystemChange = () => {
-      if (preference === "system") render2();
+      if (preference === "system") render3();
     };
     const query = media?.("(prefers-color-scheme: dark)") ?? null;
-    render2();
+    render3();
     button?.addEventListener("click", onClick);
     query?.addEventListener?.("change", onSystemChange);
     return () => {

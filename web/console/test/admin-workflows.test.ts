@@ -10,7 +10,7 @@ import { renderMachines } from "../src/pages/machines";
 import { renderProviders } from "../src/pages/providers";
 import { renderServices } from "../src/pages/services";
 import { takeFlash } from "../src/ui/flash";
-import { environments, page, projects, services, teams } from "./fixtures";
+import { environments, page, projects, serviceSummaries, services, summaryPage, teams } from "./fixtures";
 import { apiError, jsonResponse, resetDom, settle, stubFetch, type Handler, type Recorded } from "./helpers";
 import { bindingJson, bindingPage, serviceDestinationJson, credentialJson, grantJson, machineJson, providerJson, revisionJson, secretReferencePath } from "./platform-fixtures";
 
@@ -171,7 +171,7 @@ describe("register a service", () => {
   });
 
   it("offers the action to administrators only", async () => {
-    stubFetch({ "GET /v1/services": () => services });
+    stubFetch({ "GET /v1/service-summaries": () => summaryPage(serviceSummaries()) });
     open(renderServices, "#/services");
     await settle();
     expect(root.querySelector('a[href="#/services/new"]')).not.toBeNull();

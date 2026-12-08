@@ -704,3 +704,234 @@ export function parseIssuedCredential(value: unknown): IssuedCredential {
   if (secret === "") throw new ContractError("issued-credential.secret", "a non-empty string");
   return { credential: parseMachineCredential(r.credential, "issued-credential.credential"), secret };
 }
+
+// ---- operational summaries (GET /v1/dashboard/summary, GET /v1/service-summaries) ------------------------------
+// See platform/api/operational-summaries.md. Counts are by immutable observation run, by the run's first server
+// receipt inside the window; `stale` is a subset of `in_progress`, never a ninth outcome.
+
+export const summaryRanges = ["24h", "7d", "30d"] as const;
+export type SummaryRange = (typeof summaryRanges)[number];
+
+export interface SummaryWindow {
+  range: string;
+  since: string;
+  asOf: string;
+}
+
+export interface OutcomeCounts {
+  total: number;
+  succeeded: number;
+  failed: number;
+  rolledBack: number;
+  disputed: number;
+  inProgress: number;
+  cancelled: number;
+  noChange: number;
+  refused: number;
+  /** A subset of inProgress: runs whose first receipt is at least 24 hours before the window ends. */
+  stale: number;
+}
+
+export interface CorrelationCounts {
+  matched: number;
+  /** artifactsOnly + referenceOnly + ambiguous + unmatched. */
+  notMatched: number;
+  artifactsOnly: number;
+  referenceOnly: number;
+  ambiguous: number;
+  /** Only the literal "unmatched" category. */
+  unmatched: number;
+}
+
+/** One run as the summaries describe it: reported values and the stored correlation, no event bodies. */
+export interface ActivityRun {
+  id: string;
+  serviceId: string;
+  environmentId: string;
+  firstReceivedAt: string;
+  lastReceivedAt: string;
+  state: string;
+  stale: boolean;
+  sourceSystem: string;
+  destinationType: string;
+  releaseId: string | null;
+  releaseMatch: string;
+  bindingId: string | null;
+  bindingRevision: number | null;
+  bindingMatch: string;
+}
+
+export interface Keyed {
+  key: string;
+  count: number;
+}
+
+export interface DashboardSummary {
+  window: SummaryWindow;
+  visibleServices: number;
+  associatedEnvironments: number;
+  registeredDestinations: number;
+  neverReportedServices: number;
+  observations: OutcomeCounts;
+  releaseCorrelation: CorrelationCounts;
+  recentActivity: ActivityRun[];
+  byDay: { day: string; count: number }[];
+  bySourceSystem: Keyed[];
+  otherSourceSystemCount: number;
+  byDestinationType: Keyed[];
+}
+
+export interface EnvironmentSummary {
+  id: string;
+  name: string;
+  slug: string;
+  /** The current destination registration, not what the latest report referred to. */
+  destination: { id: string; revision: number; type: string; enabled: boolean } | null;
+  latestReportedDeployment: ActivityRun | null;
+}
+
+export interface ServiceOperationalSummary {
+  service: { id: string; name: string; slug: string; owningTeamId: string; projectId: string | null; revision: number };
+  environments: EnvironmentSummary[];
+  latestRegisteredRelease: { id: string; createdAt: string; sourceCommit: string } | null;
+  observations: OutcomeCounts;
+  releaseCorrelation: CorrelationCounts;
+  lastReceivedAt: string | null;
+  neverReported: boolean;
+}
+
+export interface ServiceSummaryPage {
+  window: SummaryWindow;
+  items: ServiceOperationalSummary[];
+  nextAfter: string | null;
+}
+
+function count(r: Rec, key: string, path: string): number {
+  const value = num(r[key], `${path}.${key}`);
+  if (!Number.isInteger(value) || value < 0) throw new ContractError(`${path}.${key}`, "a non-negative integer");
+  return value;
+}
+function nullStr(value: unknown, path: string): string | null {
+  return value === undefined || value === null ? null : str(value, path);
+}
+
+function parseWindow(value: unknown, path: string): SummaryWindow {
+  const w = rec(value, path);
+  return { range: str(w.range, `${path}.range`), since: str(w.since, `${path}.since`), asOf: str(w.as_of, `${path}.as_of`) };
+}
+
+export function parseOutcomeCounts(value: unknown, path: string): OutcomeCounts {
+  const r = rec(value, path);
+  return {
+    total: count(r, "total", path),
+    succeeded: count(r, "succeeded", path),
+    failed: count(r, "failed", path),
+    rolledBack: count(r, "rolled_back", path),
+    disputed: count(r, "disputed", path),
+    inProgress: count(r, "in_progress", path),
+    cancelled: count(r, "cancelled", path),
+    noChange: count(r, "no_change", path),
+    refused: count(r, "refused", path),
+    stale: count(r, "stale", path),
+  };
+}
+
+export function parseCorrelationCounts(value: unknown, path: string): CorrelationCounts {
+  const r = rec(value, path);
+  return {
+    matched: count(r, "matched", path),
+    notMatched: count(r, "not_matched", path),
+    artifactsOnly: count(r, "artifacts_only", path),
+    referenceOnly: count(r, "reference_only", path),
+    ambiguous: count(r, "ambiguous", path),
+    unmatched: count(r, "unmatched", path),
+  };
+}
+
+export function parseActivityRun(value: unknown, path: string): ActivityRun {
+  const r = rec(value, path);
+  return {
+    id: str(r.id, `${path}.id`),
+    serviceId: str(r.service_id, `${path}.service_id`),
+    environmentId: str(r.environment_id, `${path}.environment_id`),
+    firstReceivedAt: str(r.first_received_at, `${path}.first_received_at`),
+    lastReceivedAt: str(r.last_received_at, `${path}.last_received_at`),
+    state: str(r.state, `${path}.state`),
+    stale: bool(r.stale, `${path}.stale`),
+    sourceSystem: str(r.source_system, `${path}.source_system`),
+    destinationType: str(r.destination_type, `${path}.destination_type`),
+    releaseId: nullStr(r.release_id, `${path}.release_id`),
+    releaseMatch: str(r.release_match, `${path}.release_match`),
+    bindingId: nullStr(r.binding_id, `${path}.binding_id`),
+    bindingRevision: r.binding_revision === undefined || r.binding_revision === null ? null : num(r.binding_revision, `${path}.binding_revision`),
+    bindingMatch: str(r.binding_match, `${path}.binding_match`),
+  };
+}
+
+function parseKeyed(value: unknown, path: string): Keyed[] {
+  return optArr(value, path).map((item, i) => {
+    const k = rec(item, `${path}[${i}]`);
+    return { key: str(k.key, `${path}[${i}].key`), count: count(k, "count", `${path}[${i}]`) };
+  });
+}
+
+export function parseDashboardSummary(value: unknown): DashboardSummary {
+  const r = rec(value, "dashboard");
+  return {
+    window: parseWindow(r.window, "dashboard.window"),
+    visibleServices: count(r, "visible_services", "dashboard"),
+    associatedEnvironments: count(r, "associated_environments", "dashboard"),
+    registeredDestinations: count(r, "registered_destinations", "dashboard"),
+    neverReportedServices: count(r, "never_reported_services", "dashboard"),
+    observations: parseOutcomeCounts(r.observations, "dashboard.observations"),
+    releaseCorrelation: parseCorrelationCounts(r.release_correlation, "dashboard.release_correlation"),
+    recentActivity: optArr(r.recent_activity, "dashboard.recent_activity").map((item, i) => parseActivityRun(item, `dashboard.recent_activity[${i}]`)),
+    byDay: optArr(r.by_day, "dashboard.by_day").map((item, i) => {
+      const d = rec(item, `dashboard.by_day[${i}]`);
+      return { day: str(d.day, `dashboard.by_day[${i}].day`), count: count(d, "count", `dashboard.by_day[${i}]`) };
+    }),
+    bySourceSystem: parseKeyed(r.by_source_system, "dashboard.by_source_system"),
+    otherSourceSystemCount: count(r, "other_source_system_count", "dashboard"),
+    byDestinationType: parseKeyed(r.by_destination_type, "dashboard.by_destination_type"),
+  };
+}
+
+function parseEnvironmentSummary(value: unknown, path: string): EnvironmentSummary {
+  const e = rec(value, path);
+  const d = e.destination === undefined || e.destination === null ? null : rec(e.destination, `${path}.destination`);
+  return {
+    id: str(e.id, `${path}.id`),
+    name: str(e.name, `${path}.name`),
+    slug: str(e.slug, `${path}.slug`),
+    destination: d ? { id: str(d.id, `${path}.destination.id`), revision: num(d.revision, `${path}.destination.revision`), type: str(d.type, `${path}.destination.type`), enabled: bool(d.enabled, `${path}.destination.enabled`) } : null,
+    latestReportedDeployment: e.latest_reported_deployment === undefined || e.latest_reported_deployment === null ? null : parseActivityRun(e.latest_reported_deployment, `${path}.latest_reported_deployment`),
+  };
+}
+
+function parseServiceOperationalSummary(value: unknown, path: string): ServiceOperationalSummary {
+  const i = rec(value, path);
+  const s = rec(i.service, `${path}.service`);
+  const release = i.latest_registered_release === undefined || i.latest_registered_release === null ? null : rec(i.latest_registered_release, `${path}.latest_registered_release`);
+  return {
+    service: {
+      id: str(s.id, `${path}.service.id`),
+      name: str(s.name, `${path}.service.name`),
+      slug: str(s.slug, `${path}.service.slug`),
+      owningTeamId: str(s.owning_team_id, `${path}.service.owning_team_id`),
+      projectId: nullStr(s.project_id, `${path}.service.project_id`),
+      revision: num(s.revision, `${path}.service.revision`),
+    },
+    environments: optArr(i.environments, `${path}.environments`).map((item, n) => parseEnvironmentSummary(item, `${path}.environments[${n}]`)),
+    latestRegisteredRelease: release ? { id: str(release.id, `${path}.latest_registered_release.id`), createdAt: str(release.created_at, `${path}.latest_registered_release.created_at`), sourceCommit: optStr(release.source_commit, `${path}.latest_registered_release.source_commit`) ?? "" } : null,
+    observations: parseOutcomeCounts(i.observations, `${path}.observations`),
+    releaseCorrelation: parseCorrelationCounts(i.release_correlation, `${path}.release_correlation`),
+    lastReceivedAt: nullStr(i.last_received_at, `${path}.last_received_at`),
+    neverReported: bool(i.never_reported, `${path}.never_reported`),
+  };
+}
+
+export function parseServiceSummaryPage(value: unknown): ServiceSummaryPage {
+  const r = rec(value, "service-summaries");
+  const page = parsePage(value, "service-summaries", parseServiceOperationalSummary);
+  return { window: parseWindow(r.window, "service-summaries.window"), items: page.items, nextAfter: page.nextAfter };
+}

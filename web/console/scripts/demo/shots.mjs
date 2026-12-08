@@ -49,6 +49,7 @@ const firstObservation = async (query) => {
 const ids = {
   services: seeded.ids.services,
   environments: seeded.ids.environments,
+  teams: seeded.teamIds,
   machines: seeded.machineIds,
   rolledBackObservation: await firstObservation("state=rolled_back"),
   failedObservation: await firstObservation("state=failed"),

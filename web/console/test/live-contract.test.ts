@@ -12,6 +12,8 @@
 // docs/web-console.md ("Verifying against a live control plane").
 import { describe, expect, it } from "vitest";
 import {
+  parseDashboardSummary,
+  parseServiceSummaryPage,
   parseDestinationBinding,
   parseEnvironmentMetadata,
   parseMachineCredentials,
@@ -51,6 +53,49 @@ async function get(path: string): Promise<unknown> {
 }
 
 describe.skipIf(!base || !token)("live control plane contract", () => {
+  it("parses the real dashboard summary for every range and keeps its documented invariants", async () => {
+    for (const range of ["24h", "7d", "30d"]) {
+      const summary = parseDashboardSummary(await get(`/v1/dashboard/summary?range=${range}`));
+      const o = summary.observations;
+      expect(summary.window.range).toBe(range);
+      // The eight outcomes sum to the total; stale is a subset of in-progress, never an extra outcome.
+      expect(o.succeeded + o.failed + o.rolledBack + o.disputed + o.inProgress + o.cancelled + o.noChange + o.refused).toBe(o.total);
+      expect(o.stale).toBeLessThanOrEqual(o.inProgress);
+      const c = summary.releaseCorrelation;
+      expect(c.matched + c.notMatched).toBe(o.total);
+      expect(c.artifactsOnly + c.referenceOnly + c.ambiguous + c.unmatched).toBe(c.notMatched);
+      expect(summary.byDay.reduce((n, d) => n + d.count, 0)).toBe(o.total);
+      expect(summary.bySourceSystem.reduce((n, d) => n + d.count, 0) + summary.otherSourceSystemCount).toBe(o.total);
+      expect(summary.byDestinationType.reduce((n, d) => n + d.count, 0)).toBe(o.total);
+      expect(summary.recentActivity.length).toBeLessThanOrEqual(10);
+      expect(summary.neverReportedServices).toBeLessThanOrEqual(summary.visibleServices);
+    }
+  });
+
+  it("parses real service summaries, follows the cursor, and finds one service by ID", async () => {
+    const all: ReturnType<typeof parseServiceSummaryPage>["items"] = [];
+    let after = "";
+    for (let i = 0; i < 50; i += 1) {
+      const page = parseServiceSummaryPage(await get(`/v1/service-summaries?range=7d&limit=2${after ? `&after=${encodeURIComponent(after)}` : ""}`));
+      expect(page.items.length).toBeLessThanOrEqual(2);
+      all.push(...page.items);
+      if (!page.nextAfter) break;
+      after = page.nextAfter;
+    }
+    expect(all.length).toBeGreaterThan(0);
+    const ids = all.map((i) => i.service.id);
+    expect(ids).toEqual([...ids].sort()); // service ID order
+    expect(new Set(ids).size).toBe(ids.length);
+    for (const item of all) {
+      expect(item.neverReported).toBe(item.lastReceivedAt === null);
+      expect(item.observations.stale).toBeLessThanOrEqual(item.observations.inProgress);
+    }
+    const one = parseServiceSummaryPage(await get(`/v1/service-summaries?service_id=${encodeURIComponent(all[0]!.service.id)}`));
+    expect(one.items.map((i) => i.service.id)).toEqual([all[0]!.service.id]);
+    expect((await send("GET", "/v1/service-summaries?service_id=svc_does_not_exist")).status).toBe(404);
+    expect((await send("GET", "/v1/dashboard/summary?range=1y")).status).toBe(400);
+  });
+
   it("parses real service and environment lists", async () => {
     expect(parseServices(await get("/v1/services")).length).toBeGreaterThan(0);
     expect(parseEnvironmentMetadata(await get("/v1/environment-metadata")).length).toBeGreaterThan(0);

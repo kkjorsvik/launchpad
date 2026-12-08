@@ -3,7 +3,7 @@ import { parseEnvironmentMetadata, parseProjects, parseServices, parseTeams } fr
 import { Directory } from "../src/api/directory";
 import { parseHash } from "../src/lib/router";
 import { renderServices, type ServicesContext } from "../src/pages/services";
-import { environments, ociArtifactJson, page, projects, releaseJson, runJson, services, staticArtifactJson, teams } from "./fixtures";
+import { environments, ociArtifactJson, page, projects, releaseJson, runJson, serviceSummaries, serviceSummaryJson, services, staticArtifactJson, summaryPage, teams } from "./fixtures";
 import { apiError, resetDom, settle, stubFetch, type Recorded } from "./helpers";
 
 let root: HTMLElement;
@@ -47,90 +47,161 @@ afterEach(() => {
 });
 
 describe("service catalog list", () => {
-  it("lists services with ownership and links to each service", async () => {
-    stubFetch(api);
+  const route = "GET /v1/service-summaries";
+  const summaries = { [route]: () => summaryPage(serviceSummaries()) };
+  const rows = () => [...root.querySelectorAll("tbody tr.service-row")].map((row) => row.getAttribute("data-service-id"));
+  const change = (id: string, value: string) => {
+    const control = root.querySelector<HTMLSelectElement>(`#${id}`)!;
+    control.value = value;
+    control.dispatchEvent(new Event("change"));
+  };
+
+  it("lists services with ownership, environments, the latest release and the latest reported deployment", async () => {
+    const calls = stubFetch(summaries);
     open("#/services");
     await settle();
-    const rows = [...root.querySelectorAll("tbody tr.service-row")];
-    expect(rows.map((row) => row.querySelector("a")!.textContent)).toEqual(["Catalog API", "Web frontend"]);
-    expect(rows[0]!.querySelector("a")!.getAttribute("href")).toBe("#/services/svc_catalog");
-    expect(rows[0]!.textContent).toContain("catalog");
-    expect(rows[0]!.textContent).toContain("Platform");
-    expect(rows[0]!.textContent).toContain("Development, Production");
+    expect(rows()).toEqual(["svc_catalog", "svc_web"]);
+    const first = root.querySelector("tbody tr.service-row")!;
+    expect(first.querySelector("a")!.getAttribute("href")).toBe("#/services/svc_catalog");
+    expect(first.textContent).toContain("Platform");
+    expect(first.textContent).toContain("Storefront");
+    expect(first.textContent).toContain("Development");
+    expect(first.textContent).toContain("kubernetes");
+    expect(first.textContent).toContain("rel_new");
+    expect(first.querySelector('a[href="#/services/svc_catalog/releases/rel_new"]')).not.toBeNull();
+    expect(first.textContent).toContain("Reported outcome: Succeeded");
+    expect(first.querySelector('a[href="#/deployments/obs_example"]')).not.toBeNull();
+    expect(first.textContent).toContain("1 report");
+    expect(calls[0]!.url.searchParams.get("range")).toBe("7d");
+    expect(calls[0]!.url.searchParams.get("limit")).toBe("100");
     expect(text()).toContain("2 services");
   });
 
-  it("shows counts instead of environment names to members, and says why", async () => {
-    stubFetch(api);
-    open("#/services", "member");
+  it("marks a service that has never reported, with no invented outcome", async () => {
+    stubFetch(summaries);
+    open("#/services");
     await settle();
-    const first = root.querySelector("tbody tr")!;
-    expect(first.textContent).toContain("2 environments");
-    expect(first.textContent).not.toContain("Development");
-    expect(text()).toContain("visible to administrators");
+    const web = root.querySelector('tr[data-service-id="svc_web"]')!;
+    expect(web.textContent).toContain("Never reported");
+    expect(web.textContent).toContain("None registered");
+    expect(web.querySelector(".state-pill")).toBeNull();
   });
 
-  it("falls back to the team ID, never a guess, when the team name is not available", async () => {
-    stubFetch(api);
-    open("#/services", "member", false);
+  it("reads every page before it filters, so a filtered list is complete", async () => {
+    const second = serviceSummaryJson({ service: { id: "svc_zeta", name: "Zeta", slug: "zeta", owning_team_id: "team_b", project_id: null, revision: 1 } });
+    const calls = stubFetch({ [route]: (request) => (request.url.searchParams.get("after") === "svc_web" ? summaryPage([second]) : summaryPage(serviceSummaries(), "svc_web")) });
+    open("#/services");
     await settle();
-    const cell = root.querySelector("tbody tr td span[title]")!;
-    expect(cell.textContent).toBe("team_a");
-    expect(cell.getAttribute("title")).toContain("teams you belong to");
+    expect(calls.map((c) => c.url.searchParams.get("after"))).toEqual([null, "svc_web"]);
+    expect(rows()).toEqual(["svc_catalog", "svc_web", "svc_zeta"]); // by name, across both pages
+    // A team that exists only on the second page is offered, and filtering by it finds the service there.
+    const teamOptions = [...root.querySelectorAll("#services-filter-team option")].map((o) => (o as HTMLOptionElement).value);
+    expect(teamOptions).toContain("team_b");
+    change("services-filter-team", "team_b");
+    expect(rows()).toEqual(["svc_zeta"]);
+    expect(root.querySelector(".list-count")!.textContent).toBe("1 of 3 services");
   });
 
-  it("filters as you type, announces the count, and keeps the search in the address", async () => {
-    stubFetch(api);
+  it("says plainly when the catalog could not be read in full", async () => {
+    const calls = stubFetch({ [route]: () => summaryPage(serviceSummaries(), `cursor_${calls.length}`) });
+    open("#/services");
+    await settle(40);
+    expect(calls.length).toBe(50);
+    expect(text()).toContain("could be loaded");
+    expect(root.querySelector(".list-count")!.textContent).toContain("loaded");
+  });
+
+  it("filters by team, project, environment and reporting, and keeps the choices in the address", async () => {
+    stubFetch(summaries);
+    open("#/services");
+    await settle();
+    change("services-filter-project", "none");
+    expect(rows()).toEqual(["svc_web"]);
+    expect(window.location.hash).toBe("#/services?project=none");
+    change("services-filter-project", "");
+    change("services-filter-environment", "env_prod");
+    expect(rows()).toEqual(["svc_catalog"]);
+    change("services-filter-environment", "");
+    change("services-filter-reporting", "never");
+    expect(rows()).toEqual(["svc_web"]);
+    expect(window.location.hash).toBe("#/services?reporting=never");
+    root.querySelector<HTMLButtonElement>(".catalog-toolbar button")!.click();
+    expect(rows()).toEqual(["svc_catalog", "svc_web"]);
+    expect(window.location.hash).toBe("#/services");
+  });
+
+  it("opens with filters from the address", async () => {
+    stubFetch(summaries);
+    open("#/services?reporting=never&range=30d");
+    await settle();
+    expect(rows()).toEqual(["svc_web"]);
+    expect(root.querySelector<HTMLSelectElement>("#services-filter-reporting")!.value).toBe("never");
+    expect(root.querySelector('.range-tab[aria-current="true"]')!.textContent).toBe("Last 30 days");
+  });
+
+  it("sorts by the last received report with never-reported services last, and toggles direction", async () => {
+    stubFetch(summaries);
+    open("#/services");
+    await settle();
+    const sortByReceived = [...root.querySelectorAll<HTMLButtonElement>(".sort-button")].find((b) => b.textContent === "Latest report")!;
+    sortByReceived.click();
+    expect(rows()).toEqual(["svc_catalog", "svc_web"]);
+    expect(window.location.hash).toContain("sort=received");
+    sortByReceived.click();
+    expect(rows()).toEqual(["svc_catalog", "svc_web"]); // a missing value is last in either direction
+    expect(sortByReceived.closest("th")!.getAttribute("aria-sort")).toBe("ascending");
+  });
+
+  it("finds a service by its search text and says how many matched", async () => {
+    stubFetch(summaries);
     open("#/services");
     await settle();
     const input = root.querySelector<HTMLInputElement>("#services-page-search")!;
     input.value = "web";
     input.dispatchEvent(new Event("input"));
-    expect([...root.querySelectorAll("tbody tr.service-row")].map((row) => row.getAttribute("data-service-id"))).toEqual(["svc_web"]);
+    expect(rows()).toEqual(["svc_web"]);
     expect(root.querySelector(".list-count")!.textContent).toBe("1 of 2 services");
-    expect(window.location.hash).toBe("#/services?q=web");
     input.value = "zzz";
     input.dispatchEvent(new Event("input"));
-    expect(text()).toContain("No services match this search.");
-    input.value = "";
-    input.dispatchEvent(new Event("input"));
-    expect(window.location.hash).toBe("#/services");
+    expect(text()).toContain("No services match these filters.");
   });
 
-  it("opens with a search from the address and can search by team name", async () => {
-    stubFetch(api);
-    open("#/services?q=platform");
+  it("falls back to the team ID, never a guess, when the team name is not available", async () => {
+    stubFetch(summaries);
+    open("#/services", "member", false);
     await settle();
-    expect(root.querySelectorAll("tbody tr.service-row")).toHaveLength(2);
-    expect(root.querySelector<HTMLInputElement>("#services-page-search")!.value).toBe("platform");
+    const cell = root.querySelector("tbody tr td span[title]")!;
+    expect(cell.textContent).toBe("team_a");
+    expect(cell.getAttribute("title")).toContain("teams you belong to");
+    expect(text()).toContain("visible to administrators");
   });
 
-  it("labels the search input and the table for assistive technology", async () => {
-    stubFetch(api);
+  it("labels the controls and the table for assistive technology", async () => {
+    stubFetch(summaries);
     open("#/services");
     await settle();
     expect(root.querySelector('label[for="services-page-search"]')!.textContent).toBe("Find a service");
+    expect(root.querySelector('label[for="services-filter-team"]')!.textContent).toBe("Team");
     expect(root.querySelector("caption")!.textContent).toBe("Services you can view");
     expect([...root.querySelectorAll("thead th")].every((th) => th.getAttribute("scope") === "col")).toBe(true);
     expect(root.querySelector('[role="status"][aria-live="polite"]')).not.toBeNull();
   });
 
   it("shows an empty state that differs for administrators and members", async () => {
-    stubFetch({ [servicesRoute]: () => [] });
+    stubFetch({ [route]: () => summaryPage([]) });
     open("#/services", "admin");
     await settle();
     expect(text()).toContain("No services are registered yet");
-    expect(root.querySelector('a[href="#/catalog"]')).not.toBeNull();
     dispose();
     open("#/services", "member");
     await settle();
     expect(text()).toContain("No services are visible to you");
-    expect(root.querySelector('a[href="#/catalog"]')).toBeNull();
+    expect(root.querySelector('a[href="#/services/new"]')).toBeNull();
   });
 
   it("shows a loading state, then an error with a working retry", async () => {
     let fail = true;
-    stubFetch({ [servicesRoute]: () => (fail ? apiError(500, "internal_error") : services) });
+    stubFetch({ [route]: () => (fail ? apiError(500, "internal_error") : summaryPage(serviceSummaries())) });
     open("#/services");
     expect(root.querySelector('[role="status"]')!.textContent).toContain("Loading services");
     await settle();
@@ -138,11 +209,16 @@ describe("service catalog list", () => {
     fail = false;
     root.querySelector<HTMLButtonElement>("button")!.click();
     await settle();
-    expect(root.querySelectorAll("tbody tr.service-row")).toHaveLength(2);
+    expect(rows()).toHaveLength(2);
   });
 
-  it("shows an unauthorized state, without a retry, on 403", async () => {
-    stubFetch({ [servicesRoute]: () => apiError(403, "access_denied") });
+  it("says when summaries are unavailable on this installation (503), and when access is refused (403)", async () => {
+    stubFetch({ [route]: () => apiError(503, "operational_summary_unavailable") });
+    open("#/services");
+    await settle();
+    expect(text()).toContain("not available on this installation");
+    dispose();
+    stubFetch({ [route]: () => apiError(403, "access_denied") });
     open("#/services");
     await settle();
     expect(root.querySelector(".state-forbidden")).not.toBeNull();
@@ -150,14 +226,14 @@ describe("service catalog list", () => {
   });
 
   it("offers sign-in when the session is gone", async () => {
-    stubFetch({ [servicesRoute]: () => apiError(401, "authentication_required") });
+    stubFetch({ [route]: () => apiError(401, "authentication_required") });
     open("#/services");
     await settle();
     expect(root.querySelector('a[href^="/auth/login"]')).not.toBeNull();
   });
 
   it("renders service names as text, never markup", async () => {
-    stubFetch({ [servicesRoute]: () => [{ ...services[0], name: "<img src=x onerror=alert(1)>" }] });
+    stubFetch({ [route]: () => summaryPage([serviceSummaryJson({ service: { id: "svc_x", name: "<img src=x onerror=alert(1)>", slug: "x", owning_team_id: "team_a", project_id: null, revision: 1 } })]) });
     open("#/services");
     await settle();
     expect(root.querySelector("img")).toBeNull();

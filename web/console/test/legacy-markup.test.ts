@@ -75,9 +75,16 @@ describe("navigation", () => {
     }
   });
 
-  it("marks every administrator-only entry, and only Services and Deployments are open to members", () => {
+  it("marks every administrator-only entry, and Overview, Services and Deployments are open to members", () => {
     const open = [...doc.querySelectorAll<HTMLElement>(".nav-item")].filter((a) => !a.hasAttribute("data-admin-page") && !a.hasAttribute("data-legacy-page")).map((a) => a.dataset.page);
-    expect(open).toEqual(["services", "deployments"]);
+    expect(open).toEqual(["overview", "services", "deployments"]);
+  });
+
+  it("marks the old organization counts and administration shortcuts on the overview as administrator-only", () => {
+    const marked = [...doc.querySelectorAll('[data-console-page="overview"][data-admin-only]')];
+    expect(marked.length).toBe(3);
+    expect(doc.querySelector('#overview-recent-root[data-console-page="overview"]')).not.toBeNull();
+    expect(doc.querySelector("#overview-recent-root")!.hasAttribute("data-admin-only")).toBe(false);
   });
 
   it("keeps the footer inside the content column, so the sticky sidebar is never pushed up at the end of a page", () => {
