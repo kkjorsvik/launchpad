@@ -28,7 +28,7 @@ def main():
     parser.add_argument("--release", required=True, type=Path)
     parser.add_argument("--header", required=True, type=Path)
     parser.add_argument("--evidence-dir", type=Path, help="Optional existing private directory for exact non-secret event bodies")
-    parser.add_argument("--run-id", required=True, help="Repository/job qualified external run ID")
+    parser.add_argument("--run-id", help="Repository/job qualified external run ID; omit for a prepared header")
     parser.add_argument("--attempt", type=int, default=1)
     parser.add_argument("--local-http", action="store_true", help="Disposable loopback tests only")
     parser.add_argument("command", nargs=argparse.REMAINDER)
@@ -102,8 +102,13 @@ def main():
         # known digests and revisions support correlation even after a lost
         # response or conflict; do not infer success or blindly retry a POST.
         raw_header["release"] = claims
-        raw_header["run"] = {"id": hashlib.sha256(args.run_id.encode()).hexdigest(),
-                             "attempt": args.attempt}
+        if args.run_id:
+            if "run" in raw_header:
+                raise ValueError("prepared run and explicit run ID are mutually exclusive")
+            raw_header["run"] = {"id": hashlib.sha256(args.run_id.encode()).hexdigest(),
+                                 "attempt": args.attempt}
+        elif not isinstance(raw_header.get("run"), dict) or not raw_header["run"].get("id"):
+            raise ValueError("prepared run required")
         secret = os.environ.get("LAUNCHPAD_MACHINE_CREDENTIAL")
         if secret and secret in json.dumps([raw_header, release]):
             raise ValueError("credential in reporting metadata")

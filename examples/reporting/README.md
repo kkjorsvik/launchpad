@@ -13,7 +13,7 @@ No extra provider SDK or Launchpad deployment authorization is needed.
 | --- | --- | --- |
 | GitHub Actions / OCI to Kubernetes | [github-kubernetes.yml](github-kubernetes.yml) | repository ID + run ID + job, attempt from GitHub |
 | GitHub Actions / static website to S3 | [github-s3.yml](github-s3.yml) | same |
-| Forgejo or Gitea / Woodpecker CI | [woodpecker.yml](woodpecker.yml) | repository + pipeline number + deploy step |
+| Forgejo or Gitea / Woodpecker CI | [woodpecker.yml](woodpecker.yml) | repository + pipeline number + deployment lane, attempt from restart counter or explicit override |
 | Jenkins / existing external deploy script | [Jenkinsfile.example](Jenkinsfile.example) | registered controller instance + job + build number |
 
 Use a different source instance for each independent CI installation. The
@@ -113,3 +113,38 @@ returns controlled exit statuses (no infrastructure calls). They assert
 service-scoped history, release and binding correlation, duplicate release,
 network unavailability and revoked credential behavior. The existing
 reporter integration also tests exact observation replay and rollback.
+
+
+### Woodpecker setup (v0.2)
+
+Copy [woodpecker-target.json](woodpecker-target.json) into the reviewed
+repository as ci/woodpecker-target.json. Replace the source instance with the
+registered CI hostname, target IDs and artifact/destination details. Secret
+configuration and grants are unchanged. The Woodpecker template calls
+`launchpad-report prepare woodpecker`, which reads the injected commit,
+repository, pipeline number, restart counter, workflow name and pipeline URL.
+The [reporter command reference](../../platform/reporting/README.md#woodpecker-offline-preparation)
+specifies compatibility and overrides. If the registered instance is an alias,
+add `--omit-url`. On older versions, provide `--attempt` for restarts.
+The template's default event filter is a push to main; adjust it only to your
+reviewed release triggers. Keep launchpad-report and the existing Python
+observe.py wrapper in the reviewed job image (no Woodpecker SDK required).
+The other CI templates continue to work unchanged and can supply optional
+pipeline references via the generic observation JSON.
+
+Preparation itself is offline. If it fails, the template unsets reporting
+credential variables and invokes the existing deployment script; the job
+status is still the deployment's status. Retain the exact original event
+bodies, including the reference, for observation replay. In-progress runs
+created before this update must finish with their original header.
+
+For an optional native Woodpecker validation (Linux with local Podman and
+Go), run `bash examples/reporting/test-woodpecker-local.sh` from the repository
+root. The pinned Woodpecker CLI v3.20.0 strictly lints the example and runs only
+a synthetic preparation step inside a network-disabled disposable container.
+The local CLI populated commit, pipeline number, workflow and navigation URL;
+it did not populate CI_REPO from --repo, so the fixture explicitly supplies
+that synthetic field. The real server's documented runtime contract supplies
+CI_REPO. This test does not prove Woodpecker server/agent or forge OAuth
+interoperability; the PostgreSQL HTTP tests exercise the real Launchpad
+reporting API and the Python template tests use controlled deployment exits.

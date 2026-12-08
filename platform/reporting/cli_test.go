@@ -168,7 +168,7 @@ func TestObservationCommandsAndReplay(t *testing.T) {
 		fmt.Fprintf(w, `{"observation":{"id":"obs-1","derived":{"state":%q}},"events":[{"event_id":%q,"sequence":%d,"outcome":%q}]}`, state, e.EventID, e.Sequence, outcome)
 	}))
 	defer srv.Close()
-	header := `{"schema":1,"binding":{"id":"binding-1","revision":1}}`
+	header := `{"schema":1,"binding":{"id":"binding-1","revision":1},"run":{"id":"run-1","reference":{"repository":"owner/repo","number":"42","url":"https://ci.example.test/repos/1/pipeline/42"}}}`
 	for _, scenario := range []struct {
 		command string
 		extra   []string

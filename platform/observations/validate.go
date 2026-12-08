@@ -26,6 +26,9 @@ func CanonicalHeader(h domain.ObservationHeader) (domain.ObservationHeader, erro
 	if h.Source.Validate() != nil || !identifier.MatchString(h.ExternalRunID) || h.Attempt < 1 || (h.Job != "" && !identifier.MatchString(h.Job)) || h.ServiceID == "" || h.EnvironmentID == "" || (h.Kind != domain.ObservationDeploy && h.Kind != domain.ObservationRollback) {
 		return h, domain.ErrInvalidObservation
 	}
+	if h.Pipeline != nil && ValidatePipelineReference(h.Source, *h.Pipeline) != nil {
+		return h, domain.ErrInvalidObservation
+	}
 	if h.Binding != nil && (!identifier.MatchString(string(h.Binding.ID)) || h.Binding.Revision < 1) {
 		return h, domain.ErrInvalidObservation
 	}

@@ -76,6 +76,17 @@ type ObservationBindingReference struct {
 	Revision int64
 }
 
+// ExternalPipelineReference is reporter-supplied display metadata, not independently
+// verified pipeline identity. Source, ExternalRunID, Attempt and Job remain the
+// immutable correlation identity.
+type ExternalPipelineReference struct {
+	Repository string `json:"repository"`
+	Workflow   string `json:"workflow,omitempty"`
+	Number     string `json:"number"`
+	Label      string `json:"label,omitempty"`
+	URL        string `json:"url,omitempty"`
+}
+
 type ObservationHeader struct {
 	Source          MachineSource
 	ExternalRunID   string
@@ -88,6 +99,7 @@ type ObservationHeader struct {
 	PreviousRelease *ObservedRelease
 	Destination     ObservedDestination
 	Binding         *ObservationBindingReference
+	Pipeline        *ExternalPipelineReference `json:",omitempty"`
 }
 
 type ObservationVerificationClaim struct {
