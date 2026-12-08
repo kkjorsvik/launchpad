@@ -15,17 +15,63 @@
 .state-stale { color: var(--warn-fg); background: var(--warn-bg); border: 1px dashed #f79009; }
 .kind-tag { margin-left: 6px; padding: 1px 6px; color: var(--purple-fg); background: var(--purple-bg-2); border-radius: 6px; font-size: 10px; font-weight: 700; text-transform: uppercase; }
 
-/* Table */
-.observations-table th, .observations-table td { vertical-align: top; }
-.observations-table td { font-size: 13px; }
+/* Deployment list: a fixed-layout table that fits its column, and cards when the column is narrow. */
+.results-host { container: results / inline-size; }
+.obs-wrap { width: 100%; }
+.obs-table { width: 100%; table-layout: fixed; border-collapse: collapse; }
+.obs-table th { padding: 6px 8px; font-size: 11px; vertical-align: bottom; }
+.th-label { display: block; }
+.obs-table th .chip { display: flex; width: fit-content; min-height: 16px; margin-top: 4px; padding: 0 6px; font-size: 9.5px; }
+.obs-table td { padding: 10px 8px; font-size: 13px; vertical-align: top; overflow-wrap: anywhere; }
+.col-outcome { width: 11%; }
+.col-service { width: 15%; }
+.col-release { width: 19%; }
+.col-destination { width: 19%; }
+.col-reporter { width: 13%; }
+.col-flags { width: 13%; }
+.col-received { width: 10%; }
 .row-link { text-decoration: none; }
-.release-claim, .destination { display: flex; flex-direction: column; gap: 2px; }
-.destination-type { font-weight: 650; }
+.obs-service, .obs-reporter, .obs-release, .release-brief, .destination-brief { display: flex; flex-direction: column; gap: 3px; align-items: flex-start; }
+.obs-service-name { font-weight: 650; }
+.obs-env { color: var(--muted); font-size: 12px; }
+.destination-type, .artifact-name { font-weight: 650; }
 .destination-locator { color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
-.artifact-name { font-weight: 650; }
-.match { display: block; margin-top: 4px; font-size: 11px; color: var(--muted); }
-.match-matched { color: var(--ok-fg); }
-.match-unmatched, .match-ambiguous, .match-mismatch { color: var(--warn-fg); }
+.run-id, .release-brief code { color: var(--text-3); font-size: 12px; }
+.obs-cell-received time { color: var(--text-3); white-space: nowrap; }
+@container results (max-width: 900px) {
+  .obs-table, .obs-table tbody { display: block; }
+  .obs-table thead { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  .obs-table tr { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 18px; margin-bottom: 10px; padding: 12px 14px; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; }
+  .obs-table td { display: block; padding: 0; border-bottom: 0; }
+  .obs-table td::before { content: attr(data-label); display: block; margin-bottom: 3px; color: var(--muted); font-size: 10.5px; font-weight: 700; letter-spacing: .07em; text-transform: uppercase; }
+  .obs-cell-outcome, .obs-cell-service { grid-row: 1; }
+  .obs-cell-received { grid-column: 1 / -1; text-align: left; }
+  .obs-cell-received::before { display: inline; margin: 0 6px 0 0; }
+}
+@container results (max-width: 540px) {
+  .obs-table tr { grid-template-columns: minmax(0, 1fr); }
+  .obs-cell-outcome, .obs-cell-service { grid-row: auto; }
+}
+
+/* Evidence markers: one small vocabulary for where a value comes from. */
+.chip { display: inline-flex; align-items: center; min-height: 18px; padding: 0 7px; border: 1px solid transparent; border-radius: 99px; font-size: 10.5px; font-weight: 700; letter-spacing: .02em; line-height: 1; white-space: nowrap; }
+.chip-identity { color: var(--teal-fg); background: var(--teal-bg); border-color: var(--teal-line); }
+.chip-reported { color: var(--warn-fg-strong); background: var(--warn-bg); border-color: var(--warn-line); }
+.chip-derived { color: var(--info-fg); background: var(--info-bg); border-color: var(--info-line); }
+.chip-registered { color: var(--purple-fg); background: var(--purple-bg-2); border-color: var(--purple-line); }
+.chip-verified { color: var(--text-2); background: var(--chip); border-color: var(--line-strong); }
+.chip-authorization { color: var(--text-2); background: var(--surface-2); border-color: var(--line-strong); }
+.chip-tone-ok { color: var(--ok-fg); background: var(--ok-bg); border-color: var(--ok-line); }
+.chip-tone-warn { color: var(--warn-fg); background: var(--warn-bg); border-color: var(--warn-line); }
+.chip-tone-info { color: var(--text-3); background: var(--chip); border-color: var(--line); }
+.chip-stale { color: var(--warn-fg); background: var(--warn-bg); border: 1px dashed var(--warn-line); }
+.chip-disputed { color: var(--danger-fg); background: var(--danger-bg); border-color: var(--danger-line); }
+.evidence-legend { display: grid; gap: 6px; margin: 8px 0 0; padding: 0; list-style: none; font-size: 12.5px; }
+.legend-more { margin-top: 8px; }
+.legend-more > summary, .evidence-more > summary { color: var(--link); font-size: 12.5px; font-weight: 600; cursor: pointer; }
+.evidence-more { margin: 6px 0 0; }
+.evidence-more p { max-width: 78ch; margin: 6px 0 0; color: var(--text-3); font-size: 13px; line-height: 1.55; }
+.status-chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 14px; }
 
 /* Flags */
 .flag-pills { display: inline-flex; flex-wrap: wrap; gap: 4px; }

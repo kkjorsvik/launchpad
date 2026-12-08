@@ -1,4 +1,10 @@
-# Web console (v0.1 frontend)
+# Web console
+
+> **v0.2, increment 1 (application shell and developer navigation).** The sidebar, the page layout, the compact
+> deployment table, the shared evidence language and the dashboard building blocks described in
+> [Application shell and navigation](#application-shell-and-navigation-v02) replace the v0.1 horizontal navigation. The rest
+> of this document describes how the console is built and which endpoints it uses; where it still mentions the v0.1
+> Catalog or Delivery pages, read the table in that section.
 
 This document is the frontend assessment for Launchpad v0.1: what the console
 is, how it is built, which screens map to which API endpoints, what the API
@@ -39,32 +45,25 @@ The generated files are committed; CI fails if they differ from a fresh build.
 
 ```
 Console
-├── Overview                 (admin, existing)
-├── Services                 (all signed-in users)   ← increment 2
-│   ├── catalog list         #/services?q=
-│   ├── register (admin)     #/services/new                        ← increment 4
-│   ├── service detail       #/services/{service_id}
-│   └── release detail       #/services/{service_id}/releases/{release_id}
-├── Deployments              (all signed-in users)
-│   ├── list + filters       #/deployments?state=&service_id=&...
-│   └── detail + timeline    #/deployments/{observation_id}
-├── Catalog                  (admin, existing)
-├── Delivery                 (admin, existing)
-├── Onboarding               (admin)                 ← increment 5
-│   ├── choose a service     #/onboarding
-│   └── guided workflow      #/onboarding/{service_id}?environment_id=&machine_id=
-├── Destinations             (admin)                 ← increment 3
-│   ├── inventory            #/destinations?service_id=&environment_id=&enabled=
-│   ├── register (admin)     #/destinations/new?service_id=&environment_id=
-│   ├── detail + revisions   #/destinations/{binding_id}   (revise, disable)
-│   └── revise               #/destinations/{binding_id}/edit
-├── Providers                (admin)                 #/providers
-│   ├── register             #/providers/new
-│   └── edit                 #/providers/{connection_id}/edit
-├── Machine identities       (admin)                 #/machines
-│   ├── create               #/machines/new
-│   └── detail               #/machines/{machine_id}   (source, grants, credentials)
-└── Organization & access    (admin, existing)
+├── WORKSPACE
+│   ├── Overview                 (admin)   #/overview            recent reports, the places to start
+│   ├── Services                 (all)     #/services
+│   │   ├── catalog list         #/services?q=
+│   │   ├── register (admin)     #/services/new
+│   │   ├── service detail       #/services/{service_id}         + record a release, source repositories (admin)
+│   │   └── release detail       #/services/{service_id}/releases/{release_id}
+│   ├── Deployments              (all)     #/deployments?state=&service_id=&...
+│   │   └── detail + timeline    #/deployments/{observation_id}
+│   └── Onboarding               (admin)   #/onboarding, #/onboarding/{service_id}?environment_id=&machine_id=
+├── PLATFORM                     (admin)
+│   ├── Destinations             #/destinations, /new, /{binding_id}, /{binding_id}/edit
+│   ├── Providers                #/providers, /new, /{connection_id}/edit
+│   └── Machine identities       #/machines, /new, /{machine_id}
+└── ADMINISTRATION               (admin)
+    ├── Projects                 #/projects
+    ├── Environments             #/environments
+    ├── Organization and access  #/organization       people, teams, invitations
+    └── Experimental delivery configuration   #/experimental   validation-only requests, environment access grants
 ```
 
 The role comes from `GET /v1/me` (`organization_role`), which also supplies the
@@ -82,6 +81,85 @@ Sign-in has five outcomes, kept distinct:
 | 200 | 403 | "Access denied", no retry |
 | 200 | 5xx, network or unexpected body | "Could not complete the request" with **Try again**. This is neither signed out nor denied. |
 | 200 | 200 | The console, as `admin` or `member`. An unknown role fails closed as an unexpected response. |
+
+## Application shell and navigation (v0.2)
+
+The v0.1 console had ten horizontal tabs, two generations of pages (Catalog and Delivery beside Services and
+Destinations) and wide tables. The shell is now a top bar (organization, theme, session) and a **grouped sidebar**:
+Workspace, Platform and Administration (above). Entries exist only for functionality that exists.
+
+**Sidebar.** Links carry the router's addresses, so they open normally in a new tab; a plain click is handled in place.
+On a desktop the sidebar collapses to an icon rail (the choice is remembered in `localStorage` under
+`launchpad.console.nav`; icons get a tooltip and the labels stay available to assistive technology). On a screen up to
+900 px wide it is an off-canvas **drawer** opened from a menu button: focus moves into it, Tab stays inside it, Escape,
+the close button and the backdrop close it and return focus to the menu button, and the page behind it is `inert`.
+Administrator-only entries are hidden for members and a group with no visible entry loses its heading. The server still
+enforces access on every request. The behaviour is in `src/ui/shell.ts`, the markup in `index.html`, the layout in
+`src/styles/shell.css`.
+
+**Old addresses.** `#/catalog` now opens Services and `#/delivery` opens Environments, and the address bar is corrected
+without adding a history entry. Everything else keeps its address.
+
+**Where the v0.1 pages went.**
+
+| v0.1 page and function | Now |
+| --- | --- |
+| Catalog: projects | **Administration, Projects** |
+| Catalog: service list and registration | **Workspace, Services** (the Services page already did both; the older duplicate is no longer shown) |
+| Catalog: record a release, source repositories | **Services**, on a service's page: **Record a release** and **Source repositories** open the same forms below it (administrators) |
+| Delivery: environments | **Administration, Environments** |
+| Delivery: environment access (request, approve, logs, secrets capabilities) | **Experimental delivery configuration** |
+| Delivery and Catalog: validation-only deployment requests | **Experimental delivery configuration**, with a service picker. They are not part of observed mode. |
+| Organization and access | **Administration, Organization and access** (unchanged) |
+
+Nothing was removed from the server or from authorization. The older Catalog service list and register form are still in
+the HTML only because `src/legacy/console.js` binds to them; no page shows them, and they go when that code is replaced.
+The Catalog table's column sorting and team, project and environment filters are not carried over: the Services page has
+search only. That is a known gap, not an operation.
+
+**Experimental delivery configuration** keeps the experimental, validation-only request flow apart from normal deployment
+observation. Its page says that Launchpad does not deploy, that nothing on it is part of observed mode, and that cloud
+execution is disabled. Only this page uses an environment's approval policy and the request and approve capabilities;
+observed-mode reporting uses machine identities and their grants. The backend routes and their authorization are unchanged.
+
+### Deployment list
+
+One fixed-width table that fits its column at normal widths, without horizontal scrolling: **Outcome**, **Service**
+(with the environment beneath), **Release** (artifact, short digest and how it compares with registered releases),
+**Destination** (one line), **Reporter** (the CI system and a short run ID), **Flags** and **Received**. Run IDs and
+digests are shortened with the complete value on hover, on the deployment page and with a copy control there. Filters
+and "Load more" are unchanged. When the content column is narrower than 900 px (the layout uses a container query, so it
+depends on the room left by the sidebar, not on the screen) each row becomes a card that keeps every column, with a label
+on each value; the table's ARIA roles are set explicitly so assistive technology still announces a table.
+
+### Evidence language
+
+One vocabulary for where a value comes from, in `src/ui/evidence.ts`, used by the list, the detail page and the overview:
+
+| Marker | Means |
+| --- | --- |
+| **Reporter** | who sent the reports (an authenticated machine identity); not proof the content is true |
+| **Reported** | a claim from the external pipeline, stored as received |
+| **Derived** | computed by Launchpad from its own records; the destination is not inspected |
+| **Registered** | configuration an administrator registered; not checked against infrastructure |
+| **Verified** | confirmed by Launchpad against the real destination. In v0.1 and v0.2 increment 1 there is nothing here. |
+| **Authorization: Not evaluated** | Launchpad did not authorize or approve the deployment and has not assessed whether it was authorized |
+| **Matched / Unmatched / Ambiguous / ...** | how a reported release compares with registered releases; an unmatched release is never created from a claim |
+| **Stale**, **Disputed** | an unfinished run with no report for 24 hours (unknown, not failed); reports that disagree (no verdict is chosen) |
+
+The explanation is shown once per page, behind a "Key to the markers" disclosure on the list and a "What this means"
+disclosure in each evidence panel, instead of in every panel and row. An outcome pill is read out as "Reported
+outcome: Succeeded", and no row or panel presents a reported success as verified runtime health.
+
+### Dashboard building blocks
+
+`src/ui/dashboard.ts` provides `metricCard` and `metricGrid`, `statusSummary` (a proportional bar whose legend, with counts
+and shares, is the accessible content), `chartFrame` (a figure whose text alternative is required), `activityList`,
+`dashPanel` and `loadPanel` (loading, empty and error-with-retry states, and cancellation). They fetch nothing and take
+no invented values. The Overview uses them for **Recent deployments** and **Latest reports by outcome**, read from the existing
+deployment-observation list, and says how much it covers: the 25 most recent reports, "not all deployments", and that
+they are claims. When the operational dashboard and service summary APIs land, pages can pass their data to the same
+components. Test fixtures are labelled as demonstration data and live only under `test/`.
 
 ## Route inventory and API mapping
 
@@ -145,8 +223,10 @@ explanations, and the labels never blur:
    ("Nothing. Launchpad has not independently checked…").
 
 Every page states that deployments were observed, not executed, and that
-authorization was not evaluated. Timelines show the reporter's clock and
-Launchpad's receipt time separately.
+authorization was not evaluated, once and briefly: the one-line banner, the
+markers described under [Evidence language](#evidence-language), and a
+disclosure for the long explanation, rather than a paragraph in every panel.
+Timelines show the reporter's clock and Launchpad's receipt time separately.
 
 Secrets: the console never renders a machine credential secret. The
 credential screen, when it lands, may show a secret only in the response to the
@@ -570,21 +650,18 @@ by `demo.sh selftest` and by unit tests that run with `npm test`.
 
 ### The experimental deployment-request interface
 
-The older **Catalog** service page still has a **Request a deployment** form. It is
-the interface to the experimental, validation-only request foundation, and it is
-**not part of observed mode**:
+The **Experimental delivery configuration** page (under Administration) holds the **Validation-only deployment requests**
+form and the environment access grants. It is the interface to the experimental request foundation, and it is **not part
+of observed mode**:
 
-- It sits in a collapsed panel labelled **Experimental** with a note that Launchpad
-  does not deploy. A request follows the environment's approval policy and, once
-  eligible, becomes a job for a local validation-only worker. Nothing is deployed,
-  and cloud execution stays disabled.
-- Only this interface uses an environment's **approval policy** and the
-  **request** and **approve** capabilities of environment access grants. Observed-mode
-  reporting does not: it uses machine identities and their `release.register` and
-  `deployment.observation.report` grants.
-- The backend routes and their authorization are unchanged; only how the console
-  presents them changed. To see what pipelines have deployed use **Deployments**;
-  to connect a pipeline use **Onboarding**.
+- The page says so at the top: Launchpad does not deploy; a request follows the environment's approval policy and, once
+  eligible, becomes a job for a local validation-only worker; nothing is deployed and cloud execution stays disabled.
+- Only this page uses an environment's **approval policy** and the **request** and **approve** capabilities of
+  environment access grants. Observed-mode reporting does not: it uses machine identities and their `release.register`
+  and `deployment.observation.report` grants. Environments themselves are created on the **Environments** page.
+- The release panel under a service on the Services page no longer carries the request form.
+- The backend routes and their authorization are unchanged; only how the console presents them changed. To see what
+  pipelines have deployed use **Deployments**; to connect a pipeline use **Onboarding**.
 
 ## Verifying
 
