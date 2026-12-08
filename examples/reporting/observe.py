@@ -101,7 +101,24 @@ def main():
         # Keep the immutable header independent of the registration outcome:
         # known digests and revisions support correlation even after a lost
         # response or conflict; do not infer success or blindly retry a POST.
-        raw_header["release"] = claims
+        if "release" in raw_header:
+            # Native preparation can retain reviewed repository URLs, which
+            # disambiguate linked releases from historical commit-only ones.
+            # Never allow a prebuilt header to change the artifact or commit
+            # claims, or introduce a guessed/registration-dependent release ID.
+            supplied = raw_header["release"]
+            if (not isinstance(supplied, dict) or set(supplied) != {"artifacts", "sources"}
+                    or supplied["artifacts"] != claims["artifacts"]
+                    or not isinstance(supplied["sources"], list)
+                    or len(supplied["sources"]) != len(claims["sources"])):
+                raise ValueError("inconsistent prepared release claims")
+            for actual, expected in zip(supplied["sources"], claims["sources"]):
+                if (not isinstance(actual, dict) or set(actual) - {"commit", "repository_url"}
+                        or actual.get("commit") != expected["commit"]
+                        or ("repository_url" in actual and not isinstance(actual["repository_url"], str))):
+                    raise ValueError("inconsistent prepared source claims")
+        else:
+            raw_header["release"] = claims
         if args.run_id:
             if "run" in raw_header:
                 raise ValueError("prepared run and explicit run ID are mutually exclusive")

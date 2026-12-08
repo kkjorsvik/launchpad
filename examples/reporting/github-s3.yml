@@ -9,12 +9,12 @@
   shell: bash
   run: |
     set +x
-    if python3 examples/reporting/prepare.py --target ci/s3-target.json \
-      --output lp-report --commit "$GITHUB_SHA" --digest "$BUNDLE_DIGEST" \
+    if launchpad-report prepare github-actions --target ci/s3-target.json \
+      --output lp-report --digest "$BUNDLE_DIGEST" \
       --object-version "$BUNDLE_VERSION"; then
       python3 examples/reporting/observe.py --release lp-report/release.json \
-        --header lp-report/header.json --evidence-dir lp-report --run-id "$GITHUB_REPOSITORY_ID:$GITHUB_RUN_ID:$GITHUB_JOB" \
-        --attempt "$GITHUB_RUN_ATTEMPT" -- ./ci/deploy-s3 "$BUNDLE_VERSION" "$BUNDLE_DIGEST"
+        --header lp-report/header.json --evidence-dir lp-report \
+        -- ./ci/deploy-s3 "$BUNDLE_VERSION" "$BUNDLE_DIGEST"
     else
       unset LAUNCHPAD_MACHINE_CREDENTIAL LAUNCHPAD_MACHINE_CREDENTIAL_FILE
       ./ci/deploy-s3 "$BUNDLE_VERSION" "$BUNDLE_DIGEST"

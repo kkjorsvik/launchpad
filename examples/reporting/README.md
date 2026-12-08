@@ -44,8 +44,9 @@ The artifact bucket/key/version is distinct from the website destination
 bucket/prefix and expected account. Do not use an S3 ETag as SHA-256. The
 existing process must deploy those bytes and check its own success. No signed
 URLs, provider credentials or access tokens belong in either target file.
-If a service is linked to a verified repository, add service_repository_id
-to the target JSON so prepare.py generates its source snapshot.
+If a service is linked to a verified repository, configure
+service_repository_id and service_repository_url in the reviewed target JSON.
+See [repository-associated migration](linked-repositories.md) for exact steps.
 
 The templates assume the existing build supplies a verified digest/version
 and the existing deployment script waits for its real terminal outcome.
@@ -129,8 +130,8 @@ add `--omit-url`. On older versions, provide `--attempt` for restarts.
 The template's default event filter is a push to main; adjust it only to your
 reviewed release triggers. Keep launchpad-report and the existing Python
 observe.py wrapper in the reviewed job image (no Woodpecker SDK required).
-The other CI templates continue to work unchanged and can supply optional
-pipeline references via the generic observation JSON.
+The GitHub templates use the matching native GitHub preparation command;
+Jenkins and other CI tools can continue using the generic JSON workflow.
 
 Preparation itself is offline. If it fails, the template unsets reporting
 credential variables and invokes the existing deployment script; the job
