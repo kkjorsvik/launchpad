@@ -108,6 +108,8 @@ func newHandler(organizationID domain.OrganizationID, repository Repository, aut
 	mux.Handle("GET /v1/services/{serviceID}/releases/{releaseID}", RequireAuthentication(authenticator, http.HandlerFunc(h.getServiceRelease)))
 	mux.Handle("GET /v1/catalog-metadata", RequireAuthentication(authenticator, http.HandlerFunc(h.listCatalogMetadata)))
 	mux.Handle("GET /v1/services", RequireAuthentication(authenticator, http.HandlerFunc(h.listServices)))
+	mux.Handle("GET /v1/dashboard/summary", RequireAuthentication(authenticator, http.HandlerFunc(h.dashboardSummary)))
+	mux.Handle("GET /v1/service-summaries", RequireAuthentication(authenticator, http.HandlerFunc(h.serviceOperationalSummaries)))
 	mux.Handle("GET /v1/deployment-requests/{requestID}/approval-status", RequireAuthentication(authenticator, http.HandlerFunc(h.requestApprovalStatus)))
 	h.registerManagementRoutes(mux, authenticator)
 	h.registerProviderConnectionRoutes(mux, authenticator)
