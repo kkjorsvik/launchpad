@@ -534,6 +534,26 @@ choosing Auto again removes it. Nothing about the choice is sent to the server.
 - Browser support: `light-dark()` needs a 2024-or-later browser (Chrome/Edge 123,
   Firefox 120, Safari 17.5).
 
+## Final v0.1 review and the v0.2 backlog
+
+Before the first public release the console was reviewed end to end against a
+disposable demonstration installation (administrator, member and returning
+operator personas, both themes, empty, error and narrow-viewport states). The
+[console review](v0.1-console-review.md) records the method, what was not
+covered and thirteen findings. It found no release-blocking console defect;
+two items need an owner decision before publishing (the legacy "Request a
+deployment" form, finding F13, and the missing repository `LICENSE`). Nothing in
+the console code was changed by the review.
+
+The [v0.2 UX backlog](v0.2-ux-backlog.md) turns the findings into
+recommendations, and says for each whether the existing APIs are enough or
+backend work is needed. The v0.1 feature set stays frozen.
+
+The screenshots in the repository `README.md` and in `docs/images/` show
+synthetic demonstration data only (a fictional organization, reserved example
+domains and the documentation account number `123456789012`), at a fixed
+1280 by 800 viewport.
+
 ## Verifying
 
 Local checks (from `web/console`): `npm ci && npm run check`.
