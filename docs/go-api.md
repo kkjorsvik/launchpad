@@ -18,6 +18,7 @@ are authoritative for wire schemas, pagination and error codes.
 | `GET /health` | Unchanged liveness response; no identity required. |
 | `GET /ready` | Runtime executable readiness (bounded database pool probe); no identity required. See [runtime observability](runtime-observability.md). |
 | `GET /v1/me`, `GET /v1/environment-metadata` | Authorized [console context](../platform/api/console-context.md). |
+| `GET /v1/dashboard/summary`, `GET /v1/service-summaries` | Authorized operational read [summaries](../platform/api/operational-summaries.md), rolling time ranges and bounded service pages. |
 | `GET /v1/services` | Lists only services `domain.Authorize` says the caller may view. |
 | `POST /v1/services` | Registers service metadata for an owning team and optionally binds environments. |
 | `GET /v1/services/{serviceID}` | [Service detail](../platform/api/catalog-reads.md), same visibility as list. |
