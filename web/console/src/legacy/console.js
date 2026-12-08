@@ -13,21 +13,25 @@ let catalogSort = { key: "name", direction: "asc" };
 let selectedTeam = null;
 let selectedEnvironment = null;
 let selectedService = null;
+let experimentalService = null;
 let selectedRepositoryService = null;
 let deploymentIdempotencyKey = newDeploymentIdempotencyKey();
 let activeConsolePage = "overview";
 
+// [title, subtitle, navigation group]. Pages without a navigation entry of their own are not listed.
+// "catalog" and "delivery" were pages of the v0.1 console; src/app.ts redirects them (see pageAliases).
 const consolePages = {
-  overview: ["Overview", "Your organization, services, and delivery activity at a glance."],
-  services: ["Services", "The services registered in Launchpad, who owns them, and the releases registered for them. Registering a release records what was built; it does not deploy it."],
-  deployments: ["Deployments", "What your CI/CD systems have reported deploying. Launchpad records and correlates these reports; it did not run the deployments."],
-  catalog: ["Catalog", "Browse services and group related work into projects."],
-  delivery: ["Delivery", "Manage releases, deployment requests, environments, and capabilities."],
-  onboarding: ["Onboarding", "Bring an existing service into observed mode: Launchpad records what your pipeline reports. It never runs, approves or verifies a deployment."],
-  destinations: ["Destinations", "Registered deployment destinations and how services and environments are associated with them. This is configuration Launchpad holds, not an inspection of the infrastructure."],
-  providers: ["Providers", "External providers registered with Launchpad and whether their configuration is complete. Registration is not a connection test."],
-  machines: ["Machine identities", "Automation identities that report deployments to Launchpad, and when they last reported."],
-  organization: ["Organization & access", "Manage teams, people, roles, and invitations."],
+  overview: ["Overview", "Your organization, recent reports and the places to start.", "Workspace"],
+  services: ["Services", "The services registered in Launchpad, who owns them, and the releases registered for them. Registering a release records what was built; it does not deploy it.", "Workspace"],
+  deployments: ["Deployments", "What your CI/CD systems have reported deploying. Launchpad records and correlates these reports; it did not run the deployments.", "Workspace"],
+  onboarding: ["Onboarding", "Bring an existing service into observed mode: Launchpad records what your pipeline reports. It never runs, approves or verifies a deployment.", "Workspace"],
+  destinations: ["Destinations", "Registered deployment destinations and how services and environments are associated with them. This is configuration Launchpad holds, not an inspection of the infrastructure.", "Platform"],
+  providers: ["Providers", "External providers registered with Launchpad and whether their configuration is complete. Registration is not a connection test.", "Platform"],
+  machines: ["Machine identities", "Automation identities that report deployments to Launchpad, and when they last reported.", "Platform"],
+  projects: ["Projects", "Group related services for discovery.", "Administration"],
+  environments: ["Environments", "Named targets such as development, staging and production that services are associated with.", "Administration"],
+  organization: ["Organization and access", "Manage teams, people, roles, and invitations.", "Administration"],
+  experimental: ["Experimental delivery configuration", "An experimental, validation-only request flow. It is not part of observed mode and it does not deploy.", "Administration"],
 };
 
 function showConsolePage(page) {
@@ -36,14 +40,16 @@ function showConsolePage(page) {
   for (const element of document.querySelectorAll("[data-console-page]")) {
     element.classList.toggle("page-inactive", element.dataset.consolePage !== page);
   }
-  for (const button of document.querySelectorAll("#console-navigation [data-page]")) {
-    const selected = button.dataset.page === page;
-    button.classList.toggle("is-active", selected);
-    if (selected) button.setAttribute("aria-current", "page");
-    else button.removeAttribute("aria-current");
+  for (const link of document.querySelectorAll("#console-navigation [data-page]")) {
+    const selected = link.dataset.page === page;
+    link.classList.toggle("is-active", selected);
+    if (selected) link.setAttribute("aria-current", "page");
+    else link.removeAttribute("aria-current");
   }
   byId("workspace-title").textContent = consolePages[page][0];
   byId("workspace-subtitle").textContent = consolePages[page][1];
+  byId("workspace-eyebrow").textContent = consolePages[page][2];
+  if (page === "experimental") void refreshExperimentalPickers();
   // Lets the router keep the address bar in step with the visible page.
   document.dispatchEvent(new CustomEvent("launchpad:page", { detail: page }));
 }
@@ -526,36 +532,84 @@ function formatOutcomeCode(code) {
   return Object.prototype.hasOwnProperty.call(labels, code) ? labels[code] : String(code).replaceAll("_", " ");
 }
 
+// The release panel on the Services page: record a release and see the releases registered for a service.
 async function openServiceReleases(service, preserveNotice = false) {
-  if (selectedService?.id !== service.id) deploymentIdempotencyKey = newDeploymentIdempotencyKey();
   selectedService = service;
   selectedService.releases = [];
-  showConsolePage("delivery");
   byId("service-repository-detail").hidden = true;
   byId("selected-service-name").textContent = `${service.name} releases`;
   byId("service-release-detail").hidden = false;
   if (!preserveNotice) showNotice("");
   try {
-    const [releasesResult, requestsResult, repositoriesResult] = await Promise.all([
+    const [releasesResult, repositoriesResult] = await Promise.all([
       api(`/v1/services/${encodeURIComponent(service.id)}/releases`),
-      api(`/v1/services/${encodeURIComponent(service.id)}/deployment-requests`),
       api(`/v1/services/${encodeURIComponent(service.id)}/repositories`),
     ]);
     const releases = Array.isArray(releasesResult) ? releasesResult : [];
-    const requests = Array.isArray(requestsResult) ? requestsResult : [];
     const repositories = Array.isArray(repositoriesResult) ? repositoriesResult : [];
     selectedService.repositories = repositories;
     selectedService.releases = releases;
     renderReleaseSourceFields(repositories);
-    renderReleases(Array.isArray(releases) ? releases : []);
-    renderDeploymentRequestOptions(service, releases);
-    renderDeploymentRequests(requests);
+    renderReleases(releases);
     byId("service-release-detail").scrollIntoView({ behavior: "smooth", block: "start" });
     return true;
   } catch (error) {
     showNotice(`Could not load ${service.name} releases: ${error.message}`, "error");
     return false;
   }
+}
+
+// The experimental, validation-only request panel. Separate from the release panel on purpose: it is not part of observed mode.
+async function openExperimentalRequests(service, preserveNotice = false) {
+  if (experimentalService?.id !== service.id) deploymentIdempotencyKey = newDeploymentIdempotencyKey();
+  experimentalService = service;
+  if (!preserveNotice) showNotice("");
+  try {
+    const [releasesResult, requestsResult] = await Promise.all([
+      api(`/v1/services/${encodeURIComponent(service.id)}/releases`),
+      api(`/v1/services/${encodeURIComponent(service.id)}/deployment-requests`),
+    ]);
+    const releases = Array.isArray(releasesResult) ? releasesResult : [];
+    renderDeploymentRequestOptions(service, releases);
+    renderDeploymentRequests(Array.isArray(requestsResult) ? requestsResult : []);
+    return true;
+  } catch (error) {
+    showNotice(`Could not load ${service.name} requests: ${error.message}`, "error");
+    return false;
+  }
+}
+
+// The two pickers on the experimental page, filled from the server each time the page opens.
+async function refreshExperimentalPickers() {
+  try {
+    const [services, environments] = await Promise.all([api("/v1/services"), api("/v1/environments")]);
+    catalogServices = Array.isArray(services) ? services : catalogServices;
+    if (Array.isArray(environments)) organizationEnvironments = environments;
+  } catch {
+    return; // keep the lists from sign-in; a failure here must not break the page
+  }
+  fillPicker(byId("experimental-service"), "Choose a service", catalogServices.map((x) => [x.id, x.name]), experimentalService?.id);
+  fillPicker(byId("experimental-environment"), "Choose an environment", organizationEnvironments.map((x) => [x.id, x.name]), selectedEnvironment?.id);
+}
+
+function fillPicker(select, placeholder, entries, selectedId) {
+  select.replaceChildren(new Option(placeholder, ""));
+  for (const [id, name] of entries) select.append(new Option(name, id));
+  select.value = selectedId && entries.some(([id]) => id === selectedId) ? selectedId : "";
+}
+
+// Hides the panels that belong to one service, so they do not follow the person to another page or service.
+function closeServicePanels() {
+  byId("service-release-detail").hidden = true;
+  byId("service-repository-detail").hidden = true;
+}
+
+// Called by the Services page for administrators: opens one of the legacy administrative panels below it.
+function openServiceAdminPanel(panel, service) {
+  const target = { id: service.id, name: service.name };
+  if (panel === "releases") return openServiceReleases(target);
+  if (panel === "repositories") return openServiceRepositories(target);
+  return Promise.resolve(false);
 }
 
 function renderServiceRepositories(links) {
@@ -668,12 +722,12 @@ async function unlinkServiceRepository(link, button) {
 
 async function createDeploymentRequest(event) {
   event.preventDefault();
-  if (!selectedService) return;
+  if (!experimentalService) return;
   const form = byId("deployment-request-form");
   const submit = form.querySelector("button[type=submit]");
   submit.disabled = true;
   try {
-    const request = await api(`/v1/services/${encodeURIComponent(selectedService.id)}/deployment-requests`, {
+    const request = await api(`/v1/services/${encodeURIComponent(experimentalService.id)}/deployment-requests`, {
       method: "POST",
       headers: { "Idempotency-Key": deploymentIdempotencyKey },
       body: JSON.stringify({
@@ -683,7 +737,7 @@ async function createDeploymentRequest(event) {
     });
     deploymentIdempotencyKey = newDeploymentIdempotencyKey();
     showNotice(`Deployment request recorded (${request.status}). No deployment was started.`, "success");
-    await openServiceReleases(selectedService, true);
+    await openExperimentalRequests(experimentalService, true);
   } catch (error) {
     showNotice(`Could not create deployment request: ${error.message}`, "error");
   } finally {
@@ -700,7 +754,7 @@ async function recordApproval(request, decision, button) {
       method: "POST",
       body: JSON.stringify({ decision }),
     });
-    if (await openServiceReleases(selectedService, true)) {
+    if (await openExperimentalRequests(experimentalService, true)) {
       showNotice(decision === "approved"
         ? "Request approved and queued. No worker has run it; no deployment was started."
         : "Deployment request rejected. No deployment was started.", "success");
@@ -765,8 +819,11 @@ function renderEnvironments(environments) {
     const manage = document.createElement("button");
     manage.className = "button button-small button-manage";
     manage.type = "button";
-    manage.textContent = "Manage access";
-    manage.addEventListener("click", () => openEnvironmentGrants(environment));
+    manage.textContent = "Experimental access";
+    manage.addEventListener("click", () => {
+      showConsolePage("experimental");
+      void openEnvironmentGrants(environment);
+    });
     actions.append(manage);
     row.append(actions);
     body.append(row);
@@ -1264,19 +1321,29 @@ byId("grant-principal-kind").addEventListener("change", renderGrantPrincipalOpti
 byId("team-member-form").addEventListener("submit", addTeamMember);
 byId("close-team-detail").addEventListener("click", () => { byId("team-detail").hidden = true; });
 byId("close-environment-grants").addEventListener("click", () => { byId("environment-grant-detail").hidden = true; });
-byId("close-service-releases").addEventListener("click", () => {
-  byId("service-release-detail").hidden = true;
-  showConsolePage("catalog");
-});
 byId("close-service-releases").addEventListener("click", () => { byId("service-release-detail").hidden = true; });
+byId("experimental-service").addEventListener("change", (event) => {
+  const service = catalogServices.find((x) => x.id === event.target.value);
+  if (service) void openExperimentalRequests(service);
+  else experimentalService = null;
+});
+byId("experimental-environment").addEventListener("change", (event) => {
+  const environment = organizationEnvironments.find((x) => x.id === event.target.value);
+  if (environment) void openEnvironmentGrants(environment);
+  else byId("environment-grant-detail").hidden = true;
+});
 byId("close-service-repositories").addEventListener("click", () => { byId("service-repository-detail").hidden = true; });
 byId("accept-form").addEventListener("submit", acceptInvitation);
 byId("copy-token").addEventListener("click", copyToken);
 byId("sign-out").addEventListener("click", signOut);
 byId("refresh").addEventListener("click", loadAdminView);
 byId("console-navigation").addEventListener("click", (event) => {
-  const button = event.target.closest("[data-page]");
-  if (button) showConsolePage(button.dataset.page);
+  const link = event.target.closest("[data-page]");
+  if (!link) return;
+  // The link's address is the router's; a plain click is handled here, a modified click opens it normally.
+  if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey || event.button !== 0) return;
+  event.preventDefault();
+  showConsolePage(link.dataset.page);
 });
 document.querySelectorAll("[data-open-page]").forEach((button) => {
   button.addEventListener("click", () => showConsolePage(button.dataset.openPage));
@@ -1284,4 +1351,4 @@ document.querySelectorAll("[data-open-page]").forEach((button) => {
 
 // The console shell (src/main.ts) decides what to show after sign-in and calls
 // loadAdminView only for organization administrators.
-export { loadAdminView, showConsolePage, showNotice, showView };
+export { closeServicePanels, loadAdminView, openServiceAdminPanel, showConsolePage, showNotice, showView };

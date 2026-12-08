@@ -330,9 +330,27 @@ describe("console shell", () => {
     });
 
     it("still keeps members off the administrator pages", async () => {
-      window.location.hash = "#/catalog";
+      window.location.hash = "#/organization";
       await boot(catalog(member));
       expect(activePage()).toBe("deployments");
+      stop();
+      window.location.hash = "#/experimental";
+      await boot(catalog(member));
+      expect(activePage()).toBe("deployments");
+    });
+
+    it("shows a member only the workspace group, with its heading", async () => {
+      await boot(catalog(member));
+      expect(navLabels()).toEqual(["Services", "Deployments"]);
+      const visibleGroups = [...document.querySelectorAll<HTMLElement>(".nav-group")].filter((g) => !g.hidden).map((g) => g.querySelector(".nav-group-label")!.textContent);
+      expect(visibleGroups).toEqual(["Workspace"]);
+    });
+
+    it("sends an old Catalog address to Services and corrects the address bar", async () => {
+      window.location.hash = "#/catalog";
+      await boot(catalog(member));
+      expect(activePage()).toBe("services");
+      expect(window.location.hash).toBe("#/services");
     });
 
     it("moves from a deployment to its registered release", async () => {
@@ -349,7 +367,8 @@ describe("console shell", () => {
   describe("administrator", () => {
     it("keeps the existing administration pages and adds Deployments", async () => {
       const calls = await boot(admin);
-      expect(navLabels()).toEqual(["Overview", "Services", "Deployments", "Catalog", "Delivery", "Onboarding", "Destinations", "Providers", "Machine identities", "Organization & access"]);
+      expect(navLabels()).toEqual(["Overview", "Services", "Deployments", "Onboarding", "Destinations", "Providers", "Machine identities", "Projects", "Environments", "Organization and access", "Experimental delivery configuration"]);
+      expect([...document.querySelectorAll<HTMLElement>(".nav-group")].filter((g) => !g.hidden)).toHaveLength(3);
       expect(activePage()).toBe("overview");
       expect(document.getElementById("role-badge")!.textContent).toBe("Administrator");
       for (const path of ["/v1/me", "/v1/environment-metadata", "/v1/users", "/v1/invitations", "/v1/teams", "/v1/projects", "/v1/services"]) expect(paths(calls)).toContain(`GET ${path}`);
@@ -363,11 +382,39 @@ describe("console shell", () => {
       expect(window.location.hash).toBe("#/deployments");
       expect(activePage()).toBe("deployments");
       expect(document.querySelectorAll("#deployments-root tbody tr")).toHaveLength(1);
-      click("Catalog");
+      click("Projects");
       await settle(10);
-      expect(window.location.hash).toBe("#/catalog");
-      expect(activePage()).toBe("catalog");
-      expect(document.getElementById("workspace-title")!.textContent).toBe("Catalog");
+      expect(window.location.hash).toBe("#/projects");
+      expect(activePage()).toBe("projects");
+      expect(document.getElementById("workspace-title")!.textContent).toBe("Projects");
+      expect(document.getElementById("workspace-eyebrow")!.textContent).toBe("Administration");
+      expect(document.querySelector('#console-navigation [data-page="projects"]')!.getAttribute("aria-current")).toBe("page");
+      expect(document.querySelector('#console-navigation [data-page="deployments"]')!.hasAttribute("aria-current")).toBe(false);
+    });
+
+    it("sends the old Catalog and Delivery addresses to the pages that replaced them", async () => {
+      window.location.hash = "#/catalog";
+      await boot(admin);
+      expect(activePage()).toBe("services");
+      expect(window.location.hash).toBe("#/services");
+      stop();
+      window.location.hash = "#/delivery";
+      await boot(admin);
+      expect(activePage()).toBe("environments");
+      expect(window.location.hash).toBe("#/environments");
+    });
+
+    it("keeps experimental delivery configuration on its own page, away from observed workflows", async () => {
+      window.location.hash = "#/experimental";
+      await boot(admin);
+      expect(activePage()).toBe("experimental");
+      expect(document.getElementById("workspace-title")!.textContent).toBe("Experimental delivery configuration");
+      expect(document.getElementById("workspace-subtitle")!.textContent).toContain("does not deploy");
+      // Environments, the observed-mode entity, are on their own page and carry no request controls.
+      window.location.hash = "#/environments";
+      await settle(10);
+      expect(activePage()).toBe("environments");
+      expect(document.querySelector('[data-console-page="environments"] #deployment-request-form')).toBeNull();
     });
 
     it("returns to the list when Deployments is chosen while viewing a deployment", async () => {
@@ -471,7 +518,9 @@ describe("what an administrator can find from the overview", () => {
     const targets = [...tasks.querySelectorAll<HTMLElement>("[data-open-page]")].map((button) => button.dataset.openPage);
     expect(targets).toEqual(["onboarding", "services", "destinations", "machines", "providers", "deployments"]);
     for (const target of targets) expect(document.querySelector(`#console-navigation [data-page="${target}"]`), String(target)).not.toBeNull();
-    expect([...document.querySelectorAll<HTMLElement>(".overview-links > [data-open-page]")].map((b) => b.dataset.openPage)).toEqual(expect.arrayContaining(["catalog", "delivery", "organization"]));
+    const administration = [...document.querySelectorAll<HTMLElement>('section[aria-labelledby="admin-tasks-title"] [data-open-page]')].map((b) => b.dataset.openPage);
+    expect(administration).toEqual(["projects", "environments", "organization"]);
+    for (const target of administration) expect(document.querySelector(`#console-navigation [data-page="${target}"]`), String(target)).not.toBeNull();
   });
 
   it("opens the page a task card names", async () => {

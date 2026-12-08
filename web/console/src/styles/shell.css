@@ -1,0 +1,73 @@
+/* Application shell: top bar, grouped sidebar, content column. */
+
+:root {
+  --sidebar-w: 252px;
+  --sidebar-w-collapsed: 62px;
+  --topbar-h: 60px;
+}
+
+.topbar { position: sticky; top: 0; z-index: 30; gap: 12px; height: var(--topbar-h); }
+.topbar .brand { margin-right: auto; }
+.icon-button { display: inline-flex; align-items: center; justify-content: center; width: 36px; height: 36px; padding: 0; color: var(--text-3); background: transparent; border: 1px solid var(--line-strong); border-radius: 8px; cursor: pointer; }
+.icon-button:hover { color: var(--ink); background: var(--sidebar-hover); }
+.icon-button:focus-visible, .sidebar-collapse:focus-visible, .nav-item:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+
+.app-layout { display: grid; grid-template-columns: var(--sidebar-w) minmax(0, 1fr); align-items: start; }
+/* The footer lives in the content column, so the layout reaches the bottom of the page and the sticky sidebar stays put. */
+.app-content { display: flex; flex-direction: column; min-width: 0; min-height: calc(100vh - var(--topbar-h)); }
+.app-content .page-shell { flex: 1; }
+.app-layout.nav-collapsed { grid-template-columns: var(--sidebar-w-collapsed) minmax(0, 1fr); }
+.app-layout.no-nav { grid-template-columns: minmax(0, 1fr); }
+.app-layout.no-nav .sidebar { display: none; }
+
+.sidebar { position: sticky; top: var(--topbar-h); display: flex; flex-direction: column; height: calc(100vh - var(--topbar-h)); padding: 14px 10px 10px; overflow-y: auto; background: var(--surface); border-right: 1px solid var(--line); }
+.sidebar-head, .nav-close, .nav-toggle { display: none; }
+.console-navigation { display: flex; flex: 1; flex-direction: column; gap: 16px; }
+.nav-group-label { margin: 0 10px 6px; color: var(--eyebrow); font-size: 11px; font-weight: 700; letter-spacing: .09em; text-transform: uppercase; }
+.nav-list { display: grid; gap: 2px; margin: 0; padding: 0; list-style: none; }
+.nav-item { display: flex; align-items: center; gap: 10px; min-height: 36px; padding: 0 10px; color: var(--nav-text); border-radius: 8px; font-size: 13.5px; font-weight: 600; line-height: 1.25; text-decoration: none; }
+.nav-item:hover { color: var(--ink); background: var(--sidebar-hover); }
+.nav-item.is-active { color: var(--nav-active-fg); background: var(--sidebar-active); }
+.nav-icon { flex: none; }
+.sidebar-collapse { display: flex; align-items: center; gap: 10px; min-height: 36px; margin-top: 12px; padding: 0 10px; color: var(--muted); background: transparent; border: 0; border-top: 1px solid var(--line); border-radius: 0; font-size: 12.5px; font-weight: 600; cursor: pointer; }
+.sidebar-collapse:hover { color: var(--ink); }
+
+/* Collapsed rail (desktop): icons only; the labels stay available to assistive technology. */
+.nav-collapsed .sidebar { padding-inline: 8px; }
+.nav-collapsed .nav-label, .nav-collapsed .nav-group-label { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+.nav-collapsed .nav-item, .nav-collapsed .sidebar-collapse { justify-content: center; padding: 0; }
+.nav-collapsed .nav-group + .nav-group { padding-top: 10px; border-top: 1px solid var(--line); }
+.nav-collapsed .sidebar-collapse .nav-icon { transform: rotate(180deg); }
+
+/* The content column uses the width it is given, up to a comfortable maximum. */
+.page-shell { width: 100%; max-width: 1480px; margin: 0 auto; padding: 28px 32px 64px; }
+
+/* Narrow screens: the sidebar becomes a drawer. */
+.nav-backdrop { position: fixed; inset: 0; z-index: 40; background: var(--scrim); }
+@media (max-width: 900px) {
+  .app-layout, .app-layout.nav-collapsed { grid-template-columns: minmax(0, 1fr); }
+  .nav-toggle { display: inline-flex; }
+  .sidebar { position: fixed; inset: 0 auto 0 0; z-index: 50; width: min(86vw, 300px); height: 100dvh; padding-top: 10px; visibility: hidden; transform: translateX(-100%); transition: transform .2s ease, visibility 0s linear .2s; }
+  .sidebar.is-open { visibility: visible; transform: none; box-shadow: 0 0 40px rgb(0 0 0 / 28%); transition: transform .2s ease; }
+  .sidebar-head { display: flex; align-items: center; justify-content: space-between; padding: 0 4px 12px 10px; }
+  .sidebar-title { color: var(--ink); font-size: 14px; font-weight: 700; }
+  .nav-close { display: inline-flex; }
+  .sidebar-collapse { display: none; }
+  .nav-item { min-height: 44px; }
+}
+@media (max-width: 700px) { .page-shell { padding: 20px 16px 48px; } }
+@media (prefers-reduced-motion: reduce) { .sidebar, .sidebar.is-open { transition: none; } }
+
+/* Lists use the width they have: the card around a page is slimmer than the v0.1 card, and a page's own panels sit with a steady gap. */
+.page-shell .section-panel { padding: 18px 20px; }
+#overview-recent-root { margin-top: 20px; }
+@media (max-width: 700px) { .page-shell .section-panel { padding: 14px; } }
+
+/* The top bar keeps the menu, the theme, the role and sign-out on a phone by dropping the wordmark (the link keeps its name). */
+@media (max-width: 560px) {
+  .topbar { gap: 8px; }
+  .topbar .brand > span:not(.brand-mark) { display: none; }
+  .theme-toggle { padding: 0 8px; white-space: nowrap; }
+  .account-actions { gap: 6px; }
+  .account-actions .button { white-space: nowrap; }
+}

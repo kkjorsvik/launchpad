@@ -94,7 +94,8 @@ export function releaseFor(service, n) {
 }
 
 /**
- * Deployment observations, oldest first. `outcome` is one of succeeded, failed, rolled_back, no_change, in_progress.
+ * Deployment observations, oldest first. `outcome` is one of succeeded, failed, rolled_back, no_change, in_progress,
+ * or disputed (two finishing reports that disagree: the platform shows the evidence, not a verdict).
  * `registered: false` reports a release that was never registered, which Launchpad flags as unmatched.
  */
 export const observations = [
@@ -114,10 +115,11 @@ export const observations = [
   { service: "orders-worker", env: "dev", build: 1, run: 301, outcome: "succeeded" },
   { service: "orders-worker", env: "production", build: 1, run: 302, outcome: "succeeded" },
   { service: "orders-worker", env: "production", build: 2, run: 309, outcome: "in_progress" },
+  { service: "payments-gateway", env: "staging", build: 2, run: 66, outcome: "disputed" },
   { service: "payments-gateway", env: "production", build: 99, run: 70, outcome: "succeeded", registered: false },
 ];
 
-export const OUTCOMES = ["succeeded", "failed", "rolled_back", "no_change", "in_progress"];
+export const OUTCOMES = ["succeeded", "failed", "rolled_back", "no_change", "in_progress", "disputed"];
 
 /**
  * When each observation finished, in minutes before `now`. Spread over the last ~11 minutes, newest last, and always
@@ -153,6 +155,10 @@ export function observationRequest(obs, index, ids, now = new Date()) {
   else if (obs.outcome === "failed") done({ result: "failed", destination_effect: "unknown", failure: { code: "health" } });
   else if (obs.outcome === "rolled_back") {
     done({ result: "rolled_back", destination_effect: "restored", failure: { code: "health" }, rollback: { attempted: true, verified: true } });
+  } else if (obs.outcome === "disputed") {
+    // The same run reports success and then failure. Launchpad derives "disputed" and keeps both.
+    done({ result: "succeeded", destination_effect: "changed" });
+    events.push({ event_id: "finish-retry", sequence: 3, kind: "finished", occurred_at: iso(now, Math.max(finish - 1, 0)), data: { result: "failed", destination_effect: "unknown", failure: { code: "health" } } });
   } else if (obs.outcome !== "in_progress") throw new Error(`unknown outcome ${obs.outcome}`);
   const binding = ids.bindings[`${obs.service}/${obs.env}`];
   return {

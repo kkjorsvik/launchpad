@@ -35,8 +35,11 @@ describe("deployment list", () => {
     await settle();
     const banner = root.querySelector(".observed-banner")!;
     expect(banner.textContent).toContain("Observed, not executed");
-    expect(banner.textContent).toContain("did not execute or approve");
-    expect(banner.textContent).toContain("not independently verified");
+    expect(banner.textContent).toContain("did not run or approve");
+    expect(banner.textContent).toContain("has not verified");
+    // The long explanations are one disclosure, not repeated text.
+    expect(banner.querySelector("details summary")!.textContent).toBe("Key to the markers");
+    expect(banner.querySelectorAll(".chip").length).toBeGreaterThanOrEqual(4);
   });
 
   it("shows a loading state, then the rows with names resolved", async () => {
@@ -56,7 +59,8 @@ describe("deployment list", () => {
     expect(first).toContain("sha256:aaaaaaaa…aaaaaa");
     expect(first).toContain("aws-ecs");
     expect(first).toContain("github-actions");
-    expect(first).toContain("Matches a registered release");
+    expect(first).toContain("Matched");
+    expect(rows[0]!.querySelector(".chip-correlation")!.getAttribute("title")).toBe("Matches a registered release");
     expect(rows[0]!.querySelector("a")!.getAttribute("href")).toBe("#/deployments/obs_example");
     const second = rows[1]!.textContent!;
     expect(second).toContain("Failed");
@@ -66,15 +70,62 @@ describe("deployment list", () => {
     expect(root.textContent).toContain("2 deployments shown");
   });
 
-  it("labels columns as reported claims and does not claim Launchpad deployed anything", async () => {
+  it("labels the reported columns as reported claims and does not claim Launchpad deployed anything", async () => {
     stubFetch({ [listRoute]: () => page([runJson()]) });
     mountList();
     await settle();
-    const headers = [...root.querySelectorAll("th")].map((th) => th.textContent);
-    expect(headers).toContain("Reported outcome");
-    expect(headers).toContain("Release (as reported)");
-    expect(headers).toContain("Destination (as reported)");
+    const headers = [...root.querySelectorAll("th")].map((th) => th.firstChild!.textContent);
+    expect(headers).toEqual(["Outcome", "Service", "Release", "Destination", "Reporter", "Flags", "Received"]);
+    const marker = (label: string) => [...root.querySelectorAll("th")].find((th) => th.firstChild!.textContent === label)!.querySelector(".chip")?.textContent;
+    expect(marker("Outcome")).toBe("Reported");
+    expect(marker("Release")).toBe("Reported");
+    expect(marker("Destination")).toBe("Reported");
+    expect(marker("Reporter")).toBe("Reporter");
+    expect(marker("Flags")).toBe("Derived");
+    expect(marker("Received")).toBe("Derived");
+    // A succeeded deployment is read out as a report, never as verified health.
+    expect(root.querySelector(".state-pill")!.textContent).toBe("Reported outcome: Succeeded");
     expect(text()).not.toMatch(/deployed by launchpad|launchpad deployed/i);
+    expect(root.querySelector("table")!.textContent).not.toMatch(/verified|healthy/i); // the rows never present a claim as verified health
+  });
+
+  it("is a compact table: one fixed-width table, no scroll wrapper, shortened identifiers with the full value on hover", async () => {
+    const longRun = "b3fc97dd6a89e5d94e8cb9850dccc4439f3703f7c7c2a9ee6f00d860c8e0371e";
+    stubFetch({ [listRoute]: () => page([runJson({ reported: { run: { id: longRun, attempt: 2, job: "deploy" } } })]) });
+    mountList();
+    await settle();
+    expect(root.querySelector(".table-wrap")).toBeNull();
+    expect(root.querySelector("table.obs-table")).not.toBeNull();
+    expect(root.querySelectorAll("colgroup col")).toHaveLength(7);
+    const run = root.querySelector<HTMLElement>(".run-id")!;
+    expect(run.textContent).toBe("b3fc97dd… · attempt 2");
+    expect(run.title).toBe(longRun);
+    const digest = root.querySelector<HTMLElement>(".release-brief code")!;
+    expect(digest.textContent).toBe("sha256:aaaaaaaa…aaaaaa");
+    expect(digest.title).toMatch(/^sha256:a{64}$/);
+    expect(root.querySelector(".destination-brief")!.getAttribute("title")).toContain("account_id=123456789012");
+    const received = root.querySelector<HTMLElement>(".obs-cell-received time")!;
+    expect(received.textContent).toMatch(/ago|just now|from now/);
+    expect(received.getAttribute("datetime")).toBe("2026-12-02T10:01:01Z");
+    expect(received.title).toContain("UTC");
+  });
+
+  it("keeps table semantics, and labels every cell, so the narrow card layout loses nothing", async () => {
+    stubFetch({ [listRoute]: () => page([runJson({ derived: { state: "disputed", flags: ["release_unmatched"], release: { match: "unmatched" } } })]) });
+    mountList();
+    await settle();
+    const table = root.querySelector("table")!;
+    expect(table.getAttribute("role")).toBe("table");
+    expect(table.querySelector("thead")!.getAttribute("role")).toBe("rowgroup");
+    expect(root.querySelector("tbody tr")!.getAttribute("role")).toBe("row");
+    const cells = [...root.querySelectorAll<HTMLElement>("tbody tr td")];
+    expect(cells.map((c) => c.getAttribute("role"))).toEqual(Array(7).fill("cell"));
+    expect(cells.map((c) => c.dataset.label)).toEqual(["Outcome", "Service", "Release", "Destination", "Reporter", "Flags", "Received"]);
+    // The outcome, a dispute, an unmatched release and the flags are all in the row itself.
+    const row = root.querySelector("tbody tr")!;
+    expect(row.querySelector(".state-disputed")).not.toBeNull();
+    expect(row.querySelector(".chip-correlation")!.textContent).toBe("Unmatched");
+    expect(row.querySelector(".flag-pill")!.textContent).toBe("Release not registered");
   });
 
   it("explains how to start reporting when nothing has been reported", async () => {
@@ -208,9 +259,9 @@ describe("deployment list", () => {
     stubFetch({ [listRoute]: () => page([runJson()]) });
     mountList("", "member");
     await settle();
-    const environmentCell = root.querySelectorAll("tbody td")[2]!;
+    const environmentCell = root.querySelector(".obs-env")!;
     expect(environmentCell.textContent).toBe("env_dev");
-    expect(environmentCell.querySelector("span")!.getAttribute("title")).toContain("Not in the environments you can see");
+    expect(environmentCell.getAttribute("title")).toContain("Not in the environments you can see");
     expect(root.querySelector(".field-hint")?.textContent).toContain("could not be loaded");
     const options = [...(root.querySelector('select[name="environment_id"]') as HTMLSelectElement).options].map((o) => o.value);
     expect(options).toEqual(["", "env_dev", "env_prod"]);

@@ -54,9 +54,10 @@ is written to the database directly.
   `staging-k8s`, `prod-east-k8s`) and an S3 website.
 - **Five reporting identities** for **Woodpecker** and **GitHub Actions**, each
   with release and reporting grants and a credential (one about to expire).
-- **Releases** (OCI images and static bundles) and **seventeen deployment
+- **Releases** (OCI images and static bundles) and **eighteen deployment
   observations**: succeeded, **failed**, **rolled back**, no change, **in
-  progress**, and one **unmatched release** (reported but never registered).
+  progress**, **disputed** (two finishing reports that disagree) and one
+  **unmatched release** (reported but never registered).
 - **One service left un-onboarded**, so the first-time and empty states can be
   seen and the guided onboarding can be walked by hand.
 - Event times are relative to when you seed, and always inside the platform's
@@ -91,13 +92,17 @@ you open a pull request (`npm run build:check`).
 web/console/scripts/demo/demo.sh shots --out docs/images
 ```
 
-- **`--set readme`** (default) writes the ten images the root `README.md` uses,
-  with the same names: `console-overview.png`, `console-services.png` and so on.
-  **`--set extended`** adds review pages (machine identities, onboarding start,
-  an un-onboarded service, a failed deployment, empty and not-found states, a
-  team member's view and a 390 px phone width). **`--set all`** writes both.
-- Every image is 1280 by 800 (390 wide for the phone view), in light theme, with
-  two dark variants. The viewport and the theme are emulated, so the result does
+- **`--set readme`** (default) writes the images the root `README.md` uses, with the same
+  names: `console-overview.png`, `console-services.png` and so on (thirteen: eleven wide,
+  including a dark one, a disputed deployment and the collapsed sidebar, and two phone views).
+  **`--set extended`** adds review pages: the shell (the collapsed sidebar in dark, keyboard
+  focus in the navigation, the drawer closing on Escape, a tablet width, a phone width), the
+  administration pages, the experimental page, an old address that redirects, the service panels
+  for recording a release and linking a repository, a filtered list, machine identities,
+  onboarding, an un-onboarded service, a failed deployment, empty and not-found states and a
+  team member's view. **`--set all`** writes both.
+- Every wide image is 1280 by 800 and every phone image 390 by 844, in light theme, with
+  a dark variant here and there. The viewport and the theme are emulated, so the result does
   not depend on the size of your browser window.
 - Chromium or Chrome is found on your `PATH`, or set `CHROMIUM=/path/to/binary`.
   In a container or as root add `LAUNCHPAD_DEMO_CHROMIUM_FLAGS=--no-sandbox`.

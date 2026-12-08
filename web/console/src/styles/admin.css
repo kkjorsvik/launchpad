@@ -3,7 +3,7 @@
 .page-actions { margin: 0 0 14px; display: flex; flex-wrap: wrap; gap: 8px; }
 .form-heading { margin: 0 0 12px; font-size: 18px; }
 .detail-header { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 10px 16px; }
-.detail-admin { display: grid; gap: 8px; justify-items: end; }
+.detail-admin { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; }
 .detail-actions, .row-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .row-actions { display: grid; grid-template-columns: repeat(2, max-content); }
 .row-actions .form-error { grid-column: 1 / -1; }
@@ -67,7 +67,7 @@
 .step-blocked .step-state { color: var(--danger-fg); }
 
 @media (max-width: 640px) {
-  .detail-admin { justify-items: start; }
+  .detail-admin { justify-content: flex-start; }
   .admin-form { max-width: none; }
   .admin-form .form-actions .button, .dialog .form-actions .button { flex: 1 1 100%; }
   .row-actions { grid-template-columns: 1fr; }
@@ -128,3 +128,4 @@
 .experimental-body { padding: 14px; }
 .experimental-note { margin: 0 0 14px; color: var(--text-2); font-size: 13px; line-height: 1.55; }
 .experimental-note a { color: var(--link); font-weight: 600; }
+.experimental-picker { max-width: 460px; margin-top: 14px; }

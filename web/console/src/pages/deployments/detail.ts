@@ -7,7 +7,7 @@ import { formatDuration, humanize, parseTime } from "../../lib/format";
 import { buildHash } from "../../lib/router";
 import { releaseHash, serviceHash } from "../services/shared";
 import { destinationSummary, flagPills, identifier, statePill, time, yesNoUnknown } from "../../ui/components";
-import { evidenceSection, facts } from "../../ui/evidence";
+import { authorizationChip, correlationChip, disputedChip, evidenceChip, evidenceSection, externallyReportedChip, facts, staleChip, verifiedNone } from "../../ui/evidence";
 import { flagInfo, sortFlags } from "../../ui/flags";
 import { emptyBlock, errorBlock, loadingBlock } from "../../ui/states";
 import { registeredRevision } from "./registered-revision";
@@ -65,12 +65,17 @@ function header(run: ObservationRun, directory: Directory): HTMLElement {
 }
 
 function banner(run: ObservationRun): HTMLElement {
+  const chips = h("div", { class: "status-chips" }, externallyReportedChip(), authorizationChip(authorizationLabel(run.authorizationAssessment).split(".")[0] ?? ""));
+  if (run.derived.stale) chips.append(staleChip());
+  if (run.derived.state === "disputed") chips.append(disputedChip());
+  if (run.derived.release.match === "unmatched") chips.append(correlationChip("unmatched", matchLabel("unmatched")));
   return h(
     "div",
     { class: "observed-banner observed-banner-detail", attrs: { role: "note" } },
-    h("p", null, h("strong", { text: provenanceLabel(run.provenance) + "." })),
-    h("p", { text: `Authorization: ${authorizationLabel(run.authorizationAssessment)}` }),
+    h("p", null, h("strong", { text: provenanceLabel(run.provenance) + "." }), " Launchpad did not authorize or approve this deployment."),
+    chips,
     run.derived.stale ? h("p", { text: "No finishing report has arrived within 24 hours of the first report. The outcome is unknown; it is not recorded as a failure." }) : null,
+    run.derived.state === "disputed" ? h("p", { text: "The reports disagree about the outcome, so Launchpad shows the evidence and does not choose a verdict. The timeline lists every report." }) : null,
   );
 }
 
@@ -94,7 +99,7 @@ function reportedSection(run: ObservationRun): HTMLElement {
     "reported",
     "What the pipeline reported",
     facts([
-      ["Run", `${r.run.id}${r.run.attempt ? ` (attempt ${r.run.attempt})` : ""}${r.run.job ? ` · job ${r.run.job}` : ""}`],
+      ["Run", h("span", null, identifier(r.run.id), `${r.run.attempt ? ` attempt ${r.run.attempt}` : ""}${r.run.job ? ` · job ${r.run.job}` : ""}`)],
       ["Kind", humanize(r.kind)],
       ["Release", releaseDetail(r.release)],
       ["Previous release", r.previousRelease ? releaseDetail(r.previousRelease) : null],
@@ -149,7 +154,7 @@ function derivedSection(run: ObservationRun, directory: Directory, role: "admin"
       ["Outcome", h("span", null, statePill(d.state, d.stale), h("span", { class: "muted-text", text: ` computed from ${d.eventCount} reported event${d.eventCount === 1 ? "" : "s"}; arrival order does not change it` }))],
       ["Registered release", releaseMatch(run)],
       ["Destination binding", bindingMatch(run, role)],
-      ["Registered destination at that revision", registeredRevision(run, signal)],
+      ["Registered destination at that revision", h("div", null, evidenceChip("registered"), registeredRevision(run, signal))],
       ["First report received", time(d.firstReceivedAt)],
       ["Latest report received", time(d.lastReceivedAt)],
     ]),
@@ -183,9 +188,7 @@ function verifiedSection(run: ObservationRun): HTMLElement {
   return evidenceSection(
     "verified",
     "What Launchpad verified",
-    run.verified.length === 0
-      ? h("p", { class: "verified-empty", text: "Nothing. Launchpad has not independently checked this deployment against the destination. Everything above is either reported by the pipeline or derived from those reports." })
-      : h("p", { text: `${run.verified.length} independent verification record${run.verified.length === 1 ? "" : "s"} exist; this console version cannot display them.` }),
+    run.verified.length === 0 ? verifiedNone() : h("p", { text: `${run.verified.length} independent verification record${run.verified.length === 1 ? "" : "s"} exist; this console version cannot display them.` }),
   );
 }
 

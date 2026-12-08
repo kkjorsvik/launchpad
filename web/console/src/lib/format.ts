@@ -70,3 +70,12 @@ export function capitalize(text: string): string {
 export function humanize(token: string): string {
   return capitalize(token.replaceAll("_", " "));
 }
+
+/**
+ * A reporter's run identifier, short enough for a table. Real reporters send a 64-character hash; the full value is
+ * always one click away on the deployment page, with a copy control.
+ */
+export function shortRunId(id: string): string {
+  if (/^[0-9a-f]{32,}$/.test(id)) return `${id.slice(0, 8)}…`;
+  return id.length > 18 ? `${id.slice(0, 16)}…` : id;
+}

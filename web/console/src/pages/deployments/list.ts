@@ -6,7 +6,8 @@ import { h, mount } from "../../lib/dom";
 import { localInputToUtc } from "../../lib/format";
 import { buildHash } from "../../lib/router";
 import { releaseHash, serviceHash } from "../services/shared";
-import { destinationSummary, flagPills, observationStates, releaseClaimSummary, stateLabel, statePill, time } from "../../ui/components";
+import { destinationBrief, flagPills, observationStates, releaseBrief, shortRun, stateLabel, statePill, time } from "../../ui/components";
+import { correlationChip, evidenceChip, evidenceLegend, type Evidence } from "../../ui/evidence";
 import { emptyBlock, errorBlock, loadingBlock } from "../../ui/states";
 import { filtersFromQuery, hasFilters, queryFromFilters, utcToLocalInput } from "./filters";
 import { matchLabel } from "./labels";
@@ -36,7 +37,8 @@ export function renderDeploymentList(root: HTMLElement, context: ListContext, qu
       "div",
       { class: "observed-banner", attrs: { role: "note" } },
       h("strong", { text: "Observed, not executed." }),
-      h("span", { text: " These deployments were run by your CI/CD systems and reported to Launchpad. Launchpad did not execute or approve them, and the outcomes below are claims it has not independently verified." }),
+      h("span", { text: " Outcomes are claims reported by your pipelines. Launchpad did not run or approve these deployments and has not verified them." }),
+      h("details", { class: "legend-more" }, h("summary", { text: "Key to the markers" }), evidenceLegend()),
     ),
     filterForm(context, filters),
     resultsHost,
@@ -95,7 +97,7 @@ export function renderDeploymentList(root: HTMLElement, context: ListContext, qu
       }
       tbody = h("tbody");
       footer = h("div", { class: "list-footer" });
-      mount(resultsHost, h("div", { class: "table-wrap" }, resultsTable(tbody)), footer);
+      mount(resultsHost, h("div", { class: "obs-wrap" }, resultsTable(tbody)), footer);
       appendRows(page.items);
       renderFooter(page);
     } catch (error) {
@@ -122,38 +124,57 @@ function emptyBlockNoReports(): HTMLElement {
   );
 }
 
+// Fixed layout, no horizontal scrolling at normal widths. Under a container width (see deployments.css) each row becomes a
+// card that keeps every column. The ARIA roles keep the table semantics when the CSS changes how the parts are displayed.
+const columns: readonly { key: string; label: string; evidence: Evidence | null }[] = [
+  { key: "outcome", label: "Outcome", evidence: "reported" },
+  { key: "service", label: "Service", evidence: null },
+  { key: "release", label: "Release", evidence: "reported" },
+  { key: "destination", label: "Destination", evidence: "reported" },
+  { key: "reporter", label: "Reporter", evidence: "identity" },
+  { key: "flags", label: "Flags", evidence: "derived" },
+  { key: "received", label: "Received", evidence: "derived" },
+];
+
 function resultsTable(tbody: HTMLTableSectionElement): HTMLElement {
-  const columns = ["Reported outcome", "Service", "Environment", "Release (as reported)", "Destination (as reported)", "Reported by", "Flags", "First received"];
+  tbody.setAttribute("role", "rowgroup");
   return h(
     "table",
-    { class: "data-table observations-table" },
+    { class: "data-table observations-table obs-table", attrs: { role: "table" } },
     h("caption", { class: "visually-hidden", text: "Deployments reported by external systems, newest first" }),
-    h("thead", null, h("tr", null, ...columns.map((column) => h("th", { text: column, attrs: { scope: "col" } })))),
+    h("colgroup", null, ...columns.map((column) => h("col", { class: `col-${column.key}` }))),
+    h(
+      "thead",
+      { attrs: { role: "rowgroup" } },
+      h("tr", { attrs: { role: "row" } }, ...columns.map((column) => h("th", { attrs: { scope: "col", role: "columnheader" } }, h("span", { class: "th-label", text: column.label }), column.evidence ? evidenceChip(column.evidence) : null))),
+    ),
     tbody,
   );
+}
+
+function cell(key: string, ...children: Parameters<typeof h>[2][]): HTMLElement {
+  const column = columns.find((c) => c.key === key)!;
+  return h("td", { class: `obs-cell obs-cell-${key}`, attrs: { role: "cell", "data-label": column.label } }, ...children);
 }
 
 function rowFor(run: ObservationRun, context: ListContext): HTMLElement {
   const { directory } = context;
   const environmentId = run.derived.environmentId;
-  const environmentCell = h("td", null, h("span", { text: directory.environmentName(environmentId), attrs: { title: directory.hasEnvironmentName(environmentId) ? environmentId : "Not in the environments you can see; showing the ID" } }));
-  const attempt = run.reported.run.attempt && run.reported.run.attempt > 1 ? ` · attempt ${run.reported.run.attempt}` : "";
+  const serviceId = run.derived.serviceId;
+  const reportedKind = run.reported.kind === "rollback" ? h("span", { class: "kind-tag", text: "rollback" }) : null;
+  const environment = h("span", { class: "obs-env", text: directory.environmentName(environmentId), attrs: { title: directory.hasEnvironmentName(environmentId) ? environmentId : "Not in the environments you can see; showing the ID" } });
+  const service = directory.service(serviceId) ? h("a", { class: "obs-service-name", attrs: { href: serviceHash(serviceId) }, text: directory.serviceName(serviceId) }) : h("span", { class: "obs-service-name", text: directory.serviceName(serviceId) });
   return h(
     "tr",
-    { class: "observation-row" },
-    h("td", null, h("a", { class: "row-link", attrs: { href: buildHash(["deployments", run.id]), "aria-label": `Open deployment ${run.id}` } }, statePill(run.derived.state, run.derived.stale)), run.reported.kind === "rollback" ? h("span", { class: "kind-tag", text: "rollback" }) : null),
-    h("td", null, directory.service(run.derived.serviceId) ? h("a", { attrs: { href: serviceHash(run.derived.serviceId) }, text: directory.serviceName(run.derived.serviceId) }) : directory.serviceName(run.derived.serviceId)),
-    environmentCell,
-    h("td", null, releaseClaimSummary(run.reported.release), h("span", { class: `match match-${safeToken(run.derived.release.match)}`, text: matchLabel(run.derived.release.match) })),
-    h("td", null, destinationSummary(run.reported.destination)),
-    h("td", null, h("span", { text: `${run.identity.source.system}` }), h("span", { class: "muted-text", text: ` · run ${run.reported.run.id}${attempt}` })),
-    h("td", null, run.derived.flags.length ? flagPills(run.derived.flags, 2) : h("span", { class: "muted-text", text: "None" })),
-    h("td", null, time(run.derived.firstReceivedAt, { relative: true })),
+    { class: "observation-row", attrs: { role: "row" } },
+    cell("outcome", h("a", { class: "row-link", attrs: { href: buildHash(["deployments", run.id]), "aria-label": `Open deployment ${run.id}` } }, statePill(run.derived.state, run.derived.stale)), reportedKind),
+    cell("service", h("span", { class: "obs-service" }, service, environment)),
+    cell("release", h("span", { class: "obs-release" }, releaseBrief(run.reported.release), correlationChip(run.derived.release.match, matchLabel(run.derived.release.match)))),
+    cell("destination", destinationBrief(run.reported.destination)),
+    cell("reporter", h("span", { class: "obs-reporter" }, h("span", { text: run.identity.source.system }), shortRun(run.reported.run.id, run.reported.run.attempt))),
+    cell("flags", run.derived.flags.length ? flagPills(run.derived.flags, 2) : h("span", { class: "muted-text", text: "None" })),
+    cell("received", time(run.derived.firstReceivedAt, { compact: true })),
   );
-}
-
-function safeToken(value: string): string {
-  return /^[a-z_]{1,32}$/.test(value) ? value : "unknown";
 }
 
 function filterForm(context: ListContext, filters: ObservationFilters): HTMLFormElement {
