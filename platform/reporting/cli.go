@@ -29,7 +29,7 @@ const usage = `launchpad-report [--url URL] [--timeout 15s] [--retries 2] [--all
 Commands:
   version
   identity
-  prepare woodpecker --target FILE --output NEW_DIR --digest SHA256 [--job deploy] [--attempt N] [--object-version VERSION] [--omit-url]
+  prepare woodpecker|github-actions --target FILE --output NEW_DIR --digest SHA256 [--job deploy] [--attempt N] [--object-version VERSION] [--omit-url]
   release register --service ID --input FILE|-
   observation submit --input FILE|-
   observation start|progress|complete|fail|rollback --header FILE|- --event-id ID --sequence N --occurred-at RFC3339
@@ -104,7 +104,7 @@ func run(ctx context.Context, args []string, stdin io.Reader, lookup func(string
 		return nil, "", fail("invalid_arguments", ExitUsage)
 	}
 	if f.Arg(0) == "prepare" {
-		return prepareWoodpecker(f.Args()[1:], stdin, lookup)
+		return prepareIntegration(f.Args()[1:], stdin, lookup)
 	}
 	op, err := parseOperation(f.Args(), stdin)
 	if err != nil {

@@ -24,8 +24,8 @@ class NoRedirect(HTTPRedirectHandler):
 
 
 @contextmanager
-def drop_registration_response(url, service):
-    """Private loopback fixture: commit a release, then drop just the reply."""
+def drop_reporting_responses(url, service):
+    """Private loopback fixture: commit a release and first observation, drop their replies."""
     states = []
     release_path = f"/v1/machine/services/{service}/releases"
     opener = build_opener(NoRedirect(), ProxyHandler({}))
@@ -52,7 +52,7 @@ def drop_registration_response(url, service):
             except HTTPError as error:
                 status, raw = error.code, error.read(2 * 1024 * 1024)
             states.append((self.path, status))
-            if self.path == release_path and status == 201:
+            if status == 201 and (self.path == release_path or (self.path == "/v1/deployment-observations" and len(states) == 2)):
                 self.close_connection = True
                 return
             self.send_response(status)
@@ -200,7 +200,8 @@ def evaluate(url, reporter):
     observed = api("GET", "/v1/deployment-observations/" + result["observation_id"])
     if (observed["derived"]["state"] != "succeeded" or observed["derived"]["event_count"] != 3
             or observed["derived"]["binding"]["reference"]["revision"] != binding["revision"]
-            or observed["authorization_assessment"] != "not_evaluated" or observed["verified"]):
+            or observed["authorization_assessment"] != "not_evaluated" or observed["verified"]
+            or "reference" in observed["reported"]["run"]):
         raise RuntimeError("wrong derived observation")
     moved = dict(locator, workload_name="new-example")
     latest = api("PUT", "/v1/destination-bindings/" + binding["id"],
@@ -237,7 +238,9 @@ def evaluate(url, reporter):
                            "locator": site_locator, "enabled": True})
             mid = create("/v1/machine-identities", {"name": "Website reporter " + dest_type})["id"]
             path = "/v1/machine-identities/" + mid
-            api("PUT", path + "/source", source)
+            site_source = ({"system": "woodpecker", "instance": "ci.example.test"} if dest_type == "kubernetes"
+                           else {"system": "github-actions", "instance": "github.example.test"})
+            api("PUT", path + "/source", site_source)
             grants = [create(path + "/grants", {"capability": "release.register", "service_id": site})["id"],
                       create(path + "/grants", {"capability": "deployment.observation.report",
                              "service_id": site, "environment_id": environment})["id"]]
@@ -245,68 +248,111 @@ def evaluate(url, reporter):
                            "expires_at": (now + timedelta(hours=1)).isoformat()})
             child_env = dict(env, LAUNCHPAD_MACHINE_CREDENTIAL=token["secret"])
             target = json.loads((examples / ("kubernetes-target.json" if dest_type == "kubernetes" else "s3-target.json")).read_text())
-            target["header"].update(source=source, target={"service": {"id": site}, "environment": {"id": environment}},
+            target["header"].update(source=site_source, target={"service": {"id": site}, "environment": {"id": environment}},
                                     destination={"type": dest_type, "locator": site_locator},
                                     binding={"id": bound["id"], "revision": bound["revision"]})
             target["artifact"] = artifact
             target_file = root / "target.json"
             target_file.write_text(json.dumps(target))
             output = root / dest_type
-            cmd = [sys.executable, str(examples / "prepare.py"), "--target", str(target_file), "--output", str(output),
-                   "--commit", "b" * 40, "--digest", artifact["digest"]]
-            if dest_type == "aws-s3":
-                cmd += ["--object-version", "v1"]
-            subprocess.run(cmd, check=True, capture_output=True, timeout=5)
+            output.mkdir(mode=0o700)
+            if dest_type == "kubernetes":
+                child_env.update(CI_COMMIT_SHA="b" * 40, CI_REPO="owner/site",
+                                 CI_PIPELINE_NUMBER="42", CI_WORKFLOW_NAME="release",
+                                 CI_PIPELINE_URL="https://ci.example.test/repos/7/pipeline/42")
+                expected_url = child_env["CI_PIPELINE_URL"]
+            else:
+                child_env.update(GITHUB_SHA="b" * 40, GITHUB_REPOSITORY="owner/site",
+                                 GITHUB_REPOSITORY_ID="7", GITHUB_RUN_ID="123", GITHUB_RUN_NUMBER="42",
+                                 GITHUB_WORKFLOW="release", GITHUB_JOB="deploy",
+                                 GITHUB_SERVER_URL="https://github.example.test", GITHUB_RUN_ATTEMPT="1")
+                expected_url = "https://github.example.test/owner/site/actions/runs/123"
 
-            def pipeline(run_id, status, child_environment):
+            def pipeline(run_id, status, child_environment, attempt=1, lane="deploy", digest=artifact["digest"]):
                 evidence = output / run_id
-                evidence.mkdir(mode=0o700)
+                preparation_env = dict(child_environment)
+                if dest_type == "kubernetes":
+                    preparation_env["CI_PIPELINE_RERUNS"] = str(attempt - 1)
+                else:
+                    preparation_env["GITHUB_RUN_ATTEMPT"] = str(attempt)
+                cmd = [reporter, "prepare", site_source["system"], "--target", str(target_file),
+                       "--output", str(evidence), "--job", lane, "--digest", digest]
+                if dest_type == "aws-s3":
+                    cmd += ["--object-version", "v1"]
+                subprocess.run(cmd, env=preparation_env, check=True, capture_output=True, timeout=5)
                 result = subprocess.run([sys.executable, str(example), "--reporter", reporter, "--local-http",
-                                         "--release", str(output / "release.json"), "--header", str(output / "header.json"),
-                                         "--run-id", run_id, "--evidence-dir", str(evidence), "--", sys.executable, "-c",
+                                         "--release", str(evidence / "release.json"), "--header", str(evidence / "header.json"),
+                                         "--evidence-dir", str(evidence), "--", sys.executable, "-c",
                                          "import os,sys; assert 'LAUNCHPAD_MACHINE_CREDENTIAL' not in os.environ; "
+                                         "assert 'LAUNCHPAD_MACHINE_CREDENTIAL_FILE' not in os.environ; "
                                          "sys.exit(int(sys.argv[1]))", str(status)],
-                                        env=child_environment, text=True, capture_output=True, timeout=35)
+                                        env=preparation_env, text=True, capture_output=True, timeout=35)
                 if result.returncode != status or child_environment["LAUNCHPAD_MACHINE_CREDENTIAL"] in result.stdout + result.stderr:
                     raise RuntimeError("pipeline status or credential boundary violated")
 
+            success = "website-success-" + dest_type
+            failure = "website-failed-" + dest_type
             if dest_type == "kubernetes":
-                # Lose the 201 after PostgreSQL commits. The wrapper must
-                # neither repeat registration nor guess a release ID.
-                with drop_registration_response(url, site) as (proxy, requests):
-                    pipeline("website-success-" + dest_type, 0, dict(child_env, LAUNCHPAD_API_URL=proxy))
+                # Lose the release and first observation replies after their
+                # transactions commit; neither changes the deployment result.
+                with drop_reporting_responses(url, site) as (proxy, requests):
+                    pipeline(success, 0, dict(child_env, LAUNCHPAD_API_URL=proxy))
                     if requests != [(f"/v1/machine/services/{site}/releases", 201),
                                     ("/v1/deployment-observations", 201), ("/v1/deployment-observations", 201)]:
                         raise RuntimeError("uncertain registration was retried or observations were lost")
+                replay = subprocess.run([reporter, "--allow-local-http", "--retries", "0", "observation", "submit",
+                                         "--input", str(output / success / "start.json")],
+                                        env=child_env, text=True, capture_output=True, timeout=10)
+                if replay.returncode != 0 or not json.loads(replay.stdout)["replayed"]:
+                    raise RuntimeError("uncertain observation could not be replayed")
             else:
-                pipeline("website-success-" + dest_type, 0, child_env)
-            # A duplicate registration is not treated as success, but the
-            # subsequent observation can correlate from known claims.
-            pipeline("website-failed-" + dest_type, 17, child_env)
+                pipeline(success, 0, child_env)
+            # A rerun has the same external run key but distinct attempt.
+            pipeline(failure, 17, child_env, attempt=2)
+            # A second deployment lane in the same pipeline attempt has a
+            # distinct identity. Neither one overwrites the original run.
+            pipeline("website-second-lane", 0, child_env, lane="second")
             replay = subprocess.run([reporter, "--allow-local-http", "--retries", "0", "observation", "submit",
-                                     "--input", str(output / ("website-failed-" + dest_type) / "finish.json")],
+                                     "--input", str(output / failure / "finish.json")],
                                     env=child_env, text=True, capture_output=True, timeout=10)
             if replay.returncode != 0 or not json.loads(replay.stdout)["replayed"]:
                 raise RuntimeError("exact template event replay failed")
             listing = api("GET", "/v1/deployment-observations?service_id=" + site)
-            if sorted(x["derived"]["state"] for x in listing["items"]) != ["failed", "succeeded"]:
+            if sorted(x["derived"]["state"] for x in listing["items"]) != ["failed", "succeeded", "succeeded"]:
                 raise RuntimeError("website observation history differs from deployment results")
+            keys = [(x["reported"]["run"]["id"], x["reported"]["run"]["attempt"]) for x in listing["items"]]
+            if len(set(keys)) != 3 or len({key[0] for key in keys}) != 2 or sorted(key[1] for key in keys) != [1, 1, 2]:
+                raise RuntimeError("pipeline rerun or lane identity lost")
             for observed in listing["items"]:
-                if observed["derived"]["release"]["match"] != "matched" or observed["derived"]["binding"]["reference"]["revision"] != bound["revision"]:
-                    raise RuntimeError("website release or destination correlation failed")
-            # A real credential must not be sent to arbitrary hosts; only
-            # numeric loopback is allowed even in tests.
-            pipeline("website-unavailable-" + dest_type, 0, dict(child_env, LAUNCHPAD_API_URL="http://127.0.0.1:1"))
+                if (observed["derived"]["release"]["match"] != "matched"
+                        or observed["derived"]["binding"]["reference"]["revision"] != bound["revision"]
+                        or observed["reported"]["run"]["reference"]["url"] != expected_url
+                        or observed["reported"]["run"]["reference"]["number"] != "42"
+                        or observed["verified"] or observed["authorization_assessment"] != "not_evaluated"):
+                    raise RuntimeError("website pipeline metadata or correlation failed")
+            # An observation-only credential cannot register the next artifact,
+            # but must still report an independently successful deployment.
+            report_only = create(path + "/credentials", {"grant_ids": [grants[1]],
+                                 "expires_at": (now + timedelta(hours=1)).isoformat()})
+            pipeline("website-release-refused", 0, dict(child_env, LAUNCHPAD_MACHINE_CREDENTIAL=report_only["secret"]),
+                     lane="refused", digest="sha256:" + "e" * 64)
+            listing = api("GET", "/v1/deployment-observations?service_id=" + site)
+            unmatched = [x for x in listing["items"] if x["derived"]["release"]["match"] == "unmatched"]
+            if len(listing["items"]) != 4 or len(unmatched) != 1 or unmatched[0]["derived"]["state"] != "succeeded":
+                raise RuntimeError("refused registration suppressed successful deployment evidence")
+            # A real fixture credential must only be used on disposable loopback.
+            pipeline("website-unavailable-" + dest_type, 0,
+                     dict(child_env, LAUNCHPAD_API_URL="http://127.0.0.1:1"), lane="unavailable")
             api("POST", path + "/credentials/" + token["credential"]["id"] + "/revoke")
-            pipeline("website-revoked-" + dest_type, 21, child_env)
+            pipeline("website-revoked-" + dest_type, 21, child_env, lane="revoked")
             if dest_type == "kubernetes":
                 short = create(path + "/credentials", {"grant_ids": grants,
                                "expires_at": (datetime.now(timezone.utc) + timedelta(seconds=3)).isoformat()})
                 time.sleep(3.2)
-                pipeline("website-expired", 0, dict(child_env, LAUNCHPAD_MACHINE_CREDENTIAL=short["secret"]))
-            if len(api("GET", "/v1/deployment-observations?service_id=" + site)["items"]) != 2:
+                pipeline("website-expired", 0, dict(child_env, LAUNCHPAD_MACHINE_CREDENTIAL=short["secret"]), lane="expired")
+            if len(api("GET", "/v1/deployment-observations?service_id=" + site)["items"]) != 4:
                 raise RuntimeError("unexpected observations from unavailable/revoked reporter")
-    print("observed-mode Kubernetes and S3 pipeline wrappers: correlation, lost registration response, duplicate release, outage, failure, expiration and revocation verified")
+    print("native Woodpecker and GitHub Actions pipeline wrappers: references, reruns, lanes, correlation, uncertain responses, refused/duplicate registration, outage, failure, expiration and revocation verified")
     replacement = api("POST", machine_path + "/credentials/" + issued["credential"]["id"] + "/rotate",
                       {"expires_at": (datetime.now(timezone.utc) + timedelta(hours=1)).isoformat()}, 201)
     report("identity", expected=77)
