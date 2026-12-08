@@ -90,8 +90,18 @@ Authorization and records share a repeatable-read database snapshot.
 | GET /v1/deployment-observations/{id}/events | Event history, default 100, maximum 200 |
 
 List filters: service_id, environment_id, destination_type, binding_id,
-state, kind, source_system, release_id, stale (true/false), since (inclusive
-first receipt, RFC3339). An explicit inaccessible service filter returns 403.
+state, kind, source_system, release_id, release_match, stale (true/false),
+since (inclusive first receipt) and until (exclusive first receipt), both
+RFC3339 timestamps. When both bounds are supplied since must precede until;
+otherwise 400 invalid_observation_query. Existing since-only and unbounded queries
+remain compatible. An explicit inaccessible service filter returns 403.
+release_match accepts matched, artifacts_only, reference_only, ambiguous,
+unmatched, or the query-only aggregate not_matched (all categories other
+than matched). These filters use persisted original correlation; they
+never recalculate release association or consult the current binding.
+For dashboard drill-down, pass window.since and window.as_of as since and
+until, and use not_matched for the aggregate nonmatched count. See
+[operational summaries](operational-summaries.md#dashboard-drill-down).
 Binding and release filters refer to frozen correlation, destination type to
 the reported destination. State includes in_progress, all terminal results,
 and disputed; stale is an independent filter. Lists sort by first receipt and
@@ -101,7 +111,9 @@ value as `after` with the same filters. Unknown/duplicate/empty query fields
 are rejected. The list cursor is opaque, not authorization. Events sort by
 source time, sequence, and ingest sequence; event cursor is the event ID.
 Late events may precede a previously returned cursor; refresh history from
-the beginning to see them. Separate requests do not share a database snapshot.
+the beginning to see them. Separate requests do not share a database snapshot. List pages hydrate events
+for the authorized returned runs in one bounded batch; the shared derived
+projection and event ordering are unchanged.
 
 Run view example (synthetic):
 

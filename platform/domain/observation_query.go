@@ -25,6 +25,8 @@ type ObservationListQuery struct {
 	ReleaseID       ReleaseID
 	Stale           *bool
 	Since           *time.Time
+	Until           *time.Time
+	ReleaseMatch    ObservationMatch
 	Limit           int
 	After           *ObservationCursor
 }
@@ -45,6 +47,14 @@ func (q ObservationListQuery) Validate() error {
 	switch q.DestinationType {
 	case "", DestinationECS, DestinationKubernetes, DestinationS3:
 	default:
+		return ErrInvalidObservation
+	}
+	switch q.ReleaseMatch {
+	case "", ObservationMatched, ObservationArtifactsOnly, ObservationReferenceOnly, ObservationAmbiguous, ObservationUnmatched, ObservationMatch("not_matched"):
+	default:
+		return ErrInvalidObservation
+	}
+	if q.Since != nil && q.Until != nil && !q.Since.Before(*q.Until) {
 		return ErrInvalidObservation
 	}
 	if q.Kind != "" && q.Kind != ObservationDeploy && q.Kind != ObservationRollback {

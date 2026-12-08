@@ -316,4 +316,38 @@ func TestOperationalSummaryPerformance(t *testing.T) {
 		t.Fatalf("page count %d %v", len(page.Items), err)
 	}
 	t.Logf("synthetic baseline: 101 services/5001 runs/5001 events; dashboard=%s, 100-service page=%s", dashboardTime, pageTime)
+	// Compare the old fetch-all strategy against new server-side filtering
+	// and the cost of the history-dependent ordering keys on this same fixture.
+	start = time.Now()
+	legacy := domain.ServiceSummaryQuery{Range: domain.Range30Days, Limit: 25}
+	var fetched int
+	for {
+		page, err := s.ServiceOperationalSummaries(ctx, f.admin.ID, f.organization, legacy)
+		if err != nil {
+			t.Fatal(err)
+		}
+		fetched += len(page.Items)
+		if page.NextAfter == nil {
+			break
+		}
+		legacy.After = *page.NextAfter
+	}
+	if fetched != 101 {
+		t.Fatalf("legacy scan %d", fetched)
+	}
+	legacyTime := time.Since(start)
+	for _, q := range []domain.ServiceSummaryQuery{
+		{Range: domain.Range30Days, Limit: 25, Search: "Synthetic service 1", Sort: domain.SummarySortNameAsc},
+		{Range: domain.Range30Days, Limit: 25, Sort: domain.SummarySortLastReceivedDesc},
+		{Range: domain.Range30Days, Limit: 25, Sort: domain.SummarySortFailedDesc},
+	} {
+		start = time.Now()
+		page, err := s.ServiceOperationalSummaries(ctx, f.admin.ID, f.organization, q)
+		elapsed := time.Since(start)
+		if err != nil || len(page.Items) == 0 || len(page.Items) > 25 {
+			t.Fatalf("sort %s returned %d %v", q.Sort, len(page.Items), err)
+		}
+		t.Logf("catalog baseline: legacy fetch-all=%s; sort=%s search=%q total=%d page=%d elapsed=%s", legacyTime, q.Sort, q.Search, page.Total, len(page.Items), elapsed)
+	}
+
 }
