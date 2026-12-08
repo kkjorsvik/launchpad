@@ -52,6 +52,7 @@ const ids = {
   machines: seeded.machineIds,
   rolledBackObservation: await firstObservation("state=rolled_back"),
   failedObservation: await firstObservation("state=failed"),
+  disputedObservation: await firstObservation("state=disputed"),
 };
 const specs = [...(set !== "extended" ? buildShotSpecs(ids) : []), ...(set !== "readme" ? buildExtendedShotSpecs(ids) : [])];
 const forbidden = forbiddenStrings(state, state.read("machine-secrets.json", {}));
@@ -77,6 +78,13 @@ try {
     if (d.id && waiting.has(d.id)) { waiting.get(d.id)(d); waiting.delete(d.id); }
   };
   const send = (method, params = {}) => new Promise((resolve) => { const id = ++nextId; waiting.set(id, resolve); ws.send(JSON.stringify({ id, method, params })); });
+  const KEYS = { Tab: 9, Enter: 13, Escape: 27, " ": 32 };
+  const press = async (key, shift = false) => {
+    const base = { key, code: key === " " ? "Space" : key, windowsVirtualKeyCode: KEYS[key], modifiers: shift ? 8 : 0 };
+    await send("Input.dispatchKeyEvent", { type: "keyDown", ...base });
+    await send("Input.dispatchKeyEvent", { type: "keyUp", ...base });
+  };
+  const evaluate = (expression) => send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true });
   await send("Network.enable");
   await send("Page.enable");
   fs.mkdirSync(outDir, { recursive: true });
@@ -91,12 +99,18 @@ try {
     // Load once to store the theme preference, then load the real page (a hash-only change would not re-read it).
     await send("Page.navigate", { url: `${state.base}/console/` });
     await sleep(700);
-    await send("Runtime.evaluate", { expression: `localStorage.setItem('launchpad.console.theme','${spec.scheme}')` });
+    await send("Runtime.evaluate", { expression: `localStorage.setItem('launchpad.console.theme','${spec.scheme}'); localStorage.removeItem('launchpad.console.nav')` });
     await send("Page.navigate", { url: "about:blank" });
     await sleep(250);
     await send("Page.navigate", { url: `${state.base}/console/${spec.hash}` });
     await sleep(2200);
-    if (spec.js) { await send("Runtime.evaluate", { expression: spec.js, awaitPromise: true, returnByValue: true }); await sleep(400); }
+    if (spec.js) { await evaluate(spec.js); await sleep(400); }
+    // Scripted interaction before the capture: { key, times?, shift? }, { click: selector }, { wait: ms }.
+    for (const step of spec.steps ?? []) {
+      if (step.key) for (let i = 0; i < (step.times ?? 1); i += 1) await press(step.key, !!step.shift);
+      else if (step.click) await evaluate(`document.querySelector(${JSON.stringify(step.click)}).click()`);
+      await sleep(step.wait ?? 300);
+    }
     if (spec.full) {
       const metrics = await send("Page.getLayoutMetrics");
       const height = Math.min(Math.ceil(metrics.result.cssContentSize.height), spec.maxHeight ?? 4000);

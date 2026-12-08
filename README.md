@@ -181,11 +181,22 @@ reporting failure is logged and the deployment carries on. See the
 
 ## A tour of the console
 
+A grouped sidebar (Workspace, Platform, Administration) on the left, collapsible to icons and a drawer on a phone. Entries
+that need an administrator are not shown to members.
+
 | | |
 | --- | --- |
-| ![Service catalog](docs/images/console-services.png)<br>**Services:** each service with its owning team and environments. | ![Service detail](docs/images/console-service-detail.png)<br>**Service detail:** identity, environments and the releases registered for it. |
-| ![Deployment history](docs/images/console-deployments.png)<br>**Deployments:** what pipelines reported, with filters and release correlation. | ![Event timeline](docs/images/console-deployment-timeline.png)<br>**Event timeline:** two clocks per event, reported and received. |
-| ![Registered destinations](docs/images/console-destinations.png)<br>**Destinations:** registered configuration, not an inspection of infrastructure. | ![Dark theme](docs/images/console-deployment-detail-dark.png)<br>**Dark theme:** follows the OS and can be set by hand. |
+| ![Overview](docs/images/console-overview.png)<br>**Overview:** the newest reports and their outcomes, and the places to start. | ![Services](docs/images/console-services.png)<br>**Services:** each service with its owning team, project and environments. |
+| ![Service detail](docs/images/console-service-detail.png)<br>**Service detail:** identity, environments, registered releases, and (for administrators) recording a release or linking a repository. | ![Deployment history](docs/images/console-deployments.png)<br>**Deployments:** a compact list: outcome, service, release and how it compares with registered releases, destination, reporter, flags, received. |
+| ![Disputed deployment](docs/images/console-deployment-disputed.png)<br>**A disputed deployment:** reports that disagree are shown as evidence, with markers for what was reported and what Launchpad derived. No verdict is chosen. | ![Event timeline](docs/images/console-deployment-timeline.png)<br>**Event timeline:** two clocks per event, reported and received. |
+| ![Registered destinations](docs/images/console-destinations.png)<br>**Destinations:** registered configuration, not an inspection of infrastructure. | ![Guided onboarding](docs/images/console-onboarding-complete.png)<br>**Guided onboarding:** each step reads Launchpad's records, so it can be resumed. |
+| ![Collapsed navigation](docs/images/console-sidebar-collapsed.png)<br>**Collapsed navigation:** icons only, remembered between visits. | ![Dark theme](docs/images/console-deployment-detail-dark.png)<br>**Dark theme:** follows the operating system, with a manual toggle. |
+
+On a phone the sidebar is a drawer, and the deployment list becomes cards that keep every column:
+
+| | |
+| --- | --- |
+| ![Navigation drawer on a phone](docs/images/console-mobile-navigation.png) | ![Deployment cards on a phone](docs/images/console-mobile-deployments.png) |
 
 *All screenshots show demonstration data: a fictional organization, synthetic
 services and reserved example domains. See the [console guide](docs/web-console.md).*
@@ -245,10 +256,12 @@ Please read these before relying on Launchpad.
 - **No execution.** The approval and job foundation in the codebase is
   experimental and validation-only; it is not a delivery path and the worker
   does nothing with cloud execution disabled.
-- **Console rough edges.** The console was extended in stages. A few older
-  pages (Catalog, Delivery) remain beside the newer ones, wide tables scroll on
-  narrow screens, and some explanatory text repeats. A redesign is planned: see
-  [Direction](#direction).
+- **Console rough edges.** The console is being redesigned in stages. The
+  navigation, the deployment list and the evidence markers are new, but the
+  Overview, Projects, Environments, Organization and Experimental pages still run
+  on the older administrator code, there is no operational dashboard or
+  per-environment service summary yet, and some pages still repeat explanatory
+  text. See [Direction](#direction).
 - **Release status.** v0.1 is in release-candidate validation. It is intended
   for single-instance, observed-mode installations. See the
   [release candidate assessment](docs/v0.1-release-candidate.md), the
@@ -260,10 +273,13 @@ Please read these before relying on Launchpad.
 
 The feature set for v0.1 is frozen. Next:
 
-- **v0.2 console redesign.** Grouped navigation, an operational overview with
-  deployment summaries, compact tables, service-centric environment views and
-  better reporting diagnostics. The [v0.2 UX backlog](docs/v0.2-ux-backlog.md)
-  records what is proposed and which items need backend work.
+- **v0.2 console redesign.** Under way. The first increment (a grouped,
+  collapsible sidebar, a compact deployment list, and one shared way of marking
+  what was reported, derived, registered or verified) is in the console. Still to
+  come: an operational overview with deployment summaries, service-centric
+  environment views and better reporting diagnostics. The
+  [v0.2 UX backlog](docs/v0.2-ux-backlog.md) records what is proposed, what is
+  done and which items need backend work.
 - **Later, not scheduled.** The architecture documents describe managed
   execution, policy enforcement, infrastructure discovery, identity federation
   and high availability as possible future work. None of it exists in v0.1, and

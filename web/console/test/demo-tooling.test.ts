@@ -93,6 +93,16 @@ describe("demonstration data plan", () => {
     });
   });
 
+  it("reports a disputed run as two finishing events that disagree", () => {
+    const index = plan.observations.findIndex((o) => o.outcome === "disputed");
+    expect(index).toBeGreaterThanOrEqual(0);
+    const req = plan.observationRequest(plan.observations[index]!, index, ids, NOW);
+    const finishes = req.events.filter((e) => e.kind === "finished");
+    expect(finishes).toHaveLength(2);
+    expect(new Set(finishes.map((e) => e.event_id)).size).toBe(2);
+    expect(finishes.map((e) => (e.data as { result: string }).result)).toEqual(["succeeded", "failed"]);
+  });
+
   it("gives every run its own identity", () => {
     const runIds = plan.observations.map((o) => plan.runIdFor(plan.services.find((s) => s.slug === o.service)!, o.run));
     expect(new Set(runIds).size).toBe(runIds.length);
@@ -153,16 +163,20 @@ describe("screenshot specs", () => {
     machines: Object.fromEntries(plan.onboardedServices().map((s) => [s.slug, `machine_${s.slug}`])),
     rolledBackObservation: "obs_rolled",
     failedObservation: "obs_failed",
+    disputedObservation: "obs_disputed",
   };
 
   it("produces the README gallery with stable names at one viewport", () => {
     const specs = buildShotSpecs(shotIds);
     expect(specs.map((s) => s.name)).toEqual([
       "console-overview", "console-services", "console-service-detail", "console-deployments", "console-deployment-detail",
-      "console-deployment-timeline", "console-destinations", "console-onboarding-complete", "console-deployment-detail-dark", "console-deployments-dark",
+      "console-deployment-timeline", "console-destinations", "console-onboarding-complete", "console-deployment-detail-dark",
+      "console-deployment-disputed", "console-sidebar-collapsed", "console-mobile-navigation", "console-mobile-deployments",
     ]);
-    expect(new Set(specs.map((s) => `${s.w}x${s.h}`))).toEqual(new Set(["1280x800"]));
-    expect(specs.filter((s) => s.scheme === "dark")).toHaveLength(2);
+    // One desktop viewport for the gallery, and one phone viewport for the phone images.
+    expect(new Set(specs.filter((s) => !s.mobile).map((s) => `${s.w}x${s.h}`))).toEqual(new Set(["1280x800"]));
+    expect(new Set(specs.filter((s) => s.mobile).map((s) => `${s.w}x${s.h}`))).toEqual(new Set(["390x844"]));
+    expect(specs.filter((s) => s.scheme === "dark")).toHaveLength(1);
     expect(specs.find((s) => s.name === "console-deployment-timeline")!.js).toContain("Event timeline");
   });
 

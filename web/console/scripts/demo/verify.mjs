@@ -6,7 +6,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { client, loadState, signIn } from "./lib/api.mjs";
 import * as plan from "./lib/plan.mjs";
-import { VIEWPORT } from "./lib/shots-spec.mjs";
+import { buildExtendedShotSpecs, buildShotSpecs, VIEWPORT } from "./lib/shots-spec.mjs";
 
 const args = process.argv.slice(2);
 const opt = (name) => (args.includes(name) ? args[args.indexOf(name) + 1] : undefined);
@@ -50,14 +50,18 @@ if (!args.includes("--shots-only")) {
 
 const shotsDir = opt("--shots");
 if (shotsDir) {
+  // The width each image should have comes from the screenshot specs themselves (wide pages and phone views differ).
+  const any = new Proxy({}, { get: () => "x" });
+  const placeholder = { services: any, environments: any, machines: any, rolledBackObservation: "x", failedObservation: "x", disputedObservation: "x" };
+  const expected = new Map([...buildShotSpecs(placeholder), ...buildExtendedShotSpecs(placeholder)].map((spec) => [`${spec.name}.png`, spec.w]));
   const names = fs.readdirSync(shotsDir).filter((f) => f.endsWith(".png"));
-  check("screenshots were written", names.length >= 10, String(names.length));
+  check("screenshots were written", names.length >= 13, String(names.length));
   for (const name of names) {
     const buf = fs.readFileSync(path.join(shotsDir, name));
     const png = buf.subarray(0, 8).toString("hex") === "89504e470d0a1a0a";
     const width = buf.readUInt32BE(16);
-    const wide = width === VIEWPORT.width || name.startsWith("extra-narrow");
-    check(`${name} is a PNG of the expected width`, png && wide, `${width}px`);
+    const want = expected.get(name) ?? VIEWPORT.width;
+    check(`${name} is a PNG of the expected width (${want}px)`, png && width === want, `${width}px`);
   }
 }
 

@@ -5,7 +5,12 @@
 const openExperimentalPanel = (expanded) =>
   `(async () => { const b = [...document.querySelectorAll('button')].find((x) => x.textContent.trim() === 'Releases' && x.offsetParent); if (!b) return false; b.click(); await new Promise((r) => setTimeout(r, 1500)); const d = document.getElementById('deployment-requests-experimental'); if (!d) return false; ${expanded ? "d.open = true;" : ""} d.scrollIntoView({ block: 'center' }); return true; })()`;
 
-/** @typedef {{ name: string, hash: string, w: number, h: number, scheme: "light" | "dark", as: "admin" | "member", js?: string, mobile?: boolean, full?: boolean, maxHeight?: number }} ShotSpec */
+const clickDetailButton = (label) =>
+  `(async () => { const b = [...document.querySelectorAll('.detail-header button')].find((x) => x.textContent.trim() === ${JSON.stringify(label)}); if (!b) return false; b.click(); await new Promise((r) => setTimeout(r, 1500)); return true; })()`;
+const choose = (selectId, value) =>
+  `(async () => { const el = document.getElementById(${JSON.stringify(selectId)}); await new Promise((r) => setTimeout(r, 1200)); el.value = ${JSON.stringify(value)}; el.dispatchEvent(new Event('change', { bubbles: true })); await new Promise((r) => setTimeout(r, 1500)); return el.value; })()`;
+
+/** @typedef {{ name: string, hash: string, w: number, h: number, scheme: "light" | "dark", as: "admin" | "member", js?: string, steps?: { key?: string, times?: number, shift?: boolean, click?: string, wait?: number }[], mobile?: boolean, full?: boolean, maxHeight?: number }} ShotSpec */
 
 export const VIEWPORT = { width: 1280, height: 800 };
 
@@ -32,7 +37,11 @@ export function buildShotSpecs(ids, viewport = VIEWPORT) {
     s("console-destinations", "#/destinations"),
     s("console-onboarding-complete", checkoutOnboarding),
     s("console-deployment-detail-dark", `#/deployments/${ids.rolledBackObservation}`, { scheme: "dark" }),
-    s("console-deployments-dark", "#/deployments", { scheme: "dark" }),
+    s("console-deployment-disputed", `#/deployments/${ids.disputedObservation}`),
+    s("console-sidebar-collapsed", "#/services", { steps: [{ click: "#nav-collapse" }] }),
+    // A phone: the sidebar is a drawer, and the deployment list becomes cards that keep every column.
+    s("console-mobile-navigation", "#/services", { w: 390, h: 844, mobile: true, steps: [{ click: "#nav-toggle", wait: 600 }] }),
+    s("console-mobile-deployments", "#/deployments", { w: 390, h: 844, mobile: true, js: "(() => { document.querySelector('.obs-table').scrollIntoView(); return true; })()" }),
   ];
 }
 
@@ -42,10 +51,26 @@ export function buildExtendedShotSpecs(ids, viewport = VIEWPORT) {
   const { width: w, height: h } = viewport;
   const s = (name, hash, extra = {}) => ({ name, hash, w, h, scheme: "light", as: "admin", ...extra });
   return [
+    s("extra-sidebar-collapsed-dark", "#/deployments", { scheme: "dark", steps: [{ click: "#nav-collapse" }] }),
+    s("extra-keyboard-focus-in-navigation", "#/services", { steps: [{ key: "Tab", times: 6 }] }),
+    s("extra-mobile-closed", "#/overview", { w: 390, h: 844, mobile: true }),
+    s("extra-mobile-drawer-escape", "#/services", { w: 390, h: 844, mobile: true, steps: [{ click: "#nav-toggle", wait: 500 }, { key: "Tab", times: 2 }, { key: "Escape", wait: 500 }] }),
+    s("extra-tablet-deployments", "#/deployments", { w: 820, h: 1000 }),
+    s("extra-deployments-filtered-failed", "#/deployments?state=failed"),
+    s("extra-service-record-release", `#/services/${ids.services["checkout-api"]}`, { js: clickDetailButton("Record a release"), h: 1100 }),
+    s("extra-service-source-repositories", `#/services/${ids.services["checkout-api"]}`, { js: clickDetailButton("Source repositories"), h: 1100 }),
+    s("extra-experimental-request-picker", "#/experimental", { js: choose("experimental-service", ids.services["checkout-api"]), h: 1100 }),
+    s("extra-experimental-environment-access", "#/experimental", { js: choose("experimental-environment", ids.environments.production), h: 1100 }),
+    s("extra-projects", "#/projects"),
+    s("extra-environments", "#/environments"),
+    s("extra-organization", "#/organization"),
+    s("extra-experimental", "#/experimental"),
+    s("extra-old-catalog-address", "#/catalog"),
     s("extra-machines", "#/machines"),
     s("extra-experimental-requests-collapsed", "#/catalog", { js: openExperimentalPanel(false) }),
     s("extra-experimental-requests-expanded", "#/catalog", { js: openExperimentalPanel(true) }),
     s("extra-onboarding-start", "#/onboarding"),
+    s("extra-onboarding-in-progress", `#/onboarding/${ids.services["notifications-service"]}?environment_id=${ids.environments.dev}`),
     s("extra-service-not-onboarded", `#/services/${ids.services["notifications-service"]}`),
     s("extra-deployment-failed", `#/deployments/${ids.failedObservation}`),
     s("extra-deployments-empty-filter", "#/deployments?state=cancelled"),
