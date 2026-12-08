@@ -12,6 +12,7 @@
   <body>
     <button id="skip-link" class="skip-link" type="button">Skip to content</button>
     <header class="topbar">
+      <button id="nav-toggle" class="icon-button nav-toggle" type="button" aria-controls="sidebar" aria-expanded="false" aria-label="Open navigation" hidden><svg aria-hidden="true" focusable="false" viewBox="0 0 16 16" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M2 4h12M2 8h12M2 12h12"/></svg></button>
       <a class="brand" href="/console/" aria-label="Launchpad console home">
         <span class="brand-mark" aria-hidden="true">L</span>
         <span>Launchpad</span>
@@ -28,28 +29,54 @@
       </div>
     </header>
 
-    <main id="console-main" class="page-shell" tabindex="-1">
+    <div id="app-layout" class="app-layout no-nav">
+        <aside id="sidebar" class="sidebar">
+          <div class="sidebar-head">
+            <span class="sidebar-title">Navigation</span>
+            <button id="nav-close" class="icon-button nav-close" type="button" aria-label="Close navigation"><svg aria-hidden="true" focusable="false" viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M3.5 3.5l9 9M12.5 3.5l-9 9"/></svg></button>
+          </div>
+          <nav id="console-navigation" class="console-navigation" aria-label="Workspace sections" hidden>
+          <div class="nav-group" data-nav-group="workspace">
+            <p class="nav-group-label" id="nav-group-workspace">Workspace</p>
+            <ul class="nav-list" aria-labelledby="nav-group-workspace">
+            <li><a class="nav-item" href="#/overview" data-page="overview" data-legacy-page><svg class="nav-icon" aria-hidden="true" focusable="false" viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="2" width="5" height="5" rx="1"/><rect x="9" y="2" width="5" height="5" rx="1"/><rect x="2" y="9" width="5" height="5" rx="1"/><rect x="9" y="9" width="5" height="5" rx="1"/></svg><span class="nav-label">Overview</span></a></li>
+            <li><a class="nav-item" href="#/services" data-page="services"><svg class="nav-icon" aria-hidden="true" focusable="false" viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2l6 3-6 3-6-3 6-3z"/><path d="M2 8l6 3 6-3"/><path d="M2 11l6 3 6-3"/></svg><span class="nav-label">Services</span></a></li>
+            <li><a class="nav-item" href="#/deployments" data-page="deployments"><svg class="nav-icon" aria-hidden="true" focusable="false" viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M1.5 8h3l2-4.5 3 9 2-4.5h3"/></svg><span class="nav-label">Deployments</span></a></li>
+            <li><a class="nav-item" href="#/onboarding" data-page="onboarding" data-admin-page><svg class="nav-icon" aria-hidden="true" focusable="false" viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 4l1.5 1.5L6.5 3"/><path d="M2.5 10l1.5 1.5L6.5 9"/><path d="M9 4.5h5"/><path d="M9 10.5h5"/></svg><span class="nav-label">Onboarding</span></a></li>
+            </ul>
+          </div>
+          <div class="nav-group" data-nav-group="platform">
+            <p class="nav-group-label" id="nav-group-platform">Platform</p>
+            <ul class="nav-list" aria-labelledby="nav-group-platform">
+            <li><a class="nav-item" href="#/destinations" data-page="destinations" data-admin-page><svg class="nav-icon" aria-hidden="true" focusable="false" viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="5.5"/><circle cx="8" cy="8" r="2"/></svg><span class="nav-label">Destinations</span></a></li>
+            <li><a class="nav-item" href="#/providers" data-page="providers" data-admin-page><svg class="nav-icon" aria-hidden="true" focusable="false" viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M6 2v3M10 2v3"/><path d="M4 5h8v3a4 4 0 0 1-8 0V5z"/><path d="M8 12v2"/></svg><span class="nav-label">Providers</span></a></li>
+            <li><a class="nav-item" href="#/machines" data-page="machines" data-admin-page><svg class="nav-icon" aria-hidden="true" focusable="false" viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="8" height="8" rx="1.5"/><path d="M6 1.5V4M10 1.5V4M6 12v2.5M10 12v2.5M1.5 6H4M1.5 10H4M12 6h2.5M12 10h2.5"/></svg><span class="nav-label">Machine identities</span></a></li>
+            </ul>
+          </div>
+          <div class="nav-group" data-nav-group="administration">
+            <p class="nav-group-label" id="nav-group-administration">Administration</p>
+            <ul class="nav-list" aria-labelledby="nav-group-administration">
+            <li><a class="nav-item" href="#/projects" data-page="projects" data-legacy-page><svg class="nav-icon" aria-hidden="true" focusable="false" viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2 4.5A1.5 1.5 0 0 1 3.5 3h3L8 4.5h4.5A1.5 1.5 0 0 1 14 6v5.5a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 2 11.5v-7z"/></svg><span class="nav-label">Projects</span></a></li>
+            <li><a class="nav-item" href="#/environments" data-page="environments" data-legacy-page><svg class="nav-icon" aria-hidden="true" focusable="false" viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2 5h12M2 8h12M2 11h12"/><circle cx="5" cy="5" r="1.2"/><circle cx="10.5" cy="8" r="1.2"/><circle cx="6.5" cy="11" r="1.2"/></svg><span class="nav-label">Environments</span></a></li>
+            <li><a class="nav-item" href="#/organization" data-page="organization" data-legacy-page><svg class="nav-icon" aria-hidden="true" focusable="false" viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="5.5" r="2.5"/><path d="M1.5 13c.5-2.5 2.5-3.5 4.5-3.5s4 1 4.5 3.5"/><circle cx="11.5" cy="6" r="1.8"/><path d="M12 9.6c1.5.2 2.5 1.2 2.8 3"/></svg><span class="nav-label">Organization and access</span></a></li>
+            <li><a class="nav-item" href="#/experimental" data-page="experimental" data-legacy-page><svg class="nav-icon" aria-hidden="true" focusable="false" viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M6 2h4M7 2v4L3 12.5A1 1 0 0 0 3.9 14h8.2A1 1 0 0 0 13 12.5L9 6V2"/></svg><span class="nav-label">Experimental delivery configuration</span></a></li>
+            </ul>
+          </div>
+          </nav>
+          <button id="nav-collapse" class="sidebar-collapse" type="button" aria-expanded="true" aria-controls="console-navigation" hidden><svg class="nav-icon" aria-hidden="true" focusable="false" viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M10 3L5 8l5 5"/></svg><span class="nav-label">Collapse</span></button>
+        </aside>
+        <div id="nav-backdrop" class="nav-backdrop" hidden></div>
+      <div class="app-content">
+      <main id="console-main" class="page-shell" tabindex="-1">
       <div class="page-heading">
         <div>
-          <p class="eyebrow">Control plane</p>
+          <p id="workspace-eyebrow" class="eyebrow">Workspace</p>
           <h1 id="workspace-title" tabindex="-1">Overview</h1>
           <p id="workspace-subtitle" class="subtitle">Your organization, services, and delivery activity at a glance.</p>
         </div>
       </div>
 
       <div id="notice" class="notice" role="status" aria-live="polite" hidden></div>
-      <nav id="console-navigation" class="console-navigation" aria-label="Workspace sections" hidden>
-        <button class="nav-item is-active" type="button" aria-current="page" data-page="overview" data-legacy-page>Overview</button>
-        <button class="nav-item" type="button" data-page="services">Services</button>
-        <button class="nav-item" type="button" data-page="deployments">Deployments</button>
-        <button class="nav-item" type="button" data-page="catalog" data-legacy-page>Catalog</button>
-        <button class="nav-item" type="button" data-page="delivery" data-legacy-page>Delivery</button>
-        <button class="nav-item" type="button" data-page="onboarding" data-admin-page>Onboarding</button>
-        <button class="nav-item" type="button" data-page="destinations" data-admin-page>Destinations</button>
-        <button class="nav-item" type="button" data-page="providers" data-admin-page>Providers</button>
-        <button class="nav-item" type="button" data-page="machines" data-admin-page>Machine identities</button>
-        <button class="nav-item" type="button" data-page="organization" data-legacy-page>Organization & access</button>
-      </nav>
 
       <section id="login-view" class="panel welcome-panel" hidden>
         <div class="welcome-icon" aria-hidden="true">↗</div>
@@ -150,6 +177,7 @@
             <p class="summary-detail">Deployment targets</p>
           </article>
         </div>
+        <div id="overview-recent-root" data-console-page="overview"></div>
         <section class="overview-tasks" data-console-page="overview" aria-labelledby="common-tasks-title">
           <h2 id="common-tasks-title" class="overview-heading">Common tasks</h2>
           <div class="overview-links">
@@ -161,11 +189,14 @@
             <button class="panel overview-link" type="button" data-open-page="deployments"><span class="overview-link-icon">⇢</span><span><strong>Deployments</strong><small>What your pipelines have reported.</small></span><span aria-hidden="true">→</span></button>
           </div>
         </section>
-        <div class="overview-links" data-console-page="overview">
-          <button class="panel overview-link" type="button" data-open-page="catalog"><span class="overview-link-icon">▦</span><span><strong>Catalog</strong><small>Register services and group them into projects.</small></span><span aria-hidden="true">→</span></button>
-          <button class="panel overview-link" type="button" data-open-page="delivery"><span class="overview-link-icon">⇧</span><span><strong>Delivery</strong><small>Create environments. Approval policy and access grants belong to the experimental request flow.</small></span><span aria-hidden="true">→</span></button>
-          <button class="panel overview-link" type="button" data-open-page="organization"><span class="overview-link-icon">◉</span><span><strong>Organization & access</strong><small>Manage teams, members, roles, and invitations.</small></span><span aria-hidden="true">→</span></button>
-        </div>
+        <section class="overview-tasks" data-console-page="overview" aria-labelledby="admin-tasks-title">
+          <h2 id="admin-tasks-title" class="overview-heading">Administration</h2>
+          <div class="overview-links">
+            <button class="panel overview-link" type="button" data-open-page="projects"><span class="overview-link-icon">▦</span><span><strong>Projects</strong><small>Group related services for discovery.</small></span><span aria-hidden="true">→</span></button>
+            <button class="panel overview-link" type="button" data-open-page="environments"><span class="overview-link-icon">⇧</span><span><strong>Environments</strong><small>Create the environments services are associated with.</small></span><span aria-hidden="true">→</span></button>
+            <button class="panel overview-link" type="button" data-open-page="organization"><span class="overview-link-icon">◉</span><span><strong>Organization and access</strong><small>Manage teams, members, roles, and invitations.</small></span><span aria-hidden="true">→</span></button>
+          </div>
+        </section>
 
         <section class="panel section-panel" data-console-page="organization">
           <div class="panel-heading">
@@ -263,10 +294,10 @@
           <p id="team-members-empty" class="empty-state" hidden>No members yet. Add an active organization member and assign an owner.</p>
         </section>
 
-        <section class="panel section-panel" data-console-page="catalog">
+        <section class="panel section-panel" data-console-page="projects">
           <div class="panel-heading">
             <div>
-              <p class="eyebrow">Catalog</p>
+              <p class="eyebrow">Administration</p>
               <h2>Projects</h2>
             </div>
           </div>
@@ -291,7 +322,9 @@
           <p id="projects-empty" class="empty-state" hidden>No projects yet. Create one to group related services.</p>
         </section>
 
-        <section class="panel section-panel" data-console-page="catalog">
+        <!-- Superseded by the Services page (src/pages/services). Kept in the document only because src/legacy/console.js still binds to these
+             elements; no page shows it. Remove together with that code. -->
+        <section class="panel section-panel" data-console-page="retired-services">
           <div class="panel-heading">
             <div>
               <p class="eyebrow">Catalog</p>
@@ -366,13 +399,13 @@
           <p id="services-empty" class="empty-state" hidden>No services match this search.</p>
         </section>
 
-        <section id="service-release-detail" class="panel section-panel" data-console-page="delivery" hidden>
+        <section id="service-release-detail" class="panel section-panel" data-console-page="services" hidden>
           <div class="panel-heading">
             <div>
               <p class="eyebrow">Immutable artifacts</p>
               <h2 id="selected-service-name">Service releases</h2>
             </div>
-            <button id="close-service-releases" class="button button-quiet" type="button">Back to catalog</button>
+            <button id="close-service-releases" class="button button-quiet" type="button">Close</button>
           </div>
           <p class="muted">Record the full commit for every linked repository and the immutable image digest reported by your build. Existing releases are kept as unattributed records. Launchpad stores these references; it does not build, publish, verify that they exist, or deploy the image.</p>
           <form id="release-form" class="release-form">
@@ -395,34 +428,9 @@
             </table>
           </div>
           <p id="releases-empty" class="empty-state" hidden>No release records for this service.</p>
-          <details id="deployment-requests-experimental" class="experimental-panel">
-            <summary><span class="experimental-badge">Experimental</span> Validation-only deployment requests <span class="muted">(not part of observed mode)</span></summary>
-            <div class="experimental-body">
-              <p class="experimental-note"><strong>Launchpad does not deploy.</strong> This is an experimental interface that is not part of observed mode. A request follows the environment approval policy and, once eligible, becomes a job for a local validation-only worker. Nothing is deployed and cloud execution is disabled. To see what your pipelines have deployed, use <a href="#/deployments">Deployments</a>. To connect a pipeline, use <a href="#/onboarding">Onboarding</a>.</p>
-              <form id="deployment-request-form" class="deployment-request-form">
-                <div class="field">
-                  <label for="request-release">Release</label>
-                  <select id="request-release" name="release_id" required></select>
-                </div>
-                <div class="field">
-                  <label for="request-environment">Authorized environment</label>
-                  <select id="request-environment" name="environment_id" required></select>
-                </div>
-                <button class="button button-primary" type="submit">Create request</button>
-              </form>
-              <p id="deployment-request-hint" class="empty-state" hidden>Record a release and grant this account deployment request access to a bound environment before creating a request.</p>
-              <div class="table-wrap team-table">
-                <table>
-                  <thead><tr><th>Environment</th><th>Release</th><th>Requested</th><th>Approval</th><th>Job</th><th>Status</th><th>Attempt history</th><th></th></tr></thead>
-                  <tbody id="deployment-request-rows"></tbody>
-                </table>
-              </div>
-              <p id="deployment-requests-empty" class="empty-state" hidden>No deployment requests for this service.</p>
-            </div>
-          </details>
         </section>
 
-        <section id="service-repository-detail" class="panel section-panel" data-console-page="catalog" hidden>
+        <section id="service-repository-detail" class="panel section-panel" data-console-page="services" hidden>
           <div class="panel-heading">
             <div>
               <p class="eyebrow">Source repositories</p>
@@ -451,10 +459,10 @@
           <p id="service-repositories-empty" class="empty-state" hidden>No repositories linked to this service yet.</p>
         </section>
 
-        <section class="panel section-panel" data-console-page="delivery">
+        <section class="panel section-panel" data-console-page="environments">
           <div class="panel-heading">
             <div>
-              <p class="eyebrow">Delivery configuration</p>
+              <p class="eyebrow">Administration</p>
               <h2>Environments</h2>
             </div>
           </div>
@@ -488,10 +496,69 @@
           <p id="environments-empty" class="empty-state" hidden>No environments configured yet.</p>
         </section>
 
-        <section id="environment-grant-detail" class="panel section-panel" data-console-page="delivery" hidden>
+        <section class="panel section-panel" data-console-page="experimental">
           <div class="panel-heading">
             <div>
-              <p class="eyebrow">Environment access</p>
+              <p class="eyebrow">Experimental</p>
+              <h2>Not part of observed mode</h2>
+            </div>
+            <span class="experimental-badge">Experimental</span>
+          </div>
+          <p class="experimental-note"><strong>Launchpad does not deploy.</strong> Nothing on this page is part of observed mode. It configures an experimental, validation-only request flow: a request follows an environment's approval policy and, once eligible, becomes a job for a local validation-only worker. Nothing is deployed and cloud execution is disabled. To see what your pipelines have deployed, use <a href="#/deployments">Deployments</a>. To connect a pipeline, use <a href="#/onboarding">Onboarding</a>.</p>
+          <p class="experimental-note">Observed-mode reporting uses <a href="#/machines">machine identities</a> and their grants. It does not use the environment access grants or approval policies below.</p>
+        </section>
+
+        <section class="panel section-panel" data-console-page="experimental">
+          <div class="panel-heading">
+            <div>
+              <p class="eyebrow">Experimental</p>
+              <h2>Environment access</h2>
+            </div>
+          </div>
+          <p class="muted">Grant the experimental request and approve capabilities, and the log and secret capabilities, to a team or person for one environment. Environments themselves are created on the <a href="#/environments">Environments</a> page.</p>
+          <div class="field experimental-picker">
+            <label for="experimental-environment">Environment</label>
+            <select id="experimental-environment"><option value="">Choose an environment</option></select>
+          </div>
+        </section>
+
+        <section id="experimental-requests" class="panel section-panel" data-console-page="experimental">
+          <div class="panel-heading">
+            <div>
+              <p class="eyebrow">Experimental</p>
+              <h2>Validation-only deployment requests</h2>
+            </div>
+          </div>
+          <p class="muted">Choose a service to see its requests and create one. Only single-image releases can be requested.</p>
+          <div class="field experimental-picker">
+            <label for="experimental-service">Service</label>
+            <select id="experimental-service"><option value="">Choose a service</option></select>
+          </div>
+          <form id="deployment-request-form" class="deployment-request-form">
+            <div class="field">
+              <label for="request-release">Release</label>
+              <select id="request-release" name="release_id" required></select>
+            </div>
+            <div class="field">
+              <label for="request-environment">Authorized environment</label>
+              <select id="request-environment" name="environment_id" required></select>
+            </div>
+            <button class="button button-primary" type="submit">Create request</button>
+          </form>
+          <p id="deployment-request-hint" class="empty-state" hidden>Record a release and grant this account deployment request access to a bound environment before creating a request.</p>
+          <div class="table-wrap team-table">
+            <table>
+              <thead><tr><th>Environment</th><th>Release</th><th>Requested</th><th>Approval</th><th>Job</th><th>Status</th><th>Attempt history</th><th></th></tr></thead>
+              <tbody id="deployment-request-rows"></tbody>
+            </table>
+          </div>
+          <p id="deployment-requests-empty" class="empty-state" hidden>No deployment requests for this service.</p>
+        </section>
+
+        <section id="environment-grant-detail" class="panel section-panel" data-console-page="experimental" hidden>
+          <div class="panel-heading">
+            <div>
+              <p class="eyebrow">Experimental</p>
               <h2 id="selected-environment-name">Environment</h2>
             </div>
             <button id="close-environment-grants" class="button button-quiet" type="button">Close</button>
@@ -562,8 +629,9 @@
           <p id="invitations-empty" class="empty-state" hidden>No invitations yet.</p>
         </section>
       </section>
-    </main>
-
-    <footer class="page-footer">Launchpad platform · Local control plane</footer>
+      </main>
+      <footer class="page-footer">Launchpad platform · Local control plane</footer>
+      </div>
+    </div>
   </body>
 </html>

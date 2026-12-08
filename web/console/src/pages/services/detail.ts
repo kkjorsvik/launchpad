@@ -73,7 +73,7 @@ export function renderServiceDetail(root: HTMLElement, context: ServicesContext,
       root,
       back,
       flashBanner(),
-      h("div", { class: "detail-header" }, h("div", null, h("p", { class: "eyebrow", text: "Service" }), h("h2", { text: service.name })), role === "admin" ? h("div", { class: "detail-admin" }, h("a", { class: "button button-secondary", attrs: { href: buildHash(["onboarding", service.id]) }, text: "Onboard into observed mode" })) : null),
+      h("div", { class: "detail-header" }, h("div", null, h("p", { class: "eyebrow", text: "Service" }), h("h2", { text: service.name })), role === "admin" ? h("div", { class: "detail-admin" }, h("a", { class: "button button-secondary", attrs: { href: buildHash(["onboarding", service.id]) }, text: "Onboard into observed mode" }), ...adminPanelButtons(service, context)) : null),
       section("Details", "details", null, serviceFacts(service, context)),
       section("Manage this service", "manage", null, manageBlock(service, context, controller.signal, callbacks, view)),
       section(
@@ -139,15 +139,20 @@ function environmentList(service: ServiceSummary, context: ServicesContext): HTM
   return h("div", null, list, directory.environmentNamesAvailable ? null : h("p", { class: "field-hint", text: "Environment names could not be loaded; IDs are shown." }));
 }
 
+/** Record-a-release and source-repository panels: existing administrative forms that open below this page. */
+function adminPanelButtons(service: { id: string; name: string }, context: ServicesContext): HTMLElement[] {
+  const open = context.openAdminPanel;
+  if (!open) return [];
+  const button = (label: string, panel: "releases" | "repositories"): HTMLElement =>
+    h("button", { class: "button button-secondary", attrs: { type: "button" }, text: label, on: { click: () => open(panel, service) } });
+  return [button("Record a release", "releases"), button("Source repositories", "repositories")];
+}
+
 function adminNote(): HTMLElement {
   return h(
     "p",
     { class: "admin-note" },
-    "Administrators register services, link repositories and register releases in ",
-    h("a", { attrs: { href: "#/catalog" }, text: "Catalog" }),
-    " and ",
-    h("a", { attrs: { href: "#/delivery" }, text: "Delivery" }),
-    ".",
+    "Administrators register services here, record releases and link repositories with the buttons above, and manage environments and projects under Administration.",
   );
 }
 

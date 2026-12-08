@@ -1,23 +1,30 @@
 // The Launchpad console shell. It decides what to show after sign-in
 // using only endpoints that exist, wires hash routing, and hosts the
 // Deployments area. The previous administrator console (src/legacy) is kept
-// unchanged and still drives the Overview, Catalog, Delivery and Organization
-// pages for organization administrators.
+// unchanged and still drives the Overview, Projects, Environments, Organization
+// and access, and Experimental delivery pages for organization administrators.
 import { detectSession, type SessionState } from "./api/data";
 import { loadDirectory, reloadDirectory } from "./api/directory";
 import { describeError, type DescribedError } from "./api/errors";
 import * as legacy from "./legacy/console.js";
-import { buildHash, parseHash, type Route } from "./lib/router";
+import { buildHash, parseHash, replaceHash, type Route } from "./lib/router";
 import { renderDeployments } from "./pages/deployments";
 import { renderDestinations } from "./pages/destinations";
 import { renderMachines } from "./pages/machines";
 import { renderOnboarding } from "./pages/onboarding";
+import { renderRecentReports } from "./pages/overview/recent";
 import { renderProviders } from "./pages/providers";
 import { renderServices } from "./pages/services";
+import { syncNavGroups } from "./ui/shell";
 
 type Ready = Extract<SessionState, { kind: "ready" }>;
 
-const legacyPages = new Set(["overview", "catalog", "delivery", "organization"]);
+// Administrator pages still driven by src/legacy: the overview, projects, environments, organization and access, and the
+// experimental delivery configuration.
+const legacyPages = new Set(["overview", "projects", "environments", "organization", "experimental"]);
+// Addresses from the v0.1 console. "catalog" held services and projects, "delivery" held environments and release
+// requests; both now redirect to where that functionality lives.
+const pageAliases: Record<string, string> = { catalog: "services", delivery: "environments" };
 // Pages every signed-in user can open: the server decides what each of them contains.
 const sharedPages = new Set(["deployments", "services"]);
 // Platform engineering pages. Their endpoints are administrator-only on the server; hiding them for
@@ -125,6 +132,7 @@ async function enter(session: Ready): Promise<() => void> {
   brandContext().textContent = session.me.organization.name;
 
   for (const button of document.querySelectorAll<HTMLElement>("[data-legacy-page], [data-admin-page]")) button.hidden = role !== "admin";
+  syncNavGroups();
 
   const directoryPromise = loadDirectory(session.services, session.environments);
   if (role === "admin") {
@@ -137,6 +145,7 @@ async function enter(session: Ready): Promise<() => void> {
   const directory = await directoryPromise;
 
   const refreshDirectory = (): Promise<void> => reloadDirectory(directory);
+  const openAdminPanel = (panel: "releases" | "repositories", service: { id: string; name: string }): void => void legacy.openServiceAdminPanel(panel, service);
   let lastLocation: string | null = null;
   const deploymentsHost = element("deployments-root");
   const servicesHost = element("services-root");
@@ -144,6 +153,7 @@ async function enter(session: Ready): Promise<() => void> {
   const providersHost = element("providers-root");
   const machinesHost = element("machines-root");
   const onboardingHost = element("onboarding-root");
+  const overviewRecentHost = element("overview-recent-root");
   let dispose: () => void = () => undefined;
   let suppressNavigationEvent = false;
 
@@ -155,8 +165,15 @@ async function enter(session: Ready): Promise<() => void> {
   function route(announce = false): void {
     dispose();
     dispose = () => undefined;
-    const requested = parseHash(window.location.hash);
+    let requested = parseHash(window.location.hash);
     let page = requested.segments[0] ?? (role === "admin" ? "overview" : "deployments");
+    const alias = pageAliases[page];
+    if (alias) {
+      // An old address: show the page that replaced it and put the new address in the bar without a history entry.
+      requested = { segments: [alias, ...requested.segments.slice(1)], query: requested.query };
+      page = alias;
+      replaceHash(buildHash(requested.segments, Object.fromEntries(requested.query)));
+    }
     if (!sharedPages.has(page) && !(role === "admin" && (legacyPages.has(page) || adminPages.has(page)))) page = role === "admin" ? "overview" : "deployments";
 
     suppressNavigationEvent = true;
@@ -170,12 +187,14 @@ async function enter(session: Ready): Promise<() => void> {
     const location = [page, requested.segments[1] ?? ""].join("/");
     document.title = `${element("workspace-title").textContent ?? "Console"} · Launchpad`;
     if (announce && lastLocation !== null && lastLocation !== location) element("workspace-title").focus();
+    // Panels opened under a service belong to that service: close them when the person goes elsewhere.
+    if (role === "admin" && lastLocation !== null && lastLocation !== location) legacy.closeServicePanels();
     lastLocation = location;
     if (page === "deployments") {
       const deploymentsRoute: Route = requested.segments[0] === "deployments" ? requested : parseHash(buildHash(["deployments"]));
       dispose = renderDeployments(deploymentsHost, { directory, role, navigate }, deploymentsRoute);
     } else if (page === "services") {
-      dispose = renderServices(servicesHost, { directory, role, navigate, refreshDirectory }, requested);
+      dispose = renderServices(servicesHost, { directory, role, navigate, refreshDirectory, ...(role === "admin" ? { openAdminPanel } : {}) }, requested);
     } else if (page === "destinations") {
       dispose = renderDestinations(destinationsHost, { directory, role, navigate, refreshDirectory }, requested);
     } else if (page === "providers") {
@@ -184,6 +203,8 @@ async function enter(session: Ready): Promise<() => void> {
       dispose = renderOnboarding(onboardingHost, { directory, role, navigate, refreshDirectory }, requested);
     } else if (page === "machines") {
       dispose = renderMachines(machinesHost, { directory, role, navigate, refreshDirectory }, requested);
+    } else if (page === "overview") {
+      dispose = renderRecentReports(overviewRecentHost, { directory });
     }
   }
 

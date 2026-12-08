@@ -1,6 +1,8 @@
 @import "./theme.css";
 @import "./legacy.css";
+@import "./shell.css";
 @import "./components.css";
 @import "./deployments.css";
+@import "./dashboard.css";
 @import "./catalog.css";
 @import "./admin.css";

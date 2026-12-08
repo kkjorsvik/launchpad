@@ -14,8 +14,8 @@ body { margin: 0; min-width: 320px; }
 button, input, select, textarea { font: inherit; }
 
 .topbar {
-  height: 68px;
-  padding: 0 max(24px, calc((100vw - 1320px) / 2));
+  height: 60px;
+  padding: 0 20px;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -35,13 +35,8 @@ button, input, select, textarea { font: inherit; }
 .signed-in { display: inline-flex; align-items: center; gap: 8px; color: var(--text-3); font-size: 13px; }
 .status-dot { width: 8px; height: 8px; border-radius: 50%; background: #18a874; }
 
-.page-shell { width: min(100% - 48px, 1320px); margin: 48px auto 72px; }
-.page-heading { display: flex; justify-content: space-between; align-items: end; margin-bottom: 28px; }
+.page-heading { display: flex; justify-content: space-between; align-items: end; margin-bottom: 22px; }
 .page-heading-compact { margin: 0 0 20px; }
-.console-navigation { display: flex; gap: 5px; margin: -8px 0 26px; padding: 5px; overflow-x: auto; background: var(--nav-bg); border-radius: 11px; }
-.nav-item { flex: 0 0 auto; min-height: 38px; padding: 0 16px; color: var(--nav-text); background: transparent; border: 0; border-radius: 8px; font-size: 13px; font-weight: 650; cursor: pointer; }
-.nav-item:hover { color: var(--ink); background: var(--nav-hover); }
-.nav-item.is-active { color: var(--nav-active-fg); background: var(--nav-active-bg); box-shadow: 0 1px 3px rgb(16 24 40 / 12%); }
 .eyebrow { margin: 0 0 7px; color: var(--eyebrow); font-size: 11px; font-weight: 700; letter-spacing: .11em; text-transform: uppercase; }
 h1 { margin: 0; font-size: clamp(30px, 4vw, 38px); line-height: 1.15; letter-spacing: -.035em; }
 h2 { margin: 0; font-size: 20px; letter-spacing: -.02em; }
@@ -165,14 +160,12 @@ td:last-child, th:last-child { text-align: right; }
 .page-inactive { display: none !important; }
 
 @media (max-width: 700px) {
-  .topbar { height: 60px; padding: 0 17px; }
-  .page-shell { width: min(100% - 28px, 960px); margin-top: 32px; }
+  .topbar { padding: 0 12px; }
   .brand-context, .brand-divider { display: none; }
   .account-actions { gap: 8px; }
   .signed-in { display: none; }
   .summary-grid { grid-template-columns: 1fr 1fr; gap: 10px; }
   .overview-links { grid-template-columns: 1fr; }
-  .console-navigation { margin-top: -2px; }
   .summary-card { min-height: 120px; padding: 16px; }
   .panel { padding: 18px; }
   .welcome-panel { padding: 24px 19px; gap: 14px; }

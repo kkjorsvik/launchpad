@@ -14,6 +14,8 @@ export interface ServicesContext {
   navigate: (hash: string) => void;
   /** Re-reads services and display names after an administrator changed the catalog. */
   refreshDirectory: () => Promise<void>;
+  /** Administrators only: opens the record-a-release or source-repository panel under the page. Absent in tests of the page alone. */
+  openAdminPanel?: (panel: "releases" | "repositories", service: { id: string; name: string }) => void;
 }
 
 export const servicesHash = (query?: Record<string, string | undefined>): string => buildHash(["services"], query);

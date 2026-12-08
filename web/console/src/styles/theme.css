@@ -70,5 +70,8 @@
   --teal-line: light-dark(#99f6e0, #1a5a50);
   --shadow: light-dark(0 10px 26px rgb(16 24 40 / 5%), 0 10px 26px rgb(0 0 0 / 35%));
   --nav-hover: light-dark(rgb(255 255 255 / 55%), rgb(255 255 255 / 6%));
+  --sidebar-hover: light-dark(#f1f4f9, #1c2740);
+  --sidebar-active: light-dark(#e4ebf8, #26324a);
+  --scrim: light-dark(rgb(15 23 42 / 45%), rgb(2 6 15 / 62%));
   --ink-on-accent: #fff;
 }

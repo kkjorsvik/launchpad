@@ -687,20 +687,22 @@
   var selectedTeam = null;
   var selectedEnvironment = null;
   var selectedService = null;
+  var experimentalService = null;
   var selectedRepositoryService = null;
   var deploymentIdempotencyKey = newDeploymentIdempotencyKey();
   var activeConsolePage = "overview";
   var consolePages = {
-    overview: ["Overview", "Your organization, services, and delivery activity at a glance."],
-    services: ["Services", "The services registered in Launchpad, who owns them, and the releases registered for them. Registering a release records what was built; it does not deploy it."],
-    deployments: ["Deployments", "What your CI/CD systems have reported deploying. Launchpad records and correlates these reports; it did not run the deployments."],
-    catalog: ["Catalog", "Browse services and group related work into projects."],
-    delivery: ["Delivery", "Manage releases, deployment requests, environments, and capabilities."],
-    onboarding: ["Onboarding", "Bring an existing service into observed mode: Launchpad records what your pipeline reports. It never runs, approves or verifies a deployment."],
-    destinations: ["Destinations", "Registered deployment destinations and how services and environments are associated with them. This is configuration Launchpad holds, not an inspection of the infrastructure."],
-    providers: ["Providers", "External providers registered with Launchpad and whether their configuration is complete. Registration is not a connection test."],
-    machines: ["Machine identities", "Automation identities that report deployments to Launchpad, and when they last reported."],
-    organization: ["Organization & access", "Manage teams, people, roles, and invitations."]
+    overview: ["Overview", "Your organization, recent reports and the places to start.", "Workspace"],
+    services: ["Services", "The services registered in Launchpad, who owns them, and the releases registered for them. Registering a release records what was built; it does not deploy it.", "Workspace"],
+    deployments: ["Deployments", "What your CI/CD systems have reported deploying. Launchpad records and correlates these reports; it did not run the deployments.", "Workspace"],
+    onboarding: ["Onboarding", "Bring an existing service into observed mode: Launchpad records what your pipeline reports. It never runs, approves or verifies a deployment.", "Workspace"],
+    destinations: ["Destinations", "Registered deployment destinations and how services and environments are associated with them. This is configuration Launchpad holds, not an inspection of the infrastructure.", "Platform"],
+    providers: ["Providers", "External providers registered with Launchpad and whether their configuration is complete. Registration is not a connection test.", "Platform"],
+    machines: ["Machine identities", "Automation identities that report deployments to Launchpad, and when they last reported.", "Platform"],
+    projects: ["Projects", "Group related services for discovery.", "Administration"],
+    environments: ["Environments", "Named targets such as development, staging and production that services are associated with.", "Administration"],
+    organization: ["Organization and access", "Manage teams, people, roles, and invitations.", "Administration"],
+    experimental: ["Experimental delivery configuration", "An experimental, validation-only request flow. It is not part of observed mode and it does not deploy.", "Administration"]
   };
   function showConsolePage(page) {
     if (!Object.hasOwn(consolePages, page)) return;
@@ -708,14 +710,16 @@
     for (const element2 of document.querySelectorAll("[data-console-page]")) {
       element2.classList.toggle("page-inactive", element2.dataset.consolePage !== page);
     }
-    for (const button of document.querySelectorAll("#console-navigation [data-page]")) {
-      const selected = button.dataset.page === page;
-      button.classList.toggle("is-active", selected);
-      if (selected) button.setAttribute("aria-current", "page");
-      else button.removeAttribute("aria-current");
+    for (const link2 of document.querySelectorAll("#console-navigation [data-page]")) {
+      const selected = link2.dataset.page === page;
+      link2.classList.toggle("is-active", selected);
+      if (selected) link2.setAttribute("aria-current", "page");
+      else link2.removeAttribute("aria-current");
     }
     byId("workspace-title").textContent = consolePages[page][0];
     byId("workspace-subtitle").textContent = consolePages[page][1];
+    byId("workspace-eyebrow").textContent = consolePages[page][2];
+    if (page === "experimental") void refreshExperimentalPickers();
     document.dispatchEvent(new CustomEvent("launchpad:page", { detail: page }));
   }
   function showView(id) {
@@ -762,18 +766,18 @@
     return Array.from(bytes, (value) => value.toString(16).padStart(2, "0")).join("");
   }
   function createCell(text) {
-    const cell = document.createElement("td");
-    cell.textContent = text || "\u2014";
-    return cell;
+    const cell2 = document.createElement("td");
+    cell2.textContent = text || "\u2014";
+    return cell2;
   }
   function createPill(value) {
-    const cell = document.createElement("td");
+    const cell2 = document.createElement("td");
     const pill = document.createElement("span");
     const state = String(value || "unknown").toLowerCase();
     pill.className = `pill pill-${state}`;
     pill.textContent = state;
-    cell.append(pill);
-    return cell;
+    cell2.append(pill);
+    return cell2;
   }
   function renderPeople(users) {
     const body = byId("people-rows");
@@ -1117,11 +1121,11 @@
     }
   }
   function renderDeploymentAttemptHistory(request2) {
-    const cell = document.createElement("td");
+    const cell2 = document.createElement("td");
     const attempts = Array.isArray(request2.attempts) ? request2.attempts : [];
     if (!attempts.length) {
-      cell.textContent = request2.job_id ? "No attempts yet" : "No job queued";
-      return cell;
+      cell2.textContent = request2.job_id ? "No attempts yet" : "No job queued";
+      return cell2;
     }
     const details = document.createElement("details");
     details.className = "job-history";
@@ -1153,8 +1157,8 @@
       list2.append(item);
     }
     details.append(list2);
-    cell.append(details);
-    return cell;
+    cell2.append(details);
+    return cell2;
   }
   function formatOutcomeCode(code) {
     const labels = {
@@ -1169,35 +1173,73 @@
     return Object.prototype.hasOwnProperty.call(labels, code) ? labels[code] : String(code).replaceAll("_", " ");
   }
   async function openServiceReleases(service, preserveNotice = false) {
-    if (selectedService?.id !== service.id) deploymentIdempotencyKey = newDeploymentIdempotencyKey();
     selectedService = service;
     selectedService.releases = [];
-    showConsolePage("delivery");
     byId("service-repository-detail").hidden = true;
     byId("selected-service-name").textContent = `${service.name} releases`;
     byId("service-release-detail").hidden = false;
     if (!preserveNotice) showNotice("");
     try {
-      const [releasesResult, requestsResult, repositoriesResult] = await Promise.all([
+      const [releasesResult, repositoriesResult] = await Promise.all([
         api(`/v1/services/${encodeURIComponent(service.id)}/releases`),
-        api(`/v1/services/${encodeURIComponent(service.id)}/deployment-requests`),
         api(`/v1/services/${encodeURIComponent(service.id)}/repositories`)
       ]);
       const releases = Array.isArray(releasesResult) ? releasesResult : [];
-      const requests = Array.isArray(requestsResult) ? requestsResult : [];
       const repositories = Array.isArray(repositoriesResult) ? repositoriesResult : [];
       selectedService.repositories = repositories;
       selectedService.releases = releases;
       renderReleaseSourceFields(repositories);
-      renderReleases(Array.isArray(releases) ? releases : []);
-      renderDeploymentRequestOptions(service, releases);
-      renderDeploymentRequests(requests);
+      renderReleases(releases);
       byId("service-release-detail").scrollIntoView({ behavior: "smooth", block: "start" });
       return true;
     } catch (error) {
       showNotice(`Could not load ${service.name} releases: ${error.message}`, "error");
       return false;
     }
+  }
+  async function openExperimentalRequests(service, preserveNotice = false) {
+    if (experimentalService?.id !== service.id) deploymentIdempotencyKey = newDeploymentIdempotencyKey();
+    experimentalService = service;
+    if (!preserveNotice) showNotice("");
+    try {
+      const [releasesResult, requestsResult] = await Promise.all([
+        api(`/v1/services/${encodeURIComponent(service.id)}/releases`),
+        api(`/v1/services/${encodeURIComponent(service.id)}/deployment-requests`)
+      ]);
+      const releases = Array.isArray(releasesResult) ? releasesResult : [];
+      renderDeploymentRequestOptions(service, releases);
+      renderDeploymentRequests(Array.isArray(requestsResult) ? requestsResult : []);
+      return true;
+    } catch (error) {
+      showNotice(`Could not load ${service.name} requests: ${error.message}`, "error");
+      return false;
+    }
+  }
+  async function refreshExperimentalPickers() {
+    try {
+      const [services, environments] = await Promise.all([api("/v1/services"), api("/v1/environments")]);
+      catalogServices = Array.isArray(services) ? services : catalogServices;
+      if (Array.isArray(environments)) organizationEnvironments = environments;
+    } catch {
+      return;
+    }
+    fillPicker(byId("experimental-service"), "Choose a service", catalogServices.map((x) => [x.id, x.name]), experimentalService?.id);
+    fillPicker(byId("experimental-environment"), "Choose an environment", organizationEnvironments.map((x) => [x.id, x.name]), selectedEnvironment?.id);
+  }
+  function fillPicker(select2, placeholder, entries, selectedId) {
+    select2.replaceChildren(new Option(placeholder, ""));
+    for (const [id, name] of entries) select2.append(new Option(name, id));
+    select2.value = selectedId && entries.some(([id]) => id === selectedId) ? selectedId : "";
+  }
+  function closeServicePanels() {
+    byId("service-release-detail").hidden = true;
+    byId("service-repository-detail").hidden = true;
+  }
+  function openServiceAdminPanel(panel, service) {
+    const target = { id: service.id, name: service.name };
+    if (panel === "releases") return openServiceReleases(target);
+    if (panel === "repositories") return openServiceRepositories(target);
+    return Promise.resolve(false);
   }
   function renderServiceRepositories(links) {
     const body = byId("service-repository-rows");
@@ -1304,12 +1346,12 @@
   }
   async function createDeploymentRequest(event) {
     event.preventDefault();
-    if (!selectedService) return;
+    if (!experimentalService) return;
     const form = byId("deployment-request-form");
     const submit = form.querySelector("button[type=submit]");
     submit.disabled = true;
     try {
-      const request2 = await api(`/v1/services/${encodeURIComponent(selectedService.id)}/deployment-requests`, {
+      const request2 = await api(`/v1/services/${encodeURIComponent(experimentalService.id)}/deployment-requests`, {
         method: "POST",
         headers: { "Idempotency-Key": deploymentIdempotencyKey },
         body: JSON.stringify({
@@ -1319,7 +1361,7 @@
       });
       deploymentIdempotencyKey = newDeploymentIdempotencyKey();
       showNotice(`Deployment request recorded (${request2.status}). No deployment was started.`, "success");
-      await openServiceReleases(selectedService, true);
+      await openExperimentalRequests(experimentalService, true);
     } catch (error) {
       showNotice(`Could not create deployment request: ${error.message}`, "error");
     } finally {
@@ -1335,7 +1377,7 @@
         method: "POST",
         body: JSON.stringify({ decision })
       });
-      if (await openServiceReleases(selectedService, true)) {
+      if (await openExperimentalRequests(experimentalService, true)) {
         showNotice(decision === "approved" ? "Request approved and queued. No worker has run it; no deployment was started." : "Deployment request rejected. No deployment was started.", "success");
       }
     } catch (error) {
@@ -1395,8 +1437,11 @@
       const manage = document.createElement("button");
       manage.className = "button button-small button-manage";
       manage.type = "button";
-      manage.textContent = "Manage access";
-      manage.addEventListener("click", () => openEnvironmentGrants(environment));
+      manage.textContent = "Experimental access";
+      manage.addEventListener("click", () => {
+        showConsolePage("experimental");
+        void openEnvironmentGrants(environment);
+      });
       actions2.append(manage);
       row.append(actions2);
       body.append(row);
@@ -1881,10 +1926,16 @@
   });
   byId("close-service-releases").addEventListener("click", () => {
     byId("service-release-detail").hidden = true;
-    showConsolePage("catalog");
   });
-  byId("close-service-releases").addEventListener("click", () => {
-    byId("service-release-detail").hidden = true;
+  byId("experimental-service").addEventListener("change", (event) => {
+    const service = catalogServices.find((x) => x.id === event.target.value);
+    if (service) void openExperimentalRequests(service);
+    else experimentalService = null;
+  });
+  byId("experimental-environment").addEventListener("change", (event) => {
+    const environment = organizationEnvironments.find((x) => x.id === event.target.value);
+    if (environment) void openEnvironmentGrants(environment);
+    else byId("environment-grant-detail").hidden = true;
   });
   byId("close-service-repositories").addEventListener("click", () => {
     byId("service-repository-detail").hidden = true;
@@ -1894,8 +1945,11 @@
   byId("sign-out").addEventListener("click", signOut);
   byId("refresh").addEventListener("click", loadAdminView);
   byId("console-navigation").addEventListener("click", (event) => {
-    const button = event.target.closest("[data-page]");
-    if (button) showConsolePage(button.dataset.page);
+    const link2 = event.target.closest("[data-page]");
+    if (!link2) return;
+    if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey || event.button !== 0) return;
+    event.preventDefault();
+    showConsolePage(link2.dataset.page);
   });
   document.querySelectorAll("[data-open-page]").forEach((button) => {
     button.addEventListener("click", () => showConsolePage(button.dataset.openPage));
@@ -2020,6 +2074,10 @@
   function humanize(token) {
     return capitalize(token.replaceAll("_", " "));
   }
+  function shortRunId(id) {
+    if (/^[0-9a-f]{32,}$/.test(id)) return `${id.slice(0, 8)}\u2026`;
+    return id.length > 18 ? `${id.slice(0, 16)}\u2026` : id;
+  }
 
   // src/ui/flags.ts
   var catalog = {
@@ -2064,7 +2122,9 @@
   }
   function statePill(state, stale = false) {
     const safe = /^[a-z_]{1,32}$/.test(state) ? state : "unknown";
-    const wrap = h("span", { class: "state-pills" }, h("span", { class: `state-pill state-${safe}`, text: stateLabel(state) }));
+    const pill = h("span", { class: `state-pill state-${safe}` }, h("span", { class: "visually-hidden", text: "Reported outcome: " }), stateLabel(state));
+    if (state === "disputed") pill.title = "Reports disagree about the outcome. The reported evidence is shown; Launchpad does not pick a verdict.";
+    const wrap = h("span", { class: "state-pills" }, pill);
     if (stale && state === "in_progress") {
       wrap.append(h("span", { class: "state-pill state-stale", text: "Stale", attrs: { title: "No finishing report was received within 24 hours of the first report. This is not a failure; the outcome is simply unknown." } }));
     }
@@ -2108,6 +2168,7 @@
   }
   function time(value, options = {}) {
     if (!value) return h("span", { class: "muted-text", text: "\u2014" });
+    if (options.compact) return h("time", { attrs: { datetime: value, title: `${formatTimestamp2(value)} \xB7 ${formatUtc(value)} (UTC)` }, text: relativeTime(value) });
     const element2 = h("time", { attrs: { datetime: value, title: `${formatUtc(value)} (UTC)` }, text: formatTimestamp2(value) });
     return options.relative ? h("span", { class: "time-with-relative" }, element2, h("span", { class: "muted-text", text: ` \xB7 ${relativeTime(value)}` })) : element2;
   }
@@ -2126,6 +2187,30 @@
   }
   function yesNoUnknown(value) {
     return value === true ? "Yes" : value === false ? "No" : "Not stated";
+  }
+  function shortRun(runId, attempt) {
+    return h("code", { class: "run-id", text: `${shortRunId(runId)}${attempt && attempt > 1 ? ` \xB7 attempt ${attempt}` : ""}`, attrs: { title: runId } });
+  }
+  function destinationBrief(destination) {
+    const l = destination.locator;
+    const pick = (...keys) => keys.map((key) => l[key]).filter((value) => Boolean(value)).join(" / ");
+    const brief = destination.type === "kubernetes" ? pick("cluster_id", "namespace", "workload_name") : destination.type === "aws-s3" ? pick("bucket", "prefix") : destination.type === "aws-ecs" ? pick("cluster", "service") : Object.values(l).join(" / ");
+    const full = Object.entries(l).sort(([a], [b]) => a.localeCompare(b)).map(([key, value]) => `${key}=${value}`).join(" ");
+    return h("span", { class: "destination-brief", attrs: { title: `${destination.type}: ${full}` } }, h("span", { class: "destination-type", text: destination.type }), h("span", { class: "destination-locator", text: brief || "\u2014" }));
+  }
+  function releaseBrief(release) {
+    const wrap = h("span", { class: "release-brief" });
+    const [first, ...rest] = release.artifacts;
+    if (!first) {
+      wrap.append(h("span", { class: release.id ? "" : "muted-text", text: release.id ? `release ${release.id}` : "\u2014" }));
+      return wrap;
+    }
+    wrap.append(
+      h("span", { class: "claim-line" }, h("span", { class: "artifact-name", text: first.name }), h("span", { class: "muted-text", text: ` ${first.type}` })),
+      h("code", { text: shortDigest(first.digest), attrs: { title: first.digest } })
+    );
+    if (rest.length) wrap.append(h("span", { class: "muted-text", text: `+${rest.length} more artifact${rest.length === 1 ? "" : "s"}` }));
+    return wrap;
   }
 
   // src/ui/states.ts
@@ -2196,32 +2281,86 @@
   var evidenceCopy = {
     identity: {
       label: "Authenticated reporter",
+      chip: "Reporter",
+      short: "Who sent the reports. It does not show the content is true.",
       help: "Who sent these reports. It shows the sender held a valid Launchpad machine credential for this service and environment. It does not show that the content is true."
     },
     reported: {
       label: "Reported by the pipeline",
+      chip: "Reported",
+      short: "Claims from the external system, stored as received.",
       help: "Claims made by the external system that ran the deployment. Launchpad stores them as received and has not checked them against the real destination."
     },
     derived: {
       label: "Derived by Launchpad",
+      chip: "Derived",
+      short: "Computed from Launchpad's own records. The destination is not inspected.",
       help: "Computed by Launchpad from its own records (registered releases, destination bindings, receipt times). It compares the claims with what Launchpad knows. It does not inspect the destination."
+    },
+    registered: {
+      label: "Registered configuration",
+      chip: "Registered",
+      short: "Configuration an administrator registered. Not checked against infrastructure.",
+      help: "Configuration an administrator registered in Launchpad, such as a release or a destination. Launchpad has not looked at the account, cluster or bucket it names."
     },
     verified: {
       label: "Independently verified",
+      chip: "Verified",
+      short: "Facts Launchpad confirmed against the real destination.",
       help: "Facts Launchpad itself confirmed against the real destination."
     }
   };
   function evidenceBadge(kind) {
     return h("span", { class: `evidence-badge evidence-badge-${kind}`, text: evidenceCopy[kind].label });
   }
+  function evidenceChip(kind) {
+    return h("span", { class: `chip chip-${kind}`, text: evidenceCopy[kind].chip, attrs: { title: evidenceCopy[kind].short } });
+  }
+  function authorizationChip(label) {
+    return h("span", { class: "chip chip-authorization", text: `Authorization: ${label}`, attrs: { title: "Launchpad did not authorize or approve this deployment, and has not assessed whether it was authorized." } });
+  }
+  var correlation = {
+    matched: { text: "Matched", tone: "ok" },
+    artifacts_only: { text: "Artifacts match", tone: "ok" },
+    reference_only: { text: "ID only", tone: "info" },
+    ambiguous: { text: "Ambiguous", tone: "warn" },
+    unmatched: { text: "Unmatched", tone: "warn" },
+    mismatch: { text: "Mismatch", tone: "warn" },
+    no_binding: { text: "No binding", tone: "info" }
+  };
+  function correlationChip(match, full) {
+    const known = correlation[match];
+    const tone = known?.tone ?? "info";
+    const safe = /^[a-z_]{1,32}$/.test(match) ? match : "unknown";
+    return h("span", { class: `chip chip-correlation chip-tone-${tone} correlation-${safe}`, text: known?.text ?? full, attrs: { title: full } });
+  }
+  function staleChip() {
+    return h("span", { class: "chip chip-stale", text: "Stale", attrs: { title: "No finishing report arrived within 24 hours of the first report. The outcome is unknown; it is not recorded as a failure." } });
+  }
+  function disputedChip() {
+    return h("span", { class: "chip chip-disputed", text: "Disputed", attrs: { title: "Reports disagree about the outcome. The reported evidence is shown; Launchpad does not pick a verdict." } });
+  }
+  function verifiedNone() {
+    return h("p", { class: "verified-empty" }, evidenceChip("verified"), " Nothing. Launchpad has not independently checked this deployment against the destination. Everything else on this page is reported by the pipeline or derived from those reports.");
+  }
+  function externallyReportedChip() {
+    return h("span", { class: "chip chip-reported", text: "Externally reported", attrs: { title: evidenceCopy.reported.short } });
+  }
+  function evidenceLegend(kinds = ["reported", "derived", "registered", "verified"]) {
+    const list2 = h("ul", { class: "evidence-legend", attrs: { "aria-label": "Key to the markers on this page" } });
+    for (const kind of kinds) list2.append(h("li", null, evidenceChip(kind), h("span", { class: "muted-text", text: ` ${evidenceCopy[kind].short}` })));
+    return list2;
+  }
   var counter = 0;
   function evidenceSection(kind, title, ...body) {
     const headingId = `evidence-${kind}-${counter += 1}`;
+    const copy = evidenceCopy[kind];
     return h(
       "section",
       { class: `evidence evidence-${kind}`, attrs: { "aria-labelledby": headingId, "data-evidence": kind } },
       h("header", { class: "evidence-header" }, evidenceBadge(kind), h("h3", { text: title, attrs: { id: headingId } })),
-      h("p", { class: "evidence-help", text: evidenceCopy[kind].help }),
+      h("p", { class: "evidence-help", text: copy.short }),
+      copy.help === copy.short ? null : h("details", { class: "evidence-more" }, h("summary", { text: "What this means" }), h("p", { text: copy.help })),
       ...body
     );
   }
@@ -2388,7 +2527,7 @@
     );
   }
   function deploymentsTable(runs, directory) {
-    const columns = ["Reported outcome", "Environment", "Release (as reported)", "Reported by", "First received"];
+    const columns2 = ["Reported outcome", "Environment", "Release (as reported)", "Reported by", "First received"];
     return h(
       "div",
       { class: "table-wrap" },
@@ -2396,7 +2535,7 @@
         "table",
         { class: "data-table observations-table" },
         h("caption", { class: "visually-hidden", text: "Reported deployments, newest first" }),
-        h("thead", null, h("tr", null, ...columns.map((column) => h("th", { text: column, attrs: { scope: "col" } })))),
+        h("thead", null, h("tr", null, ...columns2.map((column) => h("th", { text: column, attrs: { scope: "col" } })))),
         h(
           "tbody",
           null,
@@ -2545,12 +2684,17 @@
     );
   }
   function banner(run) {
+    const chips = h("div", { class: "status-chips" }, externallyReportedChip(), authorizationChip(authorizationLabel(run.authorizationAssessment).split(".")[0] ?? ""));
+    if (run.derived.stale) chips.append(staleChip());
+    if (run.derived.state === "disputed") chips.append(disputedChip());
+    if (run.derived.release.match === "unmatched") chips.append(correlationChip("unmatched", matchLabel("unmatched")));
     return h(
       "div",
       { class: "observed-banner observed-banner-detail", attrs: { role: "note" } },
-      h("p", null, h("strong", { text: provenanceLabel(run.provenance) + "." })),
-      h("p", { text: `Authorization: ${authorizationLabel(run.authorizationAssessment)}` }),
-      run.derived.stale ? h("p", { text: "No finishing report has arrived within 24 hours of the first report. The outcome is unknown; it is not recorded as a failure." }) : null
+      h("p", null, h("strong", { text: provenanceLabel(run.provenance) + "." }), " Launchpad did not authorize or approve this deployment."),
+      chips,
+      run.derived.stale ? h("p", { text: "No finishing report has arrived within 24 hours of the first report. The outcome is unknown; it is not recorded as a failure." }) : null,
+      run.derived.state === "disputed" ? h("p", { text: "The reports disagree about the outcome, so Launchpad shows the evidence and does not choose a verdict. The timeline lists every report." }) : null
     );
   }
   function identitySection(run, role) {
@@ -2570,7 +2714,7 @@
       "reported",
       "What the pipeline reported",
       facts([
-        ["Run", `${r.run.id}${r.run.attempt ? ` (attempt ${r.run.attempt})` : ""}${r.run.job ? ` \xB7 job ${r.run.job}` : ""}`],
+        ["Run", h("span", null, identifier(r.run.id), `${r.run.attempt ? ` attempt ${r.run.attempt}` : ""}${r.run.job ? ` \xB7 job ${r.run.job}` : ""}`)],
         ["Kind", humanize(r.kind)],
         ["Release", releaseDetail(r.release)],
         ["Previous release", r.previousRelease ? releaseDetail(r.previousRelease) : null],
@@ -2622,7 +2766,7 @@
         ["Outcome", h("span", null, statePill(d.state, d.stale), h("span", { class: "muted-text", text: ` computed from ${d.eventCount} reported event${d.eventCount === 1 ? "" : "s"}; arrival order does not change it` }))],
         ["Registered release", releaseMatch(run)],
         ["Destination binding", bindingMatch(run, role)],
-        ["Registered destination at that revision", registeredRevision(run, signal)],
+        ["Registered destination at that revision", h("div", null, evidenceChip("registered"), registeredRevision(run, signal))],
         ["First report received", time(d.firstReceivedAt)],
         ["Latest report received", time(d.lastReceivedAt)]
       ]),
@@ -2653,7 +2797,7 @@
     return evidenceSection(
       "verified",
       "What Launchpad verified",
-      run.verified.length === 0 ? h("p", { class: "verified-empty", text: "Nothing. Launchpad has not independently checked this deployment against the destination. Everything above is either reported by the pipeline or derived from those reports." }) : h("p", { text: `${run.verified.length} independent verification record${run.verified.length === 1 ? "" : "s"} exist; this console version cannot display them.` })
+      run.verified.length === 0 ? verifiedNone() : h("p", { text: `${run.verified.length} independent verification record${run.verified.length === 1 ? "" : "s"} exist; this console version cannot display them.` })
     );
   }
   function eventTitle(event) {
@@ -2765,7 +2909,8 @@
         "div",
         { class: "observed-banner", attrs: { role: "note" } },
         h("strong", { text: "Observed, not executed." }),
-        h("span", { text: " These deployments were run by your CI/CD systems and reported to Launchpad. Launchpad did not execute or approve them, and the outcomes below are claims it has not independently verified." })
+        h("span", { text: " Outcomes are claims reported by your pipelines. Launchpad did not run or approve these deployments and has not verified them." }),
+        h("details", { class: "legend-more" }, h("summary", { text: "Key to the markers" }), evidenceLegend())
       ),
       filterForm(context, filters),
       resultsHost
@@ -2819,7 +2964,7 @@
         }
         tbody = h("tbody");
         footer = h("div", { class: "list-footer" });
-        mount(resultsHost, h("div", { class: "table-wrap" }, resultsTable(tbody)), footer);
+        mount(resultsHost, h("div", { class: "obs-wrap" }, resultsTable(tbody)), footer);
         appendRows(page.items);
         renderFooter(page);
       } catch (error) {
@@ -2842,36 +2987,52 @@
       h("span", null, "Launchpad records what your CI/CD systems report. Create a machine identity, grant it the ", h("code", { text: "deployment.observation.report" }), " capability for a service and environment, and add the reporting step to your pipeline. See ", h("code", { text: reporterGuide }), ".")
     );
   }
+  var columns = [
+    { key: "outcome", label: "Outcome", evidence: "reported" },
+    { key: "service", label: "Service", evidence: null },
+    { key: "release", label: "Release", evidence: "reported" },
+    { key: "destination", label: "Destination", evidence: "reported" },
+    { key: "reporter", label: "Reporter", evidence: "identity" },
+    { key: "flags", label: "Flags", evidence: "derived" },
+    { key: "received", label: "Received", evidence: "derived" }
+  ];
   function resultsTable(tbody) {
-    const columns = ["Reported outcome", "Service", "Environment", "Release (as reported)", "Destination (as reported)", "Reported by", "Flags", "First received"];
+    tbody.setAttribute("role", "rowgroup");
     return h(
       "table",
-      { class: "data-table observations-table" },
+      { class: "data-table observations-table obs-table", attrs: { role: "table" } },
       h("caption", { class: "visually-hidden", text: "Deployments reported by external systems, newest first" }),
-      h("thead", null, h("tr", null, ...columns.map((column) => h("th", { text: column, attrs: { scope: "col" } })))),
+      h("colgroup", null, ...columns.map((column) => h("col", { class: `col-${column.key}` }))),
+      h(
+        "thead",
+        { attrs: { role: "rowgroup" } },
+        h("tr", { attrs: { role: "row" } }, ...columns.map((column) => h("th", { attrs: { scope: "col", role: "columnheader" } }, h("span", { class: "th-label", text: column.label }), column.evidence ? evidenceChip(column.evidence) : null)))
+      ),
       tbody
     );
+  }
+  function cell(key, ...children) {
+    const column = columns.find((c) => c.key === key);
+    return h("td", { class: `obs-cell obs-cell-${key}`, attrs: { role: "cell", "data-label": column.label } }, ...children);
   }
   function rowFor(run, context) {
     const { directory } = context;
     const environmentId = run.derived.environmentId;
-    const environmentCell = h("td", null, h("span", { text: directory.environmentName(environmentId), attrs: { title: directory.hasEnvironmentName(environmentId) ? environmentId : "Not in the environments you can see; showing the ID" } }));
-    const attempt = run.reported.run.attempt && run.reported.run.attempt > 1 ? ` \xB7 attempt ${run.reported.run.attempt}` : "";
+    const serviceId = run.derived.serviceId;
+    const reportedKind = run.reported.kind === "rollback" ? h("span", { class: "kind-tag", text: "rollback" }) : null;
+    const environment = h("span", { class: "obs-env", text: directory.environmentName(environmentId), attrs: { title: directory.hasEnvironmentName(environmentId) ? environmentId : "Not in the environments you can see; showing the ID" } });
+    const service = directory.service(serviceId) ? h("a", { class: "obs-service-name", attrs: { href: serviceHash(serviceId) }, text: directory.serviceName(serviceId) }) : h("span", { class: "obs-service-name", text: directory.serviceName(serviceId) });
     return h(
       "tr",
-      { class: "observation-row" },
-      h("td", null, h("a", { class: "row-link", attrs: { href: buildHash(["deployments", run.id]), "aria-label": `Open deployment ${run.id}` } }, statePill(run.derived.state, run.derived.stale)), run.reported.kind === "rollback" ? h("span", { class: "kind-tag", text: "rollback" }) : null),
-      h("td", null, directory.service(run.derived.serviceId) ? h("a", { attrs: { href: serviceHash(run.derived.serviceId) }, text: directory.serviceName(run.derived.serviceId) }) : directory.serviceName(run.derived.serviceId)),
-      environmentCell,
-      h("td", null, releaseClaimSummary(run.reported.release), h("span", { class: `match match-${safeToken(run.derived.release.match)}`, text: matchLabel(run.derived.release.match) })),
-      h("td", null, destinationSummary(run.reported.destination)),
-      h("td", null, h("span", { text: `${run.identity.source.system}` }), h("span", { class: "muted-text", text: ` \xB7 run ${run.reported.run.id}${attempt}` })),
-      h("td", null, run.derived.flags.length ? flagPills(run.derived.flags, 2) : h("span", { class: "muted-text", text: "None" })),
-      h("td", null, time(run.derived.firstReceivedAt, { relative: true }))
+      { class: "observation-row", attrs: { role: "row" } },
+      cell("outcome", h("a", { class: "row-link", attrs: { href: buildHash(["deployments", run.id]), "aria-label": `Open deployment ${run.id}` } }, statePill(run.derived.state, run.derived.stale)), reportedKind),
+      cell("service", h("span", { class: "obs-service" }, service, environment)),
+      cell("release", h("span", { class: "obs-release" }, releaseBrief(run.reported.release), correlationChip(run.derived.release.match, matchLabel(run.derived.release.match)))),
+      cell("destination", destinationBrief(run.reported.destination)),
+      cell("reporter", h("span", { class: "obs-reporter" }, h("span", { text: run.identity.source.system }), shortRun(run.reported.run.id, run.reported.run.attempt))),
+      cell("flags", run.derived.flags.length ? flagPills(run.derived.flags, 2) : h("span", { class: "muted-text", text: "None" })),
+      cell("received", time(run.derived.firstReceivedAt, { compact: true }))
     );
-  }
-  function safeToken(value) {
-    return /^[a-z_]{1,32}$/.test(value) ? value : "unknown";
   }
   function filterForm(context, filters) {
     const { directory } = context;
@@ -2994,14 +3155,14 @@
         opener?.focus();
         resolve(answer);
       };
-      const focusable = () => [...panel.querySelectorAll("button, input")].filter((element2) => !element2.disabled);
+      const focusable2 = () => [...panel.querySelectorAll("button, input")].filter((element2) => !element2.disabled);
       const onKey = (event) => {
         if (event.key === "Escape") {
           event.preventDefault();
           event.stopPropagation();
           close(false);
         } else if (event.key === "Tab") {
-          const items = focusable();
+          const items = focusable2();
           if (items.length === 0) return;
           const first = items[0];
           const last = items[items.length - 1];
@@ -3239,7 +3400,7 @@
     const footer = h("div", { class: "list-footer" });
     let previous = null;
     let shown = 0;
-    const columns = ["Revision", "Written", "By", "Settings", "State", "Changes"];
+    const columns2 = ["Revision", "Written", "By", "Settings", "State", "Changes"];
     const fetchPage = async (after) => {
       footer.replaceChildren(loadingBlock("Loading revisions\u2026"));
       try {
@@ -3277,7 +3438,7 @@
       h(
         "div",
         { class: "table-wrap" },
-        h("table", { class: "data-table revisions-table" }, h("caption", { class: "visually-hidden", text: "Immutable revisions of this destination, oldest first" }), h("thead", null, h("tr", null, ...columns.map((column) => h("th", { text: column, attrs: { scope: "col" } })))), tbody)
+        h("table", { class: "data-table revisions-table" }, h("caption", { class: "visually-hidden", text: "Immutable revisions of this destination, oldest first" }), h("thead", null, h("tr", null, ...columns2.map((column) => h("th", { text: column, attrs: { scope: "col" } })))), tbody)
       ),
       footer
     );
@@ -3332,7 +3493,7 @@
   // src/ui/forms.ts
   var counter3 = 0;
   var nextId = (prefix) => `${prefix}-${counter3 += 1}`;
-  function wire(root, control, hint, check, required) {
+  function wire(root, control, hint, check, required2) {
     const hintId = nextId("hint");
     const errorId = nextId("error");
     const hintElement = hint ? h("div", { class: "field-hint", attrs: { id: hintId } }, hint) : null;
@@ -3340,7 +3501,7 @@
     errorElement.hidden = true;
     const describedBy = [hintElement ? hintId : null, errorId].filter(Boolean).join(" ");
     control.setAttribute("aria-describedby", describedBy);
-    if (required) control.setAttribute("aria-required", "true");
+    if (required2) control.setAttribute("aria-required", "true");
     if (hintElement) root.append(hintElement);
     root.append(errorElement);
     const setError = (message) => {
@@ -4427,7 +4588,7 @@
   }
   function grantsTable(grants, context, deps) {
     const { directory } = context;
-    const columns = ["Capability", "Service", "Environment", "Granted", "State", ...deps ? ["Action"] : []];
+    const columns2 = ["Capability", "Service", "Environment", "Granted", "State", ...deps ? ["Action"] : []];
     return h(
       "div",
       { class: "table-wrap" },
@@ -4435,7 +4596,7 @@
         "table",
         { class: "data-table grants-table" },
         h("caption", { class: "visually-hidden", text: "Grants, including revoked ones" }),
-        h("thead", null, h("tr", null, ...columns.map((column) => h("th", { text: column, attrs: { scope: "col" } })))),
+        h("thead", null, h("tr", null, ...columns2.map((column) => h("th", { text: column, attrs: { scope: "col" } })))),
         h(
           "tbody",
           null,
@@ -4456,7 +4617,7 @@
     );
   }
   function credentialsTable(credentials, deps, onPanel) {
-    const columns = ["Credential", "State", "Issued", "Expires", "Last used", ...deps ? ["Action"] : []];
+    const columns2 = ["Credential", "State", "Issued", "Expires", "Last used", ...deps ? ["Action"] : []];
     return h(
       "div",
       { class: "table-wrap" },
@@ -4464,7 +4625,7 @@
         "table",
         { class: "data-table credentials-table" },
         h("caption", { class: "visually-hidden", text: "Credential metadata. Secrets are never shown." }),
-        h("thead", null, h("tr", null, ...columns.map((column) => h("th", { text: column, attrs: { scope: "col" } })))),
+        h("thead", null, h("tr", null, ...columns2.map((column) => h("th", { text: column, attrs: { scope: "col" } })))),
         h(
           "tbody",
           null,
@@ -4511,7 +4672,7 @@
     return emptyBlock("No machine identities are registered", "Create one and issue it a credential so a pipeline can report deployments. Deployment reports are rejected without one.");
   }
   function table(identities) {
-    const columns = ["Identity", "Source", "Reporting status", "Last authenticated"];
+    const columns2 = ["Identity", "Source", "Reporting status", "Last authenticated"];
     return h(
       "div",
       { class: "table-wrap" },
@@ -4519,7 +4680,7 @@
         "table",
         { class: "data-table machines-table" },
         h("caption", { class: "visually-hidden", text: "Machine identities" }),
-        h("thead", null, h("tr", null, ...columns.map((column) => h("th", { text: column, attrs: { scope: "col" } })))),
+        h("thead", null, h("tr", null, ...columns2.map((column) => h("th", { text: column, attrs: { scope: "col" } })))),
         h(
           "tbody",
           null,
@@ -5547,6 +5708,152 @@
     return () => void 0;
   }
 
+  // src/ui/dashboard.ts
+  var SVG_NS = "http://www.w3.org/2000/svg";
+  function svgElement(tag, attrs) {
+    const element2 = document.createElementNS(SVG_NS, tag);
+    for (const [name, value] of Object.entries(attrs)) element2.setAttribute(name, value);
+    return element2;
+  }
+  function statusSummary(segments, options) {
+    const total = segments.reduce((sum, segment) => sum + segment.count, 0);
+    const shown = segments.filter((segment) => segment.count > 0);
+    const bar = svgElement("svg", { class: "status-bar", viewBox: "0 0 100 6", preserveAspectRatio: "none", "aria-hidden": "true", focusable: "false" });
+    let offset = 0;
+    for (const segment of shown) {
+      const width = segment.count / total * 100;
+      bar.append(svgElement("rect", { class: `seg seg-${segment.tone}`, x: String(offset), y: "0", width: String(width), height: "6" }));
+      offset += width;
+    }
+    const legend = h("ul", { class: "status-legend" });
+    for (const segment of segments) {
+      const share = total === 0 ? 0 : Math.round(segment.count / total * 100);
+      legend.append(
+        h("li", null, h("span", { class: `swatch swatch-${segment.tone}`, attrs: { "aria-hidden": "true" } }), h("span", { class: "status-label", text: segment.label }), h("span", { class: "status-count", text: String(segment.count) }), h("span", { class: "muted-text", text: total === 0 ? "" : ` ${share}%` }))
+      );
+    }
+    return chartFrame({ title: options.title, summary: options.scope, chart: total === 0 ? null : bar, legend });
+  }
+  var frames = 0;
+  function chartFrame(options) {
+    const id = `chart-${frames += 1}`;
+    return h(
+      "figure",
+      { class: "chart-frame", attrs: { "aria-labelledby": id } },
+      h("figcaption", { attrs: { id } }, h("strong", { text: options.title }), h("span", { class: "chart-summary muted-text", text: ` ${options.summary}` })),
+      options.chart ? h("div", { class: "chart-canvas" }, options.chart) : null,
+      options.legend
+    );
+  }
+  function activityList(items, options) {
+    const list2 = h("ol", { class: "activity-list", attrs: { "aria-label": options.label } });
+    for (const item of items) {
+      const title = item.href ? h("a", { class: "activity-title", attrs: { href: item.href } }, item.title) : h("span", { class: "activity-title" }, item.title);
+      list2.append(h("li", { class: "activity-item" }, h("div", { class: "activity-main" }, title, item.detail ? h("span", { class: "activity-detail muted-text" }, item.detail) : null), h("div", { class: "activity-side" }, item.badge, item.time)));
+    }
+    return list2;
+  }
+  function dashPanel(title, body, action) {
+    const id = `dash-${frames += 1}`;
+    return h(
+      "section",
+      { class: "dash-panel", attrs: { "aria-labelledby": id } },
+      h("header", { class: "dash-panel-header" }, h("h2", { class: "dash-panel-title", text: title, attrs: { id } }), action ? h("a", { class: "dash-panel-action", attrs: { href: action.href }, text: action.label }) : null),
+      body
+    );
+  }
+  function loadPanel(host, loader) {
+    let controller = new AbortController();
+    let disposed = false;
+    const run = async () => {
+      controller.abort();
+      controller = new AbortController();
+      host.setAttribute("aria-busy", "true");
+      mount(host, loadingBlock(loader.loadingLabel));
+      try {
+        const data = await loader.load(controller.signal);
+        if (disposed) return;
+        mount(host, loader.isEmpty(data) ? emptyBlock(loader.empty.title, loader.empty.detail) : loader.render(data));
+      } catch (error) {
+        if (disposed || error instanceof DOMException && error.name === "AbortError") return;
+        mount(host, errorBlock(error, () => void run()));
+      } finally {
+        if (!disposed) host.removeAttribute("aria-busy");
+      }
+    };
+    void run();
+    return () => {
+      disposed = true;
+      controller.abort();
+    };
+  }
+
+  // src/pages/overview/recent.ts
+  var RECENT_WINDOW = 25;
+  var SHOWN = 6;
+  var tones = { succeeded: "ok", failed: "danger", disputed: "danger", rolled_back: "warn", refused: "warn", in_progress: "info", no_change: "neutral", cancelled: "neutral" };
+  function summarize(runs) {
+    const counts = /* @__PURE__ */ new Map();
+    for (const run of runs) counts.set(run.derived.state, (counts.get(run.derived.state) ?? 0) + 1);
+    const order = ["failed", "disputed", "rolled_back", "refused", "in_progress", "succeeded", "no_change", "cancelled"];
+    const rank2 = (state) => order.includes(state) ? order.indexOf(state) : order.length;
+    return [...counts].sort(([a], [b]) => rank2(a) - rank2(b) || a.localeCompare(b)).map(([state, count]) => ({ key: state, label: stateLabel(state), count, tone: tones[state] ?? "neutral" }));
+  }
+  function renderRecentReports(root, context) {
+    const listHost = h("div");
+    const summaryHost = h("div");
+    mount(
+      root,
+      h(
+        "div",
+        { class: "dash-grid" },
+        dashPanel("Recent deployments", listHost, { href: buildHash(["deployments"]), label: "All deployments" }),
+        dashPanel("Latest reports by outcome", summaryHost)
+      )
+    );
+    const controller = new AbortController();
+    let shared = null;
+    const recentWindow = () => {
+      shared ??= listObservations({}, null, controller.signal, RECENT_WINDOW).catch((error) => {
+        shared = null;
+        throw error;
+      });
+      return shared;
+    };
+    const stopList = loadPanel(listHost, {
+      loadingLabel: "Loading recent deployments\u2026",
+      load: recentWindow,
+      isEmpty: (data) => data.items.length === 0,
+      empty: { title: "No deployments have been reported yet", detail: h("span", null, "Connect a pipeline with ", h("a", { attrs: { href: buildHash(["onboarding"]) }, text: "Onboarding" }), ".") },
+      render: (data) => activityList(
+        data.items.slice(0, SHOWN).map((run) => ({
+          id: run.id,
+          href: buildHash(["deployments", run.id]),
+          title: `${context.directory.serviceName(run.derived.serviceId)} \u2192 ${context.directory.environmentName(run.derived.environmentId)}`,
+          detail: h("span", null, evidenceChip("reported"), ` ${run.identity.source.system}`),
+          badge: statePill(run.derived.state, run.derived.stale),
+          time: time(run.derived.firstReceivedAt, { compact: true })
+        })),
+        { label: "Most recent deployment reports" }
+      )
+    });
+    const stopSummary = loadPanel(summaryHost, {
+      loadingLabel: "Loading outcomes\u2026",
+      load: recentWindow,
+      isEmpty: (data) => data.items.length === 0,
+      empty: { title: "Nothing to summarize yet", detail: "Outcomes appear here once a pipeline has reported." },
+      render: (data) => statusSummary(summarize(data.items), {
+        title: "Outcomes as reported",
+        scope: `Based on the ${data.items.length} most recent report${data.items.length === 1 ? "" : "s"}${data.nextAfter ? "; older reports are not counted" : ""}. These are claims, not verified results.`
+      })
+    });
+    return () => {
+      controller.abort();
+      stopList();
+      stopSummary();
+    };
+  }
+
   // src/pages/providers/form.ts
   var github = { type: "github", endpoint: "https://api.github.com", slot: "private_key" };
   var intro = h(
@@ -5833,7 +6140,7 @@
     const byEnvironment = new Map(destinations.filter((destination) => destination.serviceId === service.id).map((destination) => [destination.environmentId, destination]));
     const environmentIds = [.../* @__PURE__ */ new Set([...service.environmentIds, ...byEnvironment.keys()])];
     if (environmentIds.length === 0) return emptyBlock("No environments are associated with this service", "A destination needs one of the service's environments. Environments are chosen when a service is registered.");
-    const columns = ["Environment", "Registered destination", "State", "Revision"];
+    const columns2 = ["Environment", "Registered destination", "State", "Revision"];
     return h(
       "div",
       null,
@@ -5844,7 +6151,7 @@
           "table",
           { class: "data-table service-destinations-table" },
           h("caption", { class: "visually-hidden", text: "Associated environments and their registered destinations" }),
-          h("thead", null, h("tr", null, ...columns.map((column) => h("th", { text: column, attrs: { scope: "col" } })))),
+          h("thead", null, h("tr", null, ...columns2.map((column) => h("th", { text: column, attrs: { scope: "col" } })))),
           h(
             "tbody",
             null,
@@ -5920,7 +6227,7 @@
         root,
         back,
         flashBanner(),
-        h("div", { class: "detail-header" }, h("div", null, h("p", { class: "eyebrow", text: "Service" }), h("h2", { text: service.name })), role === "admin" ? h("div", { class: "detail-admin" }, h("a", { class: "button button-secondary", attrs: { href: buildHash(["onboarding", service.id]) }, text: "Onboard into observed mode" })) : null),
+        h("div", { class: "detail-header" }, h("div", null, h("p", { class: "eyebrow", text: "Service" }), h("h2", { text: service.name })), role === "admin" ? h("div", { class: "detail-admin" }, h("a", { class: "button button-secondary", attrs: { href: buildHash(["onboarding", service.id]) }, text: "Onboard into observed mode" }), ...adminPanelButtons(service, context)) : null),
         section("Details", "details", null, serviceFacts(service, context)),
         section("Manage this service", "manage", null, manageBlock(service, context, controller.signal, callbacks, view)),
         section(
@@ -5972,15 +6279,17 @@
     }
     return h("div", null, list2, directory.environmentNamesAvailable ? null : h("p", { class: "field-hint", text: "Environment names could not be loaded; IDs are shown." }));
   }
+  function adminPanelButtons(service, context) {
+    const open = context.openAdminPanel;
+    if (!open) return [];
+    const button = (label, panel) => h("button", { class: "button button-secondary", attrs: { type: "button" }, text: label, on: { click: () => open(panel, service) } });
+    return [button("Record a release", "releases"), button("Source repositories", "repositories")];
+  }
   function adminNote() {
     return h(
       "p",
       { class: "admin-note" },
-      "Administrators register services, link repositories and register releases in ",
-      h("a", { attrs: { href: "#/catalog" }, text: "Catalog" }),
-      " and ",
-      h("a", { attrs: { href: "#/delivery" }, text: "Delivery" }),
-      "."
+      "Administrators register services here, record releases and link repositories with the buttons above, and manage environments and projects under Administration."
     );
   }
   function manageBlock(service, context, signal, callbacks, view) {
@@ -6081,7 +6390,7 @@
     };
     input.addEventListener("input", apply);
     apply();
-    const columns = ["Service", "Owning team", "Project", "Environments"];
+    const columns2 = ["Service", "Owning team", "Project", "Environments"];
     return h(
       "div",
       null,
@@ -6094,7 +6403,7 @@
           "table",
           { class: "data-table services-table" },
           h("caption", { class: "visually-hidden", text: "Services you can view" }),
-          h("thead", null, h("tr", null, ...columns.map((column) => h("th", { text: column, attrs: { scope: "col" } })))),
+          h("thead", null, h("tr", null, ...columns2.map((column) => h("th", { text: column, attrs: { scope: "col" } })))),
           tbody
         )
       ),
@@ -6185,8 +6494,149 @@
     return renderServiceList(root, context, route.query);
   }
 
+  // src/ui/shell.ts
+  var NAV_STORAGE_KEY = "launchpad.console.nav";
+  var DRAWER_QUERY = "(max-width: 900px)";
+  function required(doc, id) {
+    const found = doc.getElementById(id);
+    if (!found) throw new Error(`Missing #${id} in index.html`);
+    return found;
+  }
+  function browserStorage() {
+    try {
+      return window.localStorage;
+    } catch {
+      return null;
+    }
+  }
+  function syncNavGroups(doc = document) {
+    for (const group of doc.querySelectorAll(".nav-group")) {
+      group.hidden = ![...group.querySelectorAll(".nav-item")].some((item) => !item.hidden);
+    }
+  }
+  function focusable(container) {
+    return [...container.querySelectorAll("a[href], button")].filter((el) => !el.hidden && !el.closest("[hidden]") && getComputedStyle(el).display !== "none");
+  }
+  function initShell(doc = document, options = {}) {
+    const storage = options.storage === void 0 ? browserStorage() : options.storage;
+    const media = (options.matchMedia ?? window.matchMedia.bind(window))(DRAWER_QUERY);
+    const layout = required(doc, "app-layout");
+    const sidebar = required(doc, "sidebar");
+    const nav = required(doc, "console-navigation");
+    const toggle = required(doc, "nav-toggle");
+    const close = required(doc, "nav-close");
+    const collapse = required(doc, "nav-collapse");
+    const backdrop = required(doc, "nav-backdrop");
+    const inertTargets = [required(doc, "console-main"), doc.querySelector(".topbar"), doc.querySelector(".page-footer")].filter((el) => el !== null);
+    let collapsed = false;
+    try {
+      collapsed = storage?.getItem(NAV_STORAGE_KEY) === "collapsed";
+    } catch {
+      collapsed = false;
+    }
+    let drawerOpen = false;
+    const applyCollapsed = () => {
+      const rail = collapsed && !media.matches;
+      layout.classList.toggle("nav-collapsed", rail);
+      collapse.setAttribute("aria-expanded", String(!rail));
+      collapse.setAttribute("aria-label", rail ? "Expand navigation" : "Collapse navigation");
+      const label = collapse.querySelector(".nav-label");
+      if (label) label.textContent = rail ? "Expand" : "Collapse";
+      for (const link2 of nav.querySelectorAll(".nav-item")) {
+        const text = link2.querySelector(".nav-label")?.textContent?.trim() ?? "";
+        if (rail) link2.title = text;
+        else link2.removeAttribute("title");
+      }
+    };
+    const setDrawer = (open, restoreFocus = true) => {
+      if (open === drawerOpen) return;
+      drawerOpen = open;
+      sidebar.classList.toggle("is-open", open);
+      backdrop.hidden = !open;
+      toggle.setAttribute("aria-expanded", String(open));
+      toggle.setAttribute("aria-label", open ? "Close navigation" : "Open navigation");
+      for (const el of inertTargets) el.inert = open;
+      if (open) {
+        const current = nav.querySelector(".nav-item.is-active:not([hidden])") ?? focusable(sidebar)[0];
+        current?.focus();
+      } else if (restoreFocus) {
+        toggle.focus();
+      }
+    };
+    const syncVisibility = () => {
+      const hidden = nav.hidden === true;
+      layout.classList.toggle("no-nav", hidden);
+      toggle.hidden = hidden;
+      collapse.hidden = hidden;
+      if (hidden) setDrawer(false, false);
+    };
+    const onToggle = () => setDrawer(!drawerOpen);
+    const onKey = (event) => {
+      if (!drawerOpen) return;
+      if (event.key === "Escape") {
+        event.preventDefault();
+        setDrawer(false);
+        return;
+      }
+      if (event.key !== "Tab") return;
+      const items = focusable(sidebar);
+      const first = items[0];
+      const last = items[items.length - 1];
+      if (!first || !last) return;
+      const active = doc.activeElement;
+      if (event.shiftKey && (active === first || !sidebar.contains(active))) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && (active === last || !sidebar.contains(active))) {
+        event.preventDefault();
+        first.focus();
+      }
+    };
+    const onNavClick = (event) => {
+      const mouse = event;
+      const link2 = event.target.closest(".nav-item");
+      if (link2 && !(mouse.ctrlKey || mouse.metaKey || mouse.shiftKey || mouse.altKey)) setDrawer(false, false);
+    };
+    const onCollapse = () => {
+      collapsed = !collapsed;
+      try {
+        storage?.setItem(NAV_STORAGE_KEY, collapsed ? "collapsed" : "expanded");
+      } catch {
+      }
+      applyCollapsed();
+    };
+    const onMedia = () => {
+      applyCollapsed();
+      if (!media.matches) setDrawer(false, false);
+    };
+    const observer = new MutationObserver(syncVisibility);
+    observer.observe(nav, { attributes: true, attributeFilter: ["hidden"] });
+    toggle.addEventListener("click", onToggle);
+    close.addEventListener("click", onToggle);
+    backdrop.addEventListener("click", onToggle);
+    collapse.addEventListener("click", onCollapse);
+    nav.addEventListener("click", onNavClick);
+    doc.addEventListener("keydown", onKey);
+    media.addEventListener("change", onMedia);
+    applyCollapsed();
+    syncVisibility();
+    syncNavGroups(doc);
+    return () => {
+      observer.disconnect();
+      toggle.removeEventListener("click", onToggle);
+      close.removeEventListener("click", onToggle);
+      backdrop.removeEventListener("click", onToggle);
+      collapse.removeEventListener("click", onCollapse);
+      nav.removeEventListener("click", onNavClick);
+      doc.removeEventListener("keydown", onKey);
+      media.removeEventListener("change", onMedia);
+      for (const el of inertTargets) el.inert = false;
+    };
+  }
+
   // src/app.ts
-  var legacyPages = /* @__PURE__ */ new Set(["overview", "catalog", "delivery", "organization"]);
+  var legacyPages = /* @__PURE__ */ new Set(["overview", "projects", "environments", "organization", "experimental"]);
+  var pageAliases = { catalog: "services", delivery: "environments" };
   var sharedPages = /* @__PURE__ */ new Set(["deployments", "services"]);
   var adminPages = /* @__PURE__ */ new Set(["destinations", "providers", "machines", "onboarding"]);
   var defaultBrandContext = "Platform";
@@ -6272,6 +6722,7 @@
     badge.title = "Your organization role, as reported by Launchpad. The server still enforces access on every request.";
     brandContext().textContent = session.me.organization.name;
     for (const button of document.querySelectorAll("[data-legacy-page], [data-admin-page]")) button.hidden = role !== "admin";
+    syncNavGroups();
     const directoryPromise = loadDirectory(session.services, session.environments);
     if (role === "admin") {
       await loadAdminView();
@@ -6281,6 +6732,7 @@
     }
     const directory = await directoryPromise;
     const refreshDirectory = () => reloadDirectory(directory);
+    const openAdminPanel = (panel, service) => void openServiceAdminPanel(panel, service);
     let lastLocation = null;
     const deploymentsHost = element("deployments-root");
     const servicesHost = element("services-root");
@@ -6288,6 +6740,7 @@
     const providersHost = element("providers-root");
     const machinesHost = element("machines-root");
     const onboardingHost = element("onboarding-root");
+    const overviewRecentHost = element("overview-recent-root");
     let dispose = () => void 0;
     let suppressNavigationEvent = false;
     const navigate = (hash) => {
@@ -6297,8 +6750,14 @@
     function route(announce = false) {
       dispose();
       dispose = () => void 0;
-      const requested = parseHash(window.location.hash);
+      let requested = parseHash(window.location.hash);
       let page = requested.segments[0] ?? (role === "admin" ? "overview" : "deployments");
+      const alias = pageAliases[page];
+      if (alias) {
+        requested = { segments: [alias, ...requested.segments.slice(1)], query: requested.query };
+        page = alias;
+        replaceHash(buildHash(requested.segments, Object.fromEntries(requested.query)));
+      }
       if (!sharedPages.has(page) && !(role === "admin" && (legacyPages.has(page) || adminPages.has(page)))) page = role === "admin" ? "overview" : "deployments";
       suppressNavigationEvent = true;
       try {
@@ -6309,12 +6768,13 @@
       const location = [page, requested.segments[1] ?? ""].join("/");
       document.title = `${element("workspace-title").textContent ?? "Console"} \xB7 Launchpad`;
       if (announce && lastLocation !== null && lastLocation !== location) element("workspace-title").focus();
+      if (role === "admin" && lastLocation !== null && lastLocation !== location) closeServicePanels();
       lastLocation = location;
       if (page === "deployments") {
         const deploymentsRoute = requested.segments[0] === "deployments" ? requested : parseHash(buildHash(["deployments"]));
         dispose = renderDeployments(deploymentsHost, { directory, role, navigate }, deploymentsRoute);
       } else if (page === "services") {
-        dispose = renderServices2(servicesHost, { directory, role, navigate, refreshDirectory }, requested);
+        dispose = renderServices2(servicesHost, { directory, role, navigate, refreshDirectory, ...role === "admin" ? { openAdminPanel } : {} }, requested);
       } else if (page === "destinations") {
         dispose = renderDestinations(destinationsHost, { directory, role, navigate, refreshDirectory }, requested);
       } else if (page === "providers") {
@@ -6323,6 +6783,8 @@
         dispose = renderOnboarding(onboardingHost, { directory, role, navigate, refreshDirectory }, requested);
       } else if (page === "machines") {
         dispose = renderMachines(machinesHost, { directory, role, navigate, refreshDirectory }, requested);
+      } else if (page === "overview") {
+        dispose = renderRecentReports(overviewRecentHost, { directory });
       }
     }
     const onPage = (event) => {
@@ -6348,7 +6810,7 @@
   var ORDER = ["system", "light", "dark"];
   var LABELS = { system: "Auto", light: "Light", dark: "Dark" };
   var THEME_COLORS = { light: "#f4f6f8", dark: "#0b1220" };
-  function browserStorage() {
+  function browserStorage2() {
     try {
       return window.localStorage;
     } catch {
@@ -6385,7 +6847,7 @@
   }
   function initTheme(options = {}) {
     const doc = options.document ?? document;
-    const storage = options.storage === void 0 ? browserStorage() : options.storage;
+    const storage = options.storage === void 0 ? browserStorage2() : options.storage;
     const media = options.matchMedia === void 0 ? typeof window.matchMedia === "function" ? window.matchMedia.bind(window) : null : options.matchMedia;
     const root = doc.documentElement;
     const button = doc.getElementById("theme-toggle");
@@ -6422,5 +6884,6 @@
 
   // src/main.ts
   initTheme();
+  initShell();
   void start();
 })();

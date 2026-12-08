@@ -10,12 +10,14 @@ let root: HTMLElement;
 let navigate: ReturnType<typeof vi.fn<(hash: string) => void>>;
 let dispose: () => void = () => undefined;
 
+const openAdminPanel = vi.fn<(panel: "releases" | "repositories", service: { id: string; name: string }) => void>();
+
 function context(role: "admin" | "member" = "admin", memberTeams = true): ServicesContext {
   const directory =
     role === "admin"
       ? new Directory(parseServices(services), parseEnvironmentMetadata(environments), { teams: parseTeams(teams), projects: parseProjects(projects) })
       : new Directory(parseServices(services), null, { teams: memberTeams ? parseTeams(teams) : [], projects: null });
-  return { directory, role, navigate, refreshDirectory: async () => undefined };
+  return { directory, role, navigate, refreshDirectory: async () => undefined, ...(role === "admin" ? { openAdminPanel } : {}) };
 }
 
 function open(hash: string, role: "admin" | "member" = "admin", memberTeams = true): void {
@@ -317,15 +319,23 @@ describe("service detail", () => {
     expect(root.querySelector('a[href="#/services"]')).not.toBeNull();
   });
 
-  it("points administrators, and only administrators, to the existing admin workflows", async () => {
+  it("offers administrators, and only administrators, the record-a-release and repository panels", async () => {
     stubFetch(routes());
     open("#/services/svc_catalog", "admin");
     await settle();
-    expect(root.querySelector(".admin-note a[href='#/delivery']")).not.toBeNull();
+    expect(root.querySelector(".admin-note")).not.toBeNull();
+    // The v0.1 pointers to the Catalog and Delivery pages are gone: those pages were folded into this one.
+    expect(root.querySelector(".admin-note a")).toBeNull();
+    const buttons = [...root.querySelectorAll<HTMLButtonElement>(".detail-header button")];
+    expect(buttons.map((b) => b.textContent)).toEqual(["Record a release", "Source repositories"]);
+    buttons[0]!.click();
+    buttons[1]!.click();
+    expect(openAdminPanel.mock.calls.map(([panel, service]) => [panel, service.id])).toEqual([["releases", "svc_catalog"], ["repositories", "svc_catalog"]]);
     dispose();
     open("#/services/svc_catalog", "member");
     await settle();
     expect(root.querySelector(".admin-note")).toBeNull();
+    expect([...root.querySelectorAll(".detail-header button")]).toHaveLength(0);
   });
 
   it("shows IDs and an explanation to members where names are not available to them", async () => {
