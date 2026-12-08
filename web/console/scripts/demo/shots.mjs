@@ -51,6 +51,7 @@ const ids = {
   environments: seeded.ids.environments,
   teams: seeded.teamIds,
   machines: seeded.machineIds,
+  scenarios: seeded.scenarioMachines,
   rolledBackObservation: await firstObservation("state=rolled_back"),
   failedObservation: await firstObservation("state=failed"),
   disputedObservation: await firstObservation("state=disputed"),

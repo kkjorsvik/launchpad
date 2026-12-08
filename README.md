@@ -190,6 +190,7 @@ that need an administrator are not shown to members.
 | ![Service detail](docs/images/console-service-detail.png)<br>**Service detail:** who owns it, where it is expected to deploy, what was registered and what was reported, per environment, and (for administrators) recording a release or linking a repository. | ![Deployment history](docs/images/console-deployments.png)<br>**Deployments:** a compact list: outcome, service, release and how it compares with registered releases, destination, reporter, flags, received. |
 | ![Disputed deployment](docs/images/console-deployment-disputed.png)<br>**A disputed deployment:** reports that disagree are shown as evidence, with markers for what was reported and what Launchpad derived. No verdict is chosen. | ![Event timeline](docs/images/console-deployment-timeline.png)<br>**Event timeline:** two clocks per event, reported and received. |
 | ![Registered destinations](docs/images/console-destinations.png)<br>**Destinations:** registered configuration, not an inspection of infrastructure. | ![Guided onboarding](docs/images/console-onboarding-complete.png)<br>**Guided onboarding:** each step reads Launchpad's records, so it can be resumed. |
+| ![Reporting diagnostics, complete configuration](docs/images/console-machine-diagnostics.png)<br>**Reporting diagnostics:** current configuration and past reports, kept apart, for one identity, service and environment. A complete configuration does not mean the pipeline is healthy. | ![Credential scope issue](docs/images/console-diagnostics-scope.png)<br>**A credential that lacks a grant added later:** Launchpad says why, and links to the existing pages. It changes nothing itself. |
 | ![Collapsed navigation](docs/images/console-sidebar-collapsed.png)<br>**Collapsed navigation:** icons only, remembered between visits. | ![Dark theme](docs/images/console-deployment-detail-dark.png)<br>**Dark theme:** follows the operating system, with a manual toggle. |
 
 On a phone the sidebar is a drawer, and the deployment list becomes cards that keep every column:
@@ -279,9 +280,10 @@ The feature set for v0.1 is frozen. Next:
   sidebar, a compact deployment list and one shared way of marking what was
   reported, derived, registered or verified (increment 1); an operational
   Overview and service pages built on the dashboard and service summary APIs,
-  with team, project, environment and reporting filters (increment 2). Still to
-  come: reporting diagnostics, and moving the remaining administrator pages off
-  the older code. The [v0.2 UX backlog](docs/v0.2-ux-backlog.md) records what is
+  with team, project, environment and reporting filters (increment 2); and
+  reporting diagnostics that show what is missing before onboarding is called
+  complete (increment 3). Still to come: moving the remaining administrator
+  pages off the older code. The [v0.2 UX backlog](docs/v0.2-ux-backlog.md) records what is
   proposed, what is done and which items need backend work.
 - **Later, not scheduled.** The architecture documents describe managed
   execution, policy enforcement, infrastructure discovery, identity federation

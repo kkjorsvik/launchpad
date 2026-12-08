@@ -3,7 +3,7 @@
 // re-reads the server after it acts. Nothing is created without first checking the
 // records for it, which is what makes revisiting or resuming safe.
 import type { DestinationBinding, MachineIdentity } from "../../api/contract";
-import { listObservationEvents, listObservations } from "../../api/data";
+import { listObservationEvents } from "../../api/data";
 import { createMachineGrant, createMachineIdentity, issueMachineCredential, registerMachineSource } from "../../api/writes";
 import { h } from "../../lib/dom";
 import { buildHash } from "../../lib/router";
@@ -19,6 +19,8 @@ import { environmentAssociation } from "./environment-association";
 import type { LoadedFacts } from "./facts";
 import type { OnboardingProgress } from "./model";
 import { digestNote, reporterConfig } from "./reporter-config";
+import { integrationGuideBlock } from "./troubleshooting";
+import { scopeWarnings } from "../../ui/diagnostics";
 import { sourceFields } from "./source-fields";
 
 export interface StepContext {
@@ -113,7 +115,7 @@ export function identityStep(sc: StepContext): HTMLElement {
     const select = selectField({
       name: "onboarding_identity",
       label: "Use an existing machine identity",
-      options: [["", "Choose an identity"], ...usable.map((entry): [string, string] => [entry.identity.id, `${entry.identity.name} (${sourceLabel(entry.identity)})${reporterIds.has(entry.identity.id) ? ", already reports here" : ""}`])],
+      options: [["", "Choose an identity"], ...usable.map((entry): [string, string] => [entry.identity.id, `${entry.identity.name} (${sourceLabel(entry.identity)})${reporterIds.has(entry.identity.id) ? ", already holds the reporting grant here" : ""}`])],
       value: active?.identity.id ?? "",
       hint: "Reusing an identity avoids creating a second one. A pipeline boundary should have its own, so choose one only if it belongs to this service's pipeline.",
     });
@@ -209,14 +211,15 @@ export function grantsStep(sc: StepContext): HTMLElement {
     "ul",
     { class: "plain-list" },
     h("li", null, progress.reportGrant ? "Done: " : "Needed: ", h("strong", { text: "report deployments" }), ` for ${loaded.service.name} in ${environmentName}.`),
-    h("li", null, progress.releaseGrant ? "Done: " : "Optional: ", h("strong", { text: "register releases" }), ` for ${loaded.service.name}. The reporting examples register a release before the deployment report.`),
+    h("li", null, progress.releaseGrant ? "Done: " : "Recommended: ", h("strong", { text: "register releases" }), ` for ${loaded.service.name}. The reviewed wrapper registers a release before it reports. Without this grant that registration is refused and the report is recorded as unmatched.`),
   );
+  const revoked = revokedGrantNotes(progress);
   if (progress.reportGrant && (progress.releaseGrant || false)) return h("div", null, lines, h("p", { class: "field-hint", text: "Grants are exact. They do not cover other services or environments." }));
   if (loaded.unreadable.includes(identity.identity.id)) return h("div", null, lines, h("p", { class: "muted-text", text: "This identity's grants could not be read, so none will be created until a reload succeeds." }));
 
   const release = checkboxField({ name: "also_release", label: "Also allow it to register releases for this service", checked: !progress.releaseGrant, disabled: progress.releaseGrant !== null, hint: "Recommended. A release grant never lets the pipeline deploy anything." });
   const handle = formBlock({
-    children: [lines, ...(progress.releaseGrant ? [] : [release.root])],
+    children: [lines, ...revoked, ...(progress.releaseGrant ? [] : [release.root])],
     submitLabel: progress.reportGrant ? "Add the release grant" : "Add the grants",
     busyLabel: "Adding…",
     context: { conflict: "This identity already has that grant, or it was disabled. Reload progress to see the current state.", codes: { invalid_machine_grant: "That grant was not accepted. The service must be associated with the environment." } },
@@ -248,6 +251,16 @@ export function grantsStep(sc: StepContext): HTMLElement {
   return handle.form;
 }
 
+/** A grant that existed and was revoked is not the same as one never granted: say so, and what adding it again does not fix. */
+function revokedGrantNotes(progress: OnboardingProgress): HTMLElement[] {
+  const d = progress.diagnostics;
+  if (!d) return [];
+  const notes: HTMLElement[] = [];
+  if (d.observationGrant.status === "revoked") notes.push(h("p", { class: "limitation", attrs: { role: "note" }, text: `The reporting grant for this environment was revoked (${d.observationGrant.revokedCount} earlier). Adding it again does not restore the credentials that carried the old one: issue a new credential afterwards.` }));
+  if (d.releaseGrant.status === "revoked") notes.push(h("p", { class: "limitation", attrs: { role: "note" }, text: `The release grant for this service was revoked (${d.releaseGrant.revokedCount} earlier). Adding it again does not restore the credentials that carried the old one: issue a new credential afterwards.` }));
+  return notes;
+}
+
 // ---- 6: credential --------------------------------------------------------------------------------------------
 
 export function credentialStep(sc: StepContext): HTMLElement {
@@ -260,16 +273,22 @@ export function credentialStep(sc: StepContext): HTMLElement {
       null,
       h("p", null, `${progress.credentials.length} active credential${progress.credentials.length === 1 ? "" : "s"} already carr${progress.credentials.length === 1 ? "ies" : "y"} the reporting grant, so none is issued here.`),
       h("ul", { class: "plain-list" }, ...progress.credentials.map((credential) => h("li", null, identifier(credential.id), h("span", { class: "muted-text" }, " expires ", time(credential.expiresAt))))),
-      h("p", { class: "field-hint", text: "A secret is shown once, when it is issued, and cannot be shown again. If it was lost, rotate or revoke the credential on the identity's page, and issue a new one." }),
+      ...(progress.diagnostics ? scopeWarnings(progress.diagnostics, { machineId: identity.identity.id, serviceId: loaded.service.id, environmentId: sc.environmentId! }) : []),
+      h("p", { class: "field-hint", text: "A secret is shown once, when it is issued, and cannot be shown again. If it was lost, issue a new credential on the identity's page. A credential holds only the grants it was issued with, so after adding a grant issue a new one." }),
       h("p", null, link(machineHash(identity.identity.id), "Manage this identity's credentials")),
     );
   }
   if (loaded.unreadable.includes(identity.identity.id)) return h("p", { class: "muted-text", text: "This identity's credentials could not be read, so none will be issued until a reload succeeds. Issuing blindly could create a second one." });
 
+  const counts = progress.diagnostics?.credentials.counts;
+  const lifecycle = counts && counts.total > 0 ? h("p", { class: "limitation", attrs: { role: "note" }, text: `Credentials already issued to this identity: ${counts.expired} expired, ${counts.revoked} revoked, ${counts.active} active. None of the active ones carries the reporting grant for this environment, so a new one is needed. Store it in the pipeline, then remove the old secret there.` }) : null;
+  const warnings = progress.diagnostics ? scopeWarnings(progress.diagnostics, { machineId: identity.identity.id, serviceId: loaded.service.id, environmentId: sc.environmentId! }) : [];
   const days = textField({ name: "days", label: "Valid for (days)", required: true, type: "number", min: 1, max: 89, value: "30", hint: "Between 1 and 89. Launchpad allows at most 90 days; the form leaves a margin for clock differences. Plan to rotate before it expires.", check: (value) => checkLifetimeDays(value) });
   const withRelease = progress.releaseGrant !== null;
   const handle = formBlock({
     children: [
+      lifecycle,
+      ...warnings,
       h("p", { class: "section-intro", text: `The credential will carry the reporting grant${withRelease ? " and the release grant" : ""} for ${loaded.service.name}. It can do nothing else.` }),
       days.root,
     ],
@@ -326,7 +345,8 @@ export function reportingStep(sc: StepContext): HTMLElement {
       ),
     ),
     block(config.snippet.title, config.snippet.text, "Adapted from the reviewed templates in examples/reporting. Replace the deployment command with your own."),
-    block("Check the credential and source", config.verify, "Exit status 77 means the credential or its permissions were refused; 64 means the configuration is wrong."),
+    block("Check the credential and source", config.verify, "Shows the machine, organization and registered source for the credential the pipeline holds. It does not test any grant: 77 means the credential or a grant was refused, 64 means the configuration is wrong."),
+    integrationGuideBlock(source.system),
     h("p", { class: "field-hint", text: "Reports are claims by your pipeline. Launchpad records and correlates them. It does not run, approve or verify the deployment." }),
   );
 }
@@ -335,33 +355,34 @@ export function reportingStep(sc: StepContext): HTMLElement {
 
 export function observationStep(sc: StepContext, poll: { status: HTMLElement; check: () => Promise<void> }): HTMLElement {
   const { progress } = sc;
-  const run = progress.receivedObservation;
+  const latest = progress.received;
   const identity = progress.activeIdentity;
-  if (run && identity) {
+  if (latest && identity) {
     const evidence = h("p", { class: "field-hint", text: "Checking which credential sent it…" });
-    void credentialEvidence(run, identity.credentials.map((credential) => credential.id), sc.signal).then((text) => {
+    void credentialEvidence({ id: latest.observationId }, identity.credentials.map((credential) => credential.id), sc.signal).then((text) => {
       if (!sc.signal.aborted) evidence.textContent = text;
     });
     return h(
       "div",
       null,
-      h("p", null, h("strong", { text: "Launchpad has received a report from this identity." }), ` It is for ${sc.loaded.service.name} in ${sc.context.directory.environmentName(sc.environmentId!)}, sent by ${identity.identity.name}, and was recorded `, time(run.derived.firstReceivedAt, { relative: true }), "."),
-      h("p", null, link(buildHash(["deployments", run.id]), "Open the reported deployment")),
+      h("p", null, h("strong", { text: "Launchpad has accepted a report from this identity." }), ` It is for ${sc.loaded.service.name} in ${sc.context.directory.environmentName(sc.environmentId!)}, sent by ${identity.identity.name}. The latest was first received `, time(latest.firstReceivedAt, { relative: true }), ". This is read from the identity's whole history for this pair."),
+      h("p", null, link(buildHash(["deployments", latest.observationId]), "Open the latest reported deployment")),
       evidence,
       h("p", { class: "field-hint", text: "That is receipt, not success: the report says what your pipeline claimed. Launchpad has not verified the deployment, and it did not run it." }),
     );
   }
-  const other = progress.otherIdentityObservation;
+  const other = progress.otherIdentityReport;
   const check = h("button", { class: "button button-secondary", attrs: { type: "button" }, text: "Check now", on: { click: () => void poll.check() } });
+  const state = progress.evidence;
   return h(
     "div",
     null,
     h("p", { text: `Waiting for the first deployment report from ${identity ? `“${identity.identity.name}”` : "the chosen identity"} for this service and environment. Run the pipeline (a real deployment, or a rehearsal against a safe target) and this page will notice. It checks every ten seconds while it is open, and you can leave and come back: nothing here depends on this page staying open.` }),
     other
-      ? h("div", { class: "limitation", attrs: { role: "note" } }, h("p", null, h("strong", { text: "A report for this service and environment already exists, but not from this identity." }), ` It came from ${other.identity.reporterId}. That does not show that this identity's credential works, so this step stays open until a report arrives from ${identity ? `“${identity.identity.name}”` : "it"}.`))
+      ? h("div", { class: "limitation", attrs: { role: "note" } }, h("p", null, h("strong", { text: "A report for this service and environment already exists, but not from this identity." }), ` It came from ${other.reporterId} (`, h("a", { attrs: { href: buildHash(["deployments", other.observationId]) }, text: "open it" }), `). That does not show that this identity's credential works, so this step stays open until a report arrives from ${identity ? `“${identity.identity.name}”` : "it"}.`))
       : null,
     h("div", { class: "form-actions" }, check, poll.status),
-    sc.loaded.observationsUnknown ? h("p", { class: "muted-text", text: "The reports for this service could not be read just now, so \"nothing yet\" is not certain." }) : null,
+    state.status === "error" ? h("p", { class: "muted-text", text: `Launchpad's reporting history could not be read just now (${state.problem.title}), so “nothing yet” is not certain.` }) : state.status === "pending" ? h("p", { class: "muted-text", text: "Reading the reporting history…" }) : null,
   );
 }
 
@@ -384,14 +405,4 @@ async function credentialEvidence(run: { id: string }, credentialIds: readonly s
     if (error instanceof DOMException && error.name === "AbortError") return "";
     return "Which credential sent it could not be read just now.";
   }
-}
-
-/**
- * What "checking for the first report" asks the server: recent reports for this service and
- * environment. It looks for one the chosen identity sent, because a report from another
- * identity does not show that this identity's credential and pipeline work.
- */
-export async function firstReportFrom(serviceId: string, environmentId: string, identityId: string, signal: AbortSignal): Promise<{ fromIdentity: boolean; fromOthers: boolean }> {
-  const page = await listObservations({ service_id: serviceId, environment_id: environmentId }, null, signal, 25);
-  return { fromIdentity: page.items.some((run) => run.identity.reporterId === identityId), fromOthers: page.items.some((run) => run.identity.reporterId !== identityId) };
 }

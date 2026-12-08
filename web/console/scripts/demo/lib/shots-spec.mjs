@@ -14,6 +14,9 @@ const choose = (selectId, value) =>
 
 export const VIEWPORT = { width: 1280, height: 800 };
 
+const SCROLL_TO_DIAGNOSTICS =
+  "(async () => { await new Promise((r) => setTimeout(r, 1500)); const h = document.getElementById('section-diagnostics'); if (h) { h.scrollIntoView(); window.scrollBy(0, -84); } return !!h; })()";
+
 const SCROLL_TO_TIMELINE =
   "(() => { const h = [...document.querySelectorAll('h2,h3,h4')].find((x) => x.textContent.includes('Event timeline')); if (h) h.scrollIntoView(); return !!h; })()";
 
@@ -25,6 +28,8 @@ const SCROLL_TO_TIMELINE =
 export function buildShotSpecs(ids, viewport = VIEWPORT) {
   const { width: w, height: h } = viewport;
   const s = (name, hash, extra = {}) => ({ name, hash, w, h, scheme: "light", as: "admin", ...extra });
+  const pair = (service, env) => `service_id=${ids.services[service]}&environment_id=${ids.environments[env]}`;
+  const scenario = (key, service, env) => `#/machines/${ids.scenarios?.[key] ?? ""}?${pair(service, env)}`;
   const checkoutOnboarding = `#/onboarding/${ids.services["checkout-api"]}?environment_id=${ids.environments.production}&machine_id=${ids.machines["checkout-api"]}`;
   return [
     // The README set. Names are the files in docs/images.
@@ -40,6 +45,9 @@ export function buildShotSpecs(ids, viewport = VIEWPORT) {
     s("console-onboarding-complete", checkoutOnboarding),
     s("console-deployment-detail-dark", `#/deployments/${ids.rolledBackObservation}`, { scheme: "dark" }),
     s("console-deployment-disputed", `#/deployments/${ids.disputedObservation}`),
+    // Reporting diagnostics: a complete configuration with its history, and a credential that lacks a grant added later.
+    s("console-machine-diagnostics", `#/machines/${ids.machines["checkout-api"]}?${pair("checkout-api", "production")}`, { js: SCROLL_TO_DIAGNOSTICS }),
+    s("console-diagnostics-scope", scenario("grant-added-later", "catalog-service", "dev"), { js: SCROLL_TO_DIAGNOSTICS }),
     s("console-sidebar-collapsed", "#/services", { steps: [{ click: "#nav-collapse" }] }),
     // A phone: the sidebar is a drawer, and the deployment list becomes cards that keep every column.
     s("console-mobile-navigation", "#/services", { w: 390, h: 844, mobile: true, steps: [{ click: "#nav-toggle", wait: 600 }] }),
@@ -53,7 +61,26 @@ export function buildShotSpecs(ids, viewport = VIEWPORT) {
 export function buildExtendedShotSpecs(ids, viewport = VIEWPORT) {
   const { width: w, height: h } = viewport;
   const s = (name, hash, extra = {}) => ({ name, hash, w, h, scheme: "light", as: "admin", ...extra });
+  const pair = (service, env) => `service_id=${ids.services[service]}&environment_id=${ids.environments[env]}`;
+  const scenario = (key, service, env) => `#/machines/${ids.scenarios?.[key] ?? ""}?${pair(service, env)}`;
   return [
+    s("extra-diagnostics-no-release-grant", scenario("no-release-grant", "payments-gateway", "staging"), { js: SCROLL_TO_DIAGNOSTICS }),
+    s("extra-diagnostics-credential-revoked", scenario("credential-revoked", "web-storefront", "staging"), { js: SCROLL_TO_DIAGNOSTICS }),
+    s("extra-diagnostics-grant-revoked", scenario("grant-revoked", "payments-gateway", "production"), { js: SCROLL_TO_DIAGNOSTICS }),
+    s("extra-diagnostics-split-credentials", scenario("split-credentials", "checkout-api", "dev"), { js: SCROLL_TO_DIAGNOSTICS }),
+    s("extra-diagnostics-second-identity", scenario("second-identity", "orders-worker", "dev"), { js: SCROLL_TO_DIAGNOSTICS }),
+    s("extra-diagnostics-disabled", scenario("disabled", "checkout-api", "staging"), { js: SCROLL_TO_DIAGNOSTICS }),
+    s("extra-diagnostics-dark", scenario("grant-added-later", "catalog-service", "dev"), { scheme: "dark", js: SCROLL_TO_DIAGNOSTICS }),
+    s("extra-diagnostics-narrow", scenario("grant-added-later", "catalog-service", "dev"), { w: 390, h: 844, mobile: true, js: SCROLL_TO_DIAGNOSTICS }),
+    s("extra-diagnostics-member", `#/machines/${ids.machines["checkout-api"]}`, { as: "member" }),
+    s("extra-diagnostics-picker", `#/machines/${ids.scenarios?.["second-identity"] ?? ""}`, { js: SCROLL_TO_DIAGNOSTICS }),
+    s("extra-machines-list", "#/machines", { full: true, maxHeight: 2000 }),
+    s("extra-onboarding-incomplete-release-grant", `#/onboarding/${ids.services["payments-gateway"]}?environment_id=${ids.environments.staging}&machine_id=${ids.scenarios?.["no-release-grant"] ?? ""}`, { full: true, maxHeight: 4200 }),
+    s("extra-onboarding-scope-not-covered", `#/onboarding/${ids.services["catalog-service"]}?environment_id=${ids.environments.dev}&machine_id=${ids.scenarios?.["grant-added-later"] ?? ""}`, { full: true, maxHeight: 4200 }),
+    s("extra-onboarding-credential-revoked", `#/onboarding/${ids.services["web-storefront"]}?environment_id=${ids.environments.staging}&machine_id=${ids.scenarios?.["credential-revoked"] ?? ""}`, { full: true, maxHeight: 4200 }),
+    s("extra-onboarding-grant-revoked", `#/onboarding/${ids.services["payments-gateway"]}?environment_id=${ids.environments.production}&machine_id=${ids.scenarios?.["grant-revoked"] ?? ""}`, { full: true, maxHeight: 4200 }),
+    s("extra-onboarding-other-identity-reported", `#/onboarding/${ids.services["orders-worker"]}?environment_id=${ids.environments.dev}&machine_id=${ids.scenarios?.["second-identity"] ?? ""}`, { full: true, maxHeight: 4200 }),
+    s("extra-onboarding-reporter-guide", `#/onboarding/${ids.services["checkout-api"]}?environment_id=${ids.environments.production}&machine_id=${ids.machines["checkout-api"]}`, { js: "(async () => { await new Promise((r) => setTimeout(r, 1500)); const d = document.querySelector('.integration-guide'); if (!d) return false; d.open = true; d.scrollIntoView(); return true; })()", h: 1000 }),
     s("extra-overview-24h", "#/overview?range=24h", { full: true, maxHeight: 2200 }),
     s("extra-overview-30d", "#/overview?range=30d", { full: true, maxHeight: 2200 }),
     s("extra-overview-full", "#/overview", { full: true, maxHeight: 2200 }),

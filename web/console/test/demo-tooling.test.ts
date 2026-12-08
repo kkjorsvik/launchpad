@@ -114,6 +114,51 @@ describe("demonstration data plan", () => {
   });
 });
 
+describe("reporting diagnostic scenarios", () => {
+  const scenarios = plan.diagnosticScenarios as unknown as { key: string; name: string; service: string; env: string; ci: string; steps: Record<string, unknown>[]; expect: string[] }[];
+
+  it("covers missing, late, revoked, split, other-identity and disabled configurations, plus a complete one", () => {
+    const issues = new Set(scenarios.flatMap((x) => x.expect));
+    for (const code of ["release_grant_missing", "release_scope_not_covered", "no_active_credentials", "observation_grant_revoked", "combined_credential_missing", "identity_disabled"]) expect(issues.has(code), code).toBe(true);
+    expect(scenarios.some((x) => x.expect.length === 0)).toBe(true);
+    expect(new Set(scenarios.map((x) => x.key)).size).toBe(scenarios.length);
+    expect(new Set(scenarios.map((x) => x.name)).size).toBe(scenarios.length);
+  });
+
+  it("only refers to services, environments and CI systems the plan has, and an environment the service has", () => {
+    for (const x of scenarios) {
+      const service = plan.services.find((s) => s.slug === x.service);
+      expect(service, x.key).toBeDefined();
+      expect(service!.envs, x.key).toContain(x.env);
+      expect(Object.keys(plan.CI_HOSTS), x.key).toContain(x.ci);
+    }
+  });
+
+  it("builds each identity in an order the API accepts: grants before the credentials and revocations that use them", () => {
+    for (const x of scenarios) {
+      const have = new Set<string>();
+      let credentials = 0;
+      for (const step of x.steps) {
+        if (typeof step.grant === "string") have.add(step.grant);
+        if (Array.isArray(step.credential)) {
+          for (const name of step.credential as string[]) expect(have.has(name), `${x.key}: credential before its ${name} grant`).toBe(true);
+          credentials += 1;
+        }
+        if (typeof step.revokeCredential === "number") expect(step.revokeCredential, x.key).toBeLessThan(credentials);
+        if (typeof step.revokeGrant === "string") expect(have.has(step.revokeGrant), `${x.key}: revoking a grant that was not made`).toBe(true);
+      }
+    }
+  });
+
+  it("never asks for an expired credential, which the API cannot create", () => {
+    expect(JSON.stringify(scenarios)).not.toMatch(/expired|expires_at/);
+  });
+
+  it("leaves the un-onboarded service alone, so the first-time onboarding can still be walked by hand", () => {
+    expect(scenarios.some((x) => x.service === "notifications-service")).toBe(false);
+  });
+});
+
 describe("demonstration data is synthetic", () => {
   const allText = Object.entries(sources).filter(([name]) => !name.endsWith("README.md") || true);
 
@@ -161,6 +206,7 @@ describe("screenshot specs", () => {
     services: ids.services,
     environments: ids.environments,
     teams: Object.fromEntries(plan.teams.map((t) => [t.slug, `team_${t.slug}`])),
+    scenarios: Object.fromEntries(plan.diagnosticScenarios.map((x) => [x.key, `machine_${x.key}`])),
     machines: Object.fromEntries(plan.onboardedServices().map((s) => [s.slug, `machine_${s.slug}`])),
     rolledBackObservation: "obs_rolled",
     failedObservation: "obs_failed",
@@ -172,7 +218,7 @@ describe("screenshot specs", () => {
     expect(specs.map((s) => s.name)).toEqual([
       "console-overview", "console-overview-dark", "console-services", "console-services-filtered", "console-service-detail", "console-deployments",
       "console-deployment-detail", "console-deployment-timeline", "console-destinations", "console-onboarding-complete", "console-deployment-detail-dark",
-      "console-deployment-disputed", "console-sidebar-collapsed", "console-mobile-navigation", "console-mobile-overview", "console-mobile-deployments",
+      "console-deployment-disputed", "console-machine-diagnostics", "console-diagnostics-scope", "console-sidebar-collapsed", "console-mobile-navigation", "console-mobile-overview", "console-mobile-deployments",
     ]);
     // One desktop viewport for the gallery, and one phone viewport for the phone images.
     expect(new Set(specs.filter((s) => !s.mobile).map((s) => `${s.w}x${s.h}`))).toEqual(new Set(["1280x800"]));

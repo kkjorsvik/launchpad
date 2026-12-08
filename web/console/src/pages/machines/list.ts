@@ -1,6 +1,7 @@
 import type { MachineIdentity } from "../../api/contract";
 import { listMachineIdentities } from "../../api/data";
 import { h, mount } from "../../lib/dom";
+import { shortRunId } from "../../lib/format";
 import { time } from "../../ui/components";
 import { emptyBlock, errorBlock, loadingBlock } from "../../ui/states";
 import { isAbort } from "../services/shared";
@@ -53,7 +54,7 @@ function table(identities: MachineIdentity[]): HTMLElement {
           h(
             "tr",
             { class: "machine-row", attrs: { "data-machine-id": identity.id } },
-            h("th", { attrs: { scope: "row" } }, h("a", { class: "row-link", attrs: { href: machineHash(identity.id) }, text: identity.name }), h("div", { class: "muted-text", text: identity.id })),
+            h("th", { attrs: { scope: "row" } }, h("a", { class: "row-link", attrs: { href: machineHash(identity.id) }, text: identity.name }), h("div", { class: "muted-text", attrs: { title: identity.id }, text: shortRunId(identity.id) })),
             h("td", null, identity.source ? h("span", null, identity.source.system, h("span", { class: "muted-text", text: ` · ${identity.source.instance}` })) : h("span", { class: "muted-text", text: "Not registered" })),
             h("td", null, reportingStatus(identity)),
             h("td", null, time(identity.lastUsedAt, { relative: true })),

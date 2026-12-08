@@ -609,6 +609,82 @@
     const page = parsePage(value, "service-summaries", parseServiceOperationalSummary);
     return { window: parseWindow(r.window, "service-summaries.window"), items: page.items, nextAfter: page.nextAfter };
   }
+  function parseDiagnosticGrant(value, path) {
+    const g = rec(value, path);
+    return { capability: str(g.capability, `${path}.capability`), status: str(g.status, `${path}.status`), activeGrantId: nullStr(g.active_grant_id, `${path}.active_grant_id`), revokedCount: count(g, "revoked_count", path) };
+  }
+  function parseDiagnosticCredential(value, path) {
+    const c = rec(value, path);
+    return {
+      id: str(c.id, `${path}.id`),
+      status: str(c.status, `${path}.status`),
+      createdAt: str(c.created_at, `${path}.created_at`),
+      expiresAt: str(c.expires_at, `${path}.expires_at`),
+      revokedAt: nullStr(c.revoked_at, `${path}.revoked_at`),
+      lastAuthenticatedAt: nullStr(c.last_authenticated_at, `${path}.last_authenticated_at`),
+      releaseScope: str(c.release_scope, `${path}.release_scope`),
+      observationScope: str(c.observation_scope, `${path}.observation_scope`),
+      hasLiveGrants: bool(c.has_live_grants, `${path}.has_live_grants`),
+      authenticationEligible: bool(c.authentication_eligible, `${path}.authentication_eligible`)
+    };
+  }
+  function parseReportingDiagnostics(value) {
+    const r = rec(value, "reporting-diagnostics");
+    const p = "reporting-diagnostics";
+    const d = r.destination === void 0 || r.destination === null ? null : rec(r.destination, `${p}.destination`);
+    const m = rec(r.machine, `${p}.machine`);
+    const source = m.source === void 0 || m.source === null ? null : rec(m.source, `${p}.machine.source`);
+    const creds = rec(r.credentials, `${p}.credentials`);
+    const counts = rec(creds.counts, `${p}.credentials.counts`);
+    const reporting = rec(r.reporting, `${p}.reporting`);
+    const latest = reporting.latest === void 0 || reporting.latest === null ? null : rec(reporting.latest, `${p}.reporting.latest`);
+    const lp = `${p}.reporting.latest`;
+    return {
+      asOf: str(r.as_of, `${p}.as_of`),
+      serviceId: str(r.service_id, `${p}.service_id`),
+      environmentId: str(r.environment_id, `${p}.environment_id`),
+      associated: bool(r.associated, `${p}.associated`),
+      destination: d ? { id: str(d.id, `${p}.destination.id`), revision: num(d.revision, `${p}.destination.revision`), type: str(d.type, `${p}.destination.type`), enabled: bool(d.enabled, `${p}.destination.enabled`) } : null,
+      machine: {
+        id: str(m.id, `${p}.machine.id`),
+        status: str(m.status, `${p}.machine.status`),
+        source: source ? { system: str(source.system, `${p}.machine.source.system`), instance: str(source.instance, `${p}.machine.source.instance`) } : null,
+        lastAuthenticatedAt: nullStr(m.last_authenticated_at, `${p}.machine.last_authenticated_at`),
+        lastAcceptedReportAt: nullStr(m.last_accepted_report_at, `${p}.machine.last_accepted_report_at`)
+      },
+      releaseGrant: parseDiagnosticGrant(r.release_grant, `${p}.release_grant`),
+      observationGrant: parseDiagnosticGrant(r.observation_grant, `${p}.observation_grant`),
+      credentials: {
+        counts: {
+          total: count(counts, "total", `${p}.credentials.counts`),
+          active: count(counts, "active", `${p}.credentials.counts`),
+          expired: count(counts, "expired", `${p}.credentials.counts`),
+          revoked: count(counts, "revoked", `${p}.credentials.counts`),
+          authenticationEligible: count(counts, "authentication_eligible", `${p}.credentials.counts`),
+          activeWithReleaseScope: count(counts, "active_with_release_scope", `${p}.credentials.counts`),
+          activeWithObservationScope: count(counts, "active_with_observation_scope", `${p}.credentials.counts`),
+          activeWithBothScopes: count(counts, "active_with_both_scopes", `${p}.credentials.counts`)
+        },
+        items: optArr(creds.items, `${p}.credentials.items`).map((item, i) => parseDiagnosticCredential(item, `${p}.credentials.items[${i}]`)),
+        nextAfter: nullStr(creds.next_after, `${p}.credentials.next_after`) || null
+      },
+      reporting: {
+        everReported: bool(reporting.ever_reported, `${p}.reporting.ever_reported`),
+        latest: latest ? {
+          observationId: str(latest.observation_id, `${lp}.observation_id`),
+          firstReceivedAt: str(latest.first_received_at, `${lp}.first_received_at`),
+          lastReceivedAt: str(latest.last_received_at, `${lp}.last_received_at`),
+          releaseId: nullStr(latest.release_id, `${lp}.release_id`),
+          releaseMatch: str(latest.release_match, `${lp}.release_match`),
+          bindingId: nullStr(latest.binding_id, `${lp}.binding_id`),
+          bindingRevision: latest.binding_revision === void 0 || latest.binding_revision === null ? null : num(latest.binding_revision, `${lp}.binding_revision`),
+          bindingMatch: str(latest.binding_match, `${lp}.binding_match`)
+        } : null
+      },
+      configurationComplete: bool(r.configuration_complete, `${p}.configuration_complete`),
+      issues: optArr(r.issues, `${p}.issues`).map((item, i) => str(item, `${p}.issues[${i}]`))
+    };
+  }
 
   // src/api/data.ts
   var observationFilterKeys = ["service_id", "environment_id", "release_id", "state", "kind", "source_system", "stale", "since"];
@@ -746,6 +822,10 @@
       after = page.nextAfter;
     }
     return { items, complete: false, window: window2 };
+  }
+  async function getReportingDiagnostics(machineId, serviceId, environmentId, signal) {
+    const query = { service_id: serviceId, environment_id: environmentId, limit: 100 };
+    return parseReportingDiagnostics(await get(`/v1/machine-identities/${encodeURIComponent(machineId)}/reporting-diagnostics`, query, signal));
   }
 
   // src/api/directory.ts
@@ -4288,6 +4368,326 @@
     return () => controller.abort();
   }
 
+  // src/ui/diagnostics.ts
+  var machinePage = (id) => buildHash(["machines", id]);
+  function guidanceFor(code, diagnostics, ctx) {
+    const machine = machinePage(ctx.machineId);
+    const credentials = { label: "Credentials on the identity's page", href: machine };
+    const grants = { label: "Grants on the identity's page", href: machine };
+    const service = { label: "The service's page", href: buildHash(["services", ctx.serviceId]) };
+    const destinationNew = { label: "Register a destination", href: buildHash(["destinations", "new"], { service_id: ctx.serviceId, environment_id: ctx.environmentId }) };
+    const bindingId = diagnostics.destination?.id;
+    const make = (severity, title, detail, actions2 = []) => ({ code, severity, title, detail, actions: actions2 });
+    const scopeRule = "A credential carries only the grants it was issued with. Adding a grant later does not extend a credential that already exists, and rotating one keeps its old scope.";
+    switch (code) {
+      case "service_environment_not_associated":
+        return make("fix", "The service is not associated with this environment", "Reports for this pair are not accepted until an administrator associates them. Associations cannot be removed.", [service, { label: "Onboarding (step 2)", href: buildHash(["onboarding", ctx.serviceId], { environment_id: ctx.environmentId, machine_id: ctx.machineId }) }]);
+      case "destination_missing":
+        return make("fix", "No destination is registered for this environment", "A destination says where deployments here are expected to go. It is registered configuration, and Launchpad does not check that it exists.", [destinationNew]);
+      case "destination_disabled":
+        return make("fix", "The registered destination is disabled", "Revise it to enable it. Reports already received are not changed.", bindingId ? [{ label: "Revise the destination", href: buildHash(["destinations", bindingId, "edit"]) }] : []);
+      case "identity_disabled":
+        return make("fix", "The machine identity is disabled", "A disabled identity cannot authenticate, and disabling cannot be undone. Create a new identity, grant it what is needed and issue a new credential.", [{ label: "Create a machine identity", href: buildHash(["machines", "new"]) }]);
+      case "source_missing":
+        return make("fix", "The identity has no registered source", "The source says which CI/CD system its reports come from. Without one it cannot be issued a credential or report. A source can never be changed once registered.", [{ label: "Register a source on the identity's page", href: machine }]);
+      case "release_grant_missing":
+        return make("fix", "No release-registration grant for this service", "Without it the pipeline cannot register a release. Its reports are still recorded, but they cannot be matched to a registered release and show as unmatched.", [grants]);
+      case "release_grant_revoked":
+        return make("fix", "The release-registration grant was revoked", `${diagnostics.releaseGrant.revokedCount} earlier grant${diagnostics.releaseGrant.revokedCount === 1 ? " was" : "s were"} revoked and none is active. Add the grant again, then issue a new credential that carries it.`, [grants]);
+      case "observation_grant_missing":
+        return make("fix", "No observation-reporting grant for this service and environment", "Without it the identity cannot report deployments for this pair. Grants are exact: another environment's grant does not apply.", [grants]);
+      case "observation_grant_revoked":
+        return make("fix", "The observation-reporting grant was revoked", `${diagnostics.observationGrant.revokedCount} earlier grant${diagnostics.observationGrant.revokedCount === 1 ? " was" : "s were"} revoked and none is active. Add the grant again, then issue a new credential that carries it.`, [grants]);
+      case "credentials_missing":
+        return make("fix", "No credential has been issued", "Nothing can authenticate as this identity yet. Issuing shows the secret once, so have the CI secret store ready.", [credentials]);
+      case "no_active_credentials":
+        return make("fix", "Every credential has expired or been revoked", "Issue a new credential, store it in the pipeline's secret store, then remove the old secret there.", [credentials]);
+      case "release_scope_not_covered":
+        return make("fix", "A release grant exists, but no active credential carries it", `${scopeRule} Issue a new credential that includes the release grant, update the pipeline's secret, then revoke the old credential if it is no longer needed.`, [credentials]);
+      case "observation_scope_not_covered":
+        return make("fix", "An observation grant exists, but no active credential carries it", `${scopeRule} Issue a new credential that includes the reporting grant, update the pipeline's secret, then revoke the old credential if it is no longer needed.`, [credentials]);
+      case "combined_credential_missing":
+        return make("note", "Releases and reports are covered by different credentials", "That works if your pipeline uses one credential to register releases and another to report. The reviewed wrapper uses a single credential for both, so for that workflow issue one credential that carries both grants.", [credentials]);
+      default:
+        return make("note", "Launchpad reported a condition this console does not recognise", `The condition code is \u201C${code}\u201D. The console and the server may be different versions.`);
+    }
+  }
+  var toneWord = { ok: "OK", fix: "Fix", note: "Note" };
+  function checkRow(label, tone, detail) {
+    return h(
+      "li",
+      { class: `diag-row diag-${tone}` },
+      h("span", { class: `diag-mark diag-mark-${tone}` }, h("span", { class: "visually-hidden", text: `${toneWord[tone]}: ` }), toneWord[tone]),
+      h("span", { class: "diag-label", text: label }),
+      h("span", { class: "diag-detail" }, detail)
+    );
+  }
+  function grantSummary(grant) {
+    if (grant.status === "active") return { tone: "ok", text: `Active${grant.revokedCount ? `, and ${grant.revokedCount} earlier revoked` : ""}` };
+    if (grant.status === "revoked") return { tone: "fix", text: `Revoked (${grant.revokedCount}), none active` };
+    if (grant.status === "missing") return { tone: "fix", text: "None has been granted" };
+    return { tone: "note", text: grant.status };
+  }
+  function scopeMarks(credential) {
+    const mark = (name, status) => h("span", { class: `scope-mark scope-${/^[a-z]{1,16}$/.test(status) ? status : "unknown"}`, text: `${name}: ${status === "active" ? "yes" : status === "revoked" ? "revoked" : status === "missing" ? "no" : status}`, attrs: { title: status === "active" ? `Carries a live ${name.toLowerCase()} grant for this pair.` : status === "revoked" ? `Carries only a revoked ${name.toLowerCase()} grant.` : `Was not issued with a ${name.toLowerCase()} grant for this pair.` } });
+    return h("span", { class: "scope-marks" }, mark("Release", credential.releaseScope), mark("Report", credential.observationScope));
+  }
+  function expiryText(credential, now = /* @__PURE__ */ new Date()) {
+    if (credential.revokedAt) return { text: `Revoked ${formatUtcMinute(credential.revokedAt)}`, tone: "danger" };
+    const left = Date.parse(credential.expiresAt) - now.getTime();
+    if (!Number.isFinite(left)) return { text: "Expiry unknown", tone: "warn" };
+    const days = Math.floor(Math.abs(left) / 864e5);
+    const hours = Math.floor(Math.abs(left) / 36e5);
+    const span = days >= 1 ? `${days} day${days === 1 ? "" : "s"}` : `${hours} hour${hours === 1 ? "" : "s"}`;
+    if (left <= 0) return { text: `Expired ${span} ago`, tone: "danger" };
+    return { text: `Expires in ${span}`, tone: left < 14 * 864e5 ? "warn" : "ok" };
+  }
+  function shortId(id) {
+    return h("span", { class: "short-id" }, h("code", { text: shortRunId(id), attrs: { title: id } }), copyButton(id, "Copy"));
+  }
+  function credentialTable(diagnostics) {
+    const { items, counts, nextAfter } = diagnostics.credentials;
+    if (items.length === 0) return h("p", { class: "muted-text", text: "No credential has been issued for this identity." });
+    const columns2 = ["Credential", "State", "Scopes for this pair", "Expires", "Last authenticated"];
+    const rows = items.map((credential) => {
+      const expiry = expiryText(credential);
+      return h(
+        "tr",
+        { class: "diag-credential", attrs: { "data-credential-id": credential.id } },
+        h("th", { attrs: { scope: "row", "data-label": "Credential" } }, shortId(credential.id)),
+        h("td", { attrs: { "data-label": "State" } }, h("span", { class: `pill ${credential.status === "active" ? "pill-active" : "pill-revoked"}`, text: credential.status }), credential.authenticationEligible ? null : h("div", { class: "muted-text", text: credential.status === "active" ? "Not eligible to authenticate" : "" })),
+        h("td", { attrs: { "data-label": "Scopes for this pair" } }, scopeMarks(credential)),
+        h("td", { attrs: { "data-label": "Expires" } }, h("span", { class: `expiry expiry-${expiry.tone}`, text: expiry.text, attrs: { title: `${formatUtcMinute(credential.expiresAt)}` } })),
+        h("td", { attrs: { "data-label": "Last authenticated" } }, time(credential.lastAuthenticatedAt, { relative: true }))
+      );
+    });
+    return h(
+      "div",
+      null,
+      h("div", { class: "table-wrap diag-table-wrap" }, h("table", { class: "data-table diag-credentials" }, h("caption", { class: "visually-hidden", text: "Credentials of this identity and the grants each carries for this service and environment" }), h("thead", null, h("tr", null, ...columns2.map((column) => h("th", { text: column, attrs: { scope: "col" } })))), h("tbody", null, ...rows))),
+      nextAfter ? h("p", { class: "field-hint", text: `Showing ${items.length} of ${counts.total} credentials. The counts above cover all of them.` }) : null
+    );
+  }
+  function configurationRows(d, ctx) {
+    const c = d.credentials.counts;
+    const release = grantSummary(d.releaseGrant);
+    const observation = grantSummary(d.observationGrant);
+    const coverage = c.total === 0 || c.active === 0 ? "fix" : d.releaseGrant.status === "active" && c.activeWithReleaseScope === 0 ? "fix" : d.observationGrant.status === "active" && c.activeWithObservationScope === 0 ? "fix" : c.activeWithBothScopes === 0 ? "note" : "ok";
+    const coverageText = c.active === 0 ? "No active credential." : `${c.activeWithObservationScope} active credential${c.activeWithObservationScope === 1 ? " covers" : "s cover"} reporting, ${c.activeWithReleaseScope} cover${c.activeWithReleaseScope === 1 ? "s" : ""} release registration, and ${c.activeWithBothScopes} cover${c.activeWithBothScopes === 1 ? "s" : ""} both in one credential.`;
+    return h(
+      "ul",
+      { class: "diag-rows", attrs: { "aria-label": "Current configuration checks" } },
+      checkRow("Service and environment", d.associated ? "ok" : "fix", d.associated ? `${ctx.serviceName ?? d.serviceId} is associated with ${ctx.environmentName ?? d.environmentId}.` : `${ctx.serviceName ?? d.serviceId} is not associated with ${ctx.environmentName ?? d.environmentId}.`),
+      checkRow("Registered destination", d.destination ? d.destination.enabled ? "ok" : "fix" : "fix", d.destination ? h("span", null, `${d.destination.type}, revision ${d.destination.revision}, ${d.destination.enabled ? "enabled" : "disabled"}. `, h("a", { attrs: { href: buildHash(["destinations", d.destination.id]) }, text: "Open" })) : "None is registered."),
+      checkRow("Machine identity", d.machine.status === "active" ? "ok" : "fix", d.machine.status === "active" ? "Active." : `Status: ${d.machine.status}. A disabled identity cannot authenticate.`),
+      checkRow("Registered source", d.machine.source ? "ok" : "fix", d.machine.source ? `${d.machine.source.system} \xB7 ${d.machine.source.instance}. A label, not a network address.` : "None is registered."),
+      checkRow("Release-registration grant", release.tone, release.text),
+      checkRow("Observation-reporting grant", observation.tone, observation.text),
+      checkRow("Credential scope", coverage, coverageText),
+      checkRow("Credential lifecycle", c.total === 0 ? "fix" : c.active === 0 ? "fix" : "ok", c.total === 0 ? "No credential issued." : `${c.active} active, ${c.expired} expired, ${c.revoked} revoked (${c.total} in all). ${c.authenticationEligible} eligible to authenticate.`)
+    );
+  }
+  function evidenceSection2(d) {
+    const latest = d.reporting.latest;
+    const body = [];
+    if (!d.reporting.everReported || !latest) {
+      body.push(h("p", null, h("strong", { text: "Never reported for this service and environment." }), " Launchpad has accepted no report from this identity for this pair. That does not say why: it can be missing permission, an unconfigured pipeline, or a pipeline that has not run."));
+    } else {
+      const release = latest.releaseId ? h("a", { attrs: { href: buildHash(["services", d.serviceId, "releases", latest.releaseId]) }, text: shortRunId(latest.releaseId) }) : null;
+      body.push(
+        h(
+          "dl",
+          { class: "facts diag-evidence" },
+          h("dt", { text: "Latest accepted report" }),
+          h("dd", null, h("a", { attrs: { href: buildHash(["deployments", latest.observationId]) }, text: shortRunId(latest.observationId) }), " ", h("span", { class: "muted-text" }, "first received ", time(latest.firstReceivedAt, { relative: true }), ", last event ", time(latest.lastReceivedAt, { relative: true }))),
+          h("dt", { text: "Release correlation (then)" }),
+          h("dd", null, correlationChip(latest.releaseMatch, latest.releaseMatch === "matched" ? "Matched a registered release when it arrived" : "Did not exactly match a registered release when it arrived"), release ? h("span", null, " ", release) : null),
+          h("dt", { text: "Destination reference (then)" }),
+          h("dd", null, `${latest.bindingMatch === "matched" ? "Matched" : latest.bindingMatch === "mismatch" ? "Differed from" : "No binding to compare with"}${latest.bindingId ? ` the registered destination, revision ${latest.bindingRevision ?? "?"}` : ""}.`, d.destination && latest.bindingId === d.destination.id && latest.bindingRevision !== d.destination.revision ? h("span", { class: "muted-text", text: ` The current registration is revision ${d.destination.revision}.` }) : null)
+        )
+      );
+    }
+    body.push(
+      h(
+        "dl",
+        { class: "facts diag-evidence" },
+        h("dt", { text: "Last authenticated" }),
+        h("dd", null, time(d.machine.lastAuthenticatedAt, { relative: true }), h("span", { class: "muted-text", text: " Any credential of this identity, for any operation. Authenticating is not reporting." })),
+        h("dt", { text: "Last accepted report (any pair)" }),
+        h("dd", null, time(d.machine.lastAcceptedReportAt, { relative: true }), h("span", { class: "muted-text", text: " Across every service and environment this identity reports for." }))
+      )
+    );
+    return h(
+      "section",
+      { class: "diag-section diag-history", attrs: { "aria-labelledby": "diag-history-title" } },
+      h("h4", { attrs: { id: "diag-history-title" } }, "Historical reporting evidence ", evidenceChip("reported")),
+      h("p", { class: "diag-note", text: "What was accepted in the past. A later change to a grant, credential or destination does not rewrite it, and it is not a statement about the pipeline now." }),
+      ...body
+    );
+  }
+  function issuesList(diagnostics, ctx) {
+    if (diagnostics.issues.length === 0) return null;
+    const list2 = h("ul", { class: "diag-issues", attrs: { "aria-label": "What to fix" } });
+    for (const code of diagnostics.issues) {
+      const g = guidanceFor(code, diagnostics, ctx);
+      list2.append(
+        h(
+          "li",
+          { class: `diag-issue diag-issue-${g.severity}` },
+          h("p", { class: "diag-issue-title" }, h("span", { class: `diag-mark diag-mark-${g.severity}`, text: g.severity === "fix" ? "Fix" : "Note" }), " ", g.title),
+          h("p", { class: "diag-issue-detail", text: g.detail }),
+          g.actions.length ? h("p", { class: "diag-actions" }, ...g.actions.map((a) => h("a", { attrs: { href: a.href }, text: a.label }))) : null
+        )
+      );
+    }
+    return list2;
+  }
+  function scopeWarnings(diagnostics, ctx) {
+    const codes = diagnostics.issues.filter((code) => ["release_scope_not_covered", "observation_scope_not_covered", "combined_credential_missing", "no_active_credentials", "credentials_missing"].includes(code));
+    return codes.map((code) => {
+      const g = guidanceFor(code, diagnostics, ctx);
+      return h("div", { class: `limitation diag-scope-${g.severity}`, attrs: { role: "note" } }, h("p", null, h("strong", { text: g.title })), h("p", { text: g.detail }), g.actions.length ? h("p", { class: "diag-actions" }, ...g.actions.map((a) => h("a", { attrs: { href: a.href }, text: a.label }))) : null);
+    });
+  }
+  function diagnosticsView(diagnostics, ctx, options = {}) {
+    const issues = issuesList(diagnostics, ctx);
+    const fixes = diagnostics.issues.filter((code) => guidanceFor(code, diagnostics, ctx).severity === "fix").length;
+    const summary = diagnostics.configurationComplete ? h("div", { class: "status-line status-success", attrs: { role: "status" } }, h("strong", { text: "The stored configuration is complete for a single-credential release-and-report workflow." }), " That describes records in Launchpad. It does not show that the pipeline holds this credential, can reach Launchpad, or has run.") : h("div", { class: `status-line ${fixes > 0 ? "status-warning" : "status-note"}`, attrs: { role: "status" } }, h("strong", { text: fixes > 0 ? `${fixes} configuration item${fixes === 1 ? "" : "s"} to fix.` : "Nothing is blocking, but the configuration is not the single-credential workflow." }), " Split or observation-only setups can be intentional; this is guidance, not a failure.");
+    return h(
+      "div",
+      { class: "diagnostics" },
+      h("p", { class: "diag-asof muted-text" }, `Read ${formatUtcMinute(diagnostics.asOf)} for ${ctx.serviceName ?? diagnostics.serviceId} in ${ctx.environmentName ?? diagnostics.environmentId}. `, h("span", { text: "Read-only: nothing here changes a grant, credential or setting." })),
+      summary,
+      issues,
+      h(
+        "section",
+        { class: "diag-section diag-config", attrs: { "aria-labelledby": "diag-config-title" } },
+        h("h4", { attrs: { id: "diag-config-title" } }, "Current configuration ", evidenceChip("registered")),
+        h("p", { class: "diag-note", text: "Persisted records at the time above. It can change at any moment." }),
+        configurationRows(diagnostics, ctx),
+        options.hideCredentials ? null : credentialTable(diagnostics)
+      ),
+      evidenceSection2(diagnostics),
+      h("details", { class: "step-disclosure diag-limits" }, h("summary", { text: "What this cannot tell you" }), h("p", { text: "Launchpad cannot see which secret is installed in your pipeline, whether its runner can reach Launchpad, whether it tried and was refused, or why a particular report did not arrive. A latest report that is unmatched does not show that a missing permission caused it. Run the pipeline, or the credential check, and read the result there." }))
+    );
+  }
+  function diagnosticsProblem(error) {
+    if (error instanceof ApiError && error.status === 403) return { kind: "forbidden", title: "Diagnostics are for organization administrators", detail: "Launchpad refused this account. Reporting diagnostics need an active administrator." };
+    if (error instanceof ApiError && error.status === 404) return { kind: "not_found", title: "That machine identity, service or environment was not found", detail: "One of them does not exist in this organization." };
+    if (error instanceof ApiError && error.status === 503) return { kind: "unavailable", title: "Diagnostics are not available on this installation", detail: "The server reports its storage does not implement reporting diagnostics. Grants, credentials and reports can still be read on their own pages." };
+    return describeError(error);
+  }
+  function diagnosticsPanel(host, ctx, load, options = {}) {
+    let controller = new AbortController();
+    let disposed = false;
+    const run = async () => {
+      controller.abort();
+      controller = new AbortController();
+      host.setAttribute("aria-busy", "true");
+      mount(host, loadingBlock("Reading Launchpad's records\u2026"));
+      try {
+        const data = await load(controller.signal);
+        if (disposed) return;
+        mount(host, diagnosticsView(data, ctx, options), h("p", { class: "form-actions" }, h("button", { class: "button button-secondary", attrs: { type: "button" }, text: "Check again", on: { click: () => void run() } })));
+      } catch (error) {
+        if (disposed || error instanceof DOMException && error.name === "AbortError") return;
+        mount(host, describedErrorBlock(diagnosticsProblem(error), () => void run()));
+      } finally {
+        if (!disposed) host.removeAttribute("aria-busy");
+      }
+    };
+    void run();
+    return () => {
+      disposed = true;
+      controller.abort();
+    };
+  }
+
+  // src/pages/onboarding/troubleshooting.ts
+  var exitStatuses = [
+    ["64", "Configuration", "A required variable is unset or empty, the URL is not an HTTPS origin, or both credential variables are set. Check the pipeline's secrets and variables first."],
+    ["65", "Invalid input", "The release or observation document was rejected. Read the error code the reporter prints; it never prints the credential."],
+    ["73", "Conflict", "A duplicate release, or an observation with the same identity but different content. The first one stands: do not turn a conflict into success, and use a new CI attempt for a new deployment."],
+    ["75", "Temporary or uncertain", "Network or server trouble, or a rate limit. The report may be missing and a release registration may have committed. Never re-run the deployment just to resend a report."],
+    ["77", "Refused", "The credential is invalid, expired or revoked, or it was not issued with the grant this operation needs. The configuration check above shows which."],
+    ["130", "Cancelled", "The job was cancelled before the reporter finished. History may be incomplete; that is not a failed deployment."]
+  ];
+  function integrationGuide(system) {
+    switch (system) {
+      case "github-actions":
+        return {
+          system,
+          provider: {
+            title: "GitHub Actions",
+            items: [
+              "Secrets are not given to workflows triggered by pull requests from forks, and the reporting step belongs only in a trusted job.",
+              "LAUNCHPAD_MACHINE_CREDENTIAL is a secret and LAUNCHPAD_API_URL is a variable (vars.), not a secret. An unset variable is empty, which the reporter treats as missing configuration (64).",
+              "If you stored the credential as an environment secret, the job must name that environment, or the variable is empty.",
+              "Re-running a job is a new attempt ($GITHUB_RUN_ATTEMPT) and runs the deployment again. Do not re-run only to resend a report.",
+              "The registered source instance must match what the report says exactly. Use the same instance label in the target file and on the identity."
+            ]
+          }
+        };
+      case "woodpecker":
+        return {
+          system,
+          provider: {
+            title: "Woodpecker",
+            items: [
+              "Create the secret launchpad_machine_credential in Woodpecker and allow it for the pipeline's event and the step's image. A secret that is not exposed to the step arrives empty, which is missing configuration (64).",
+              "The step's image needs Python 3, the reviewed launchpad-report binary and your deployment tool. The paths to prepare.py and observe.py are relative to your checkout.",
+              "Set LAUNCHPAD_API_URL to the HTTPS origin of this Launchpad. Woodpecker passes it as a plain environment value, not a secret.",
+              "The run key is the repository plus the pipeline number. A restart can repeat the same key, which Launchpad treats as a replay, not a new deployment. Start a new pipeline for a new deployment.",
+              "The registered source instance must be the host of your Woodpecker server, spelled exactly as the identity's source and the target file say."
+            ]
+          }
+        };
+      case "jenkins":
+        return {
+          system,
+          provider: {
+            title: "Jenkins",
+            items: ["Store the credential as Secret Text and bind it only around the reporting step.", "The registered source instance is the controller's own label. The run key is the job name plus the build number."]
+          }
+        };
+      default:
+        return { system, provider: { title: system || "Your CI system", items: ["Inject the credential from your CI system's secret store as LAUNCHPAD_MACHINE_CREDENTIAL, and never print it or write it to a file in the repository."] } };
+    }
+  }
+  var prerequisiteChecks = [
+    { title: "The reporter runs on the runner", detail: "Run launchpad-report version in the job's image. It needs no credential and proves only that the binary is there." },
+    { title: "The credential is accepted", detail: "Run launchpad-report identity in the pipeline. It authenticates and shows the machine, organization, credential ID and registered source, and changes nothing. It does not test any grant, so a credential can pass it and still be refused (77) for release registration or reporting." },
+    { title: "The source matches", detail: "The source it prints must be the one in your target file. A mismatch is the most common reason a report is rejected after a credential works." },
+    { title: "The grants are carried by that credential", detail: "Use the configuration check on this page. A credential holds only the grants it was issued with, so a grant added later is not on a credential issued earlier." },
+    { title: "Run it, then look again", detail: "After the first real run, check again. A report appears in the historical evidence only once Launchpad has accepted it." }
+  ];
+  function integrationGuideBlock(system) {
+    const guide = integrationGuide(system);
+    return h(
+      "details",
+      { class: "config-block step-disclosure integration-guide" },
+      h("summary", { text: "Prerequisite checks and troubleshooting" }),
+      h("p", { class: "field-hint", text: "Launchpad cannot see the secret installed in your pipeline, reach your CI system, or tell why a report did not arrive. These checks are run in your pipeline, and the result is read there." }),
+      h("h4", { text: "Before you rely on it" }),
+      h("ol", { class: "plain-list" }, ...prerequisiteChecks.map((check) => h("li", null, h("strong", { text: `${check.title}. ` }), check.detail))),
+      h("h4", { text: `${guide.provider.title}: common problems` }),
+      h("ul", { class: "plain-list" }, ...guide.provider.items.map((item) => h("li", { text: item }))),
+      h("h4", { text: "What the reporter's exit status means" }),
+      h(
+        "div",
+        { class: "table-wrap" },
+        h(
+          "table",
+          { class: "data-table exit-table" },
+          h("caption", { class: "visually-hidden", text: "launchpad-report exit statuses" }),
+          h("thead", null, h("tr", null, ...["Exit", "Meaning", "What to do"].map((c) => h("th", { text: c, attrs: { scope: "col" } })))),
+          h("tbody", null, ...exitStatuses.map(([code, meaning, action]) => h("tr", null, h("th", { attrs: { scope: "row" } }, h("code", { text: code })), h("td", { text: meaning }), h("td", { text: action }))))
+        )
+      ),
+      h("p", { class: "field-hint", text: "With the reviewed wrapper, a reporting failure never fails the deployment: it still runs, and a missing report means incomplete history, not a failed deployment." })
+    );
+  }
+
   // src/ui/secret.ts
   function secretPanel(options) {
     let secret = options.secret;
@@ -4623,10 +5023,11 @@
   }
 
   // src/pages/machines/detail.ts
-  function renderMachineDetail(root, context, machineId) {
+  function renderMachineDetail(root, context, machineId, query = new URLSearchParams()) {
     const controller = new AbortController();
     let disposed = false;
     let panel = null;
+    let stopDiagnostics = () => void 0;
     const back = h("a", { class: "back-link", attrs: { href: machinesHash() }, text: "\u2190 All machine identities" });
     async function load() {
       mount(root, back, loadingBlock("Loading machine identity\u2026"));
@@ -4682,6 +5083,10 @@
         !active ? h("p", { class: "muted-text", text: "This identity is disabled. That cannot be undone, and none of its credentials work." }) : null,
         section("Reporting", "reporting", null, identityFacts(identity)),
         admin && active && identity.source === null ? section("Register a source", "source", "An identity needs a source before it can be issued a credential. The source says which CI/CD system its reports come from, and it can never be changed.", sourceForm(deps)) : null,
+        admin ? section("Reporting diagnostics", "diagnostics", "Pick a service and an environment to see what Launchpad's records say about this identity reporting there: current configuration, and what it has reported before. Read-only; it does not test a credential or your pipeline.", diagnosticsBlock(identity, context, controller.signal, query, (stop) => {
+          stopDiagnostics();
+          stopDiagnostics = stop;
+        })) : null,
         section("Allowed to report for", "grants", "Grants say what this identity may do. A grant is permission, not a record that anything happened.", grantsHost),
         section("Credentials", "credentials", "Metadata only. A credential\u2019s secret is shown once, when it is issued, and cannot be retrieved afterwards.", h("div", null, secretHost, credentialsHost)),
         admin && active ? section("Rename", "rename", null, renameForm(deps)) : null
@@ -4702,7 +5107,7 @@
           // Only the issue form needs the grants (a credential can carry only grants that exist), so a failure
           // to read them must not hide the credential list. It is read only for an administrator who can issue.
           () => Promise.all([listMachineCredentials(identity.id, controller.signal), admin && active ? bestEffort(() => listMachineGrants(identity.id, controller.signal)) : Promise.resolve(null)]),
-          ([credentials, grants]) => h("div", null, credentials.length === 0 ? emptyBlock("No credentials issued", "Nothing can authenticate as this identity yet.") : credentialsTable(credentials, admin && active ? deps : null, onPanel), admin && active ? issueBlock(deps, grants, onPanel) : null),
+          ([credentials, grants]) => h("div", null, credentials.length === 0 ? emptyBlock("No credentials issued", "Nothing can authenticate as this identity yet.") : credentialsTable(credentials, grants, admin && active ? deps : null, onPanel), admin && active ? issueBlock(deps, grants, onPanel) : null),
           controller.signal
         );
       }
@@ -4713,8 +5118,64 @@
     return () => {
       disposed = true;
       panel?.dispose();
+      stopDiagnostics();
       controller.abort();
     };
+  }
+  function diagnosticsBlock(identity, context, signal, query, setStop) {
+    const { directory } = context;
+    const services = directory.serviceList();
+    const host = h("div", { class: "section-host diag-host" });
+    const prompt = (text) => h("p", { class: "muted-text", text });
+    let serviceId = query.get("service_id") ?? "";
+    let environmentId = query.get("environment_id") ?? "";
+    const serviceSelect = selectField({ name: "diag_service", label: "Service", options: [["", "Choose a service"], ...services.map((service) => [service.id, service.name])], value: services.some((service) => service.id === serviceId) ? serviceId : "" });
+    const environmentSelect = selectField({ name: "diag_environment", label: "Environment", options: [["", "Choose an environment"]], value: "" });
+    const fillEnvironments = () => {
+      const service = directory.service(serviceId);
+      const ids = service?.environmentIds ?? [];
+      const all = environmentId && !ids.includes(environmentId) ? [...ids, environmentId] : ids;
+      environmentSelect.control.replaceChildren(h("option", { attrs: { value: "" }, text: serviceId ? all.length ? "Choose an environment" : "This service has no environment" : "Choose a service first" }), ...all.map((id) => h("option", { attrs: { value: id }, text: directory.environmentName(id) })));
+      environmentSelect.control.value = all.includes(environmentId) ? environmentId : "";
+    };
+    const run = () => {
+      setStop(() => void 0);
+      if (!serviceId || !environmentId) {
+        mount(host, prompt("Choose a service and an environment."));
+        return;
+      }
+      replaceHash(buildHash(["machines", identity.id], { service_id: serviceId, environment_id: environmentId }));
+      const ctx = { machineId: identity.id, serviceId, environmentId, serviceName: directory.serviceName(serviceId), environmentName: directory.environmentName(environmentId) };
+      setStop(diagnosticsPanel(host, ctx, (abort) => getReportingDiagnostics(identity.id, serviceId, environmentId, abort)));
+    };
+    serviceSelect.control.addEventListener("change", () => {
+      serviceId = serviceSelect.control.value;
+      environmentId = "";
+      fillEnvironments();
+      run();
+    });
+    environmentSelect.control.addEventListener("change", () => {
+      environmentId = environmentSelect.control.value;
+      run();
+    });
+    fillEnvironments();
+    if (services.length === 0) mount(host, prompt("No services are visible, so there is nothing to diagnose."));
+    else if (serviceId && environmentId) run();
+    else {
+      mount(host, loadingBlock("Looking for the environment this identity reports for\u2026"));
+      void bestEffort(() => listMachineGrants(identity.id, signal)).then((grants) => {
+        if (signal.aborted || serviceId || environmentId) return;
+        const grant = grants?.find((g) => g.revokedAt === null && g.capability === "deployment.observation.report" && g.environmentId !== null && directory.service(g.serviceId));
+        if (grant) {
+          serviceId = grant.serviceId;
+          environmentId = grant.environmentId;
+          serviceSelect.control.value = serviceId;
+          fillEnvironments();
+          run();
+        } else mount(host, prompt("Choose a service and an environment. This identity holds no active reporting grant to suggest one."));
+      });
+    }
+    return h("div", { class: "diag-block" }, h("div", { class: "diag-pickers" }, serviceSelect.root, environmentSelect.root), host, identity.source ? integrationGuideBlock(identity.source.system) : null);
   }
   function addGrantBlock(deps) {
     return h("div", { class: "form-panel" }, h("h4", { text: "Add a grant" }), h("p", { class: "section-intro", text: "Grants are exact: one capability, one service, and for reporting one environment. Existing credentials do not gain a new grant." }), addGrantForm(deps));
@@ -4766,8 +5227,8 @@
       )
     );
   }
-  function credentialsTable(credentials, deps, onPanel) {
-    const columns2 = ["Credential", "State", "Issued", "Expires", "Last used", ...deps ? ["Action"] : []];
+  function credentialsTable(credentials, grants, deps, onPanel) {
+    const columns2 = ["Credential", "State", "Grants carried", "Issued", "Expires", "Last used", ...deps ? ["Action"] : []];
     return h(
       "div",
       { class: "table-wrap" },
@@ -4784,10 +5245,11 @@
             return h(
               "tr",
               { class: "credential-row", attrs: { "data-credential-id": credential.id } },
-              h("th", { attrs: { scope: "row" } }, identifier(credential.id), credential.rotatedFrom ? h("div", { class: "muted-text", text: `Replaced ${credential.rotatedFrom}` }) : null),
+              h("th", { attrs: { scope: "row" } }, shortId(credential.id), credential.rotatedFrom ? h("div", { class: "muted-text", attrs: { title: credential.rotatedFrom }, text: `Replaced ${credential.rotatedFrom.length > 18 ? `${credential.rotatedFrom.slice(0, 16)}\u2026` : credential.rotatedFrom}` }) : null),
               h("td", null, h("span", { class: `pill ${state === "active" ? "pill-active" : "pill-revoked"}`, text: state })),
+              h("td", null, grantsCarried(credential, grants)),
               h("td", null, time(credential.createdAt, { relative: true })),
-              h("td", null, time(credential.expiresAt)),
+              h("td", null, expiryCell(credential)),
               h("td", null, time(credential.lastUsedAt, { relative: true })),
               deps ? h("td", null, credentialActions(deps, credential, state, onPanel)) : null
             );
@@ -4795,6 +5257,17 @@
         )
       )
     );
+  }
+  function grantsCarried(credential, grants) {
+    if (grants === null) return h("span", { class: "muted-text", text: `${credential.grantIds.length} grant${credential.grantIds.length === 1 ? "" : "s"}` });
+    const carried = credential.grantIds.map((id) => grants.find((grant) => grant.id === id)).filter((grant) => grant !== void 0);
+    const revoked = carried.filter((grant) => grant.revokedAt !== null).length;
+    const names = [...new Set(carried.map((grant) => grant.capability === "release.register" ? "release" : grant.capability === "deployment.observation.report" ? "report" : grant.capability))];
+    return h("span", { attrs: { title: carried.map((grant) => `${grant.capability}${grant.environmentId ? ` (${grant.environmentId})` : ""}${grant.revokedAt ? " revoked" : ""}`).join("\n") } }, `${credential.grantIds.length} \xB7 ${names.join(", ") || "none read"}`, revoked > 0 ? h("div", { class: "muted-text", text: `${revoked} revoked` }) : null);
+  }
+  function expiryCell(credential) {
+    const expiry = expiryText(credential);
+    return h("span", null, h("span", { class: `expiry expiry-${expiry.tone}`, text: expiry.text }), h("div", { class: "muted-text" }, time(credential.expiresAt)));
   }
 
   // src/pages/machines/list.ts
@@ -4838,7 +5311,7 @@
             (identity) => h(
               "tr",
               { class: "machine-row", attrs: { "data-machine-id": identity.id } },
-              h("th", { attrs: { scope: "row" } }, h("a", { class: "row-link", attrs: { href: machineHash(identity.id) }, text: identity.name }), h("div", { class: "muted-text", text: identity.id })),
+              h("th", { attrs: { scope: "row" } }, h("a", { class: "row-link", attrs: { href: machineHash(identity.id) }, text: identity.name }), h("div", { class: "muted-text", attrs: { title: identity.id }, text: shortRunId(identity.id) })),
               h("td", null, identity.source ? h("span", null, identity.source.system, h("span", { class: "muted-text", text: ` \xB7 ${identity.source.instance}` })) : h("span", { class: "muted-text", text: "Not registered" })),
               h("td", null, reportingStatus(identity)),
               h("td", null, time(identity.lastUsedAt, { relative: true }))
@@ -4853,7 +5326,7 @@
   function renderMachines(root, context, route) {
     const [, machineId] = route.segments;
     if (machineId === "new") return renderMachineCreate(root, context);
-    return machineId ? renderMachineDetail(root, context, machineId) : renderMachineList(root, context);
+    return machineId ? renderMachineDetail(root, context, machineId, route.query) : renderMachineList(root, context);
   }
 
   // src/ui/steps.ts
@@ -4877,11 +5350,10 @@
   // src/pages/onboarding/facts.ts
   var identityReadLimit = 100;
   async function loadOnboardingFacts(serviceId, signal) {
-    const [service, bindings, identityList, observations] = await Promise.all([
+    const [service, bindings, identityList] = await Promise.all([
       getService(serviceId, signal),
       listAllDestinationBindings({ service_id: serviceId }, signal),
-      listMachineIdentities(signal),
-      bestEffort(() => listObservations({ service_id: serviceId }, null, signal, 25))
+      listMachineIdentities(signal)
     ]);
     const unreadable = [];
     const identities = [];
@@ -4901,10 +5373,25 @@
     );
     const order = new Map(identityList.map((identity, index) => [identity.id, index]));
     identities.sort((a, b) => (order.get(a.identity.id) ?? 0) - (order.get(b.identity.id) ?? 0));
-    return { service, bindings: bindings.items, bindingsPartial: !bindings.complete, identities, observations: observations?.items ?? [], observationsUnknown: observations === null, unreadable };
+    return { service, bindings: bindings.items, bindingsPartial: !bindings.complete, identities, unreadable };
   }
-  function toFacts(loaded, environmentId, selectedIdentityId) {
-    return { service: loaded.service, environmentId, bindings: loaded.bindings, identities: loaded.identities, selectedIdentityId, observations: loaded.observations };
+  function toFacts(loaded, environmentId, selectedIdentityId, evidence = { status: "none" }) {
+    return { service: loaded.service, environmentId, bindings: loaded.bindings, identities: loaded.identities, selectedIdentityId, evidence };
+  }
+  async function loadEvidence(machineId, serviceId, environmentId, signal) {
+    try {
+      const diagnostics = await getReportingDiagnostics(machineId, serviceId, environmentId, signal);
+      let otherReport = null;
+      if (!diagnostics.reporting.everReported) {
+        const newest = await bestEffort(() => listObservations({ service_id: serviceId, environment_id: environmentId }, null, signal, 1));
+        const run = newest?.items[0];
+        if (run && run.identity.reporterId !== machineId) otherReport = { observationId: run.id, reporterId: run.identity.reporterId };
+      }
+      return { status: "ready", diagnostics, otherReport };
+    } catch (error) {
+      if (error instanceof DOMException && error.name === "AbortError") throw error;
+      return { status: "error", problem: diagnosticsProblem(error) };
+    }
   }
 
   // src/pages/onboarding/model.ts
@@ -4931,9 +5418,10 @@
     const reportGrant = service && environmentId && activeIdentity ? activeGrant(activeIdentity, reportCapability, service.id, environmentId) : null;
     const releaseGrant = service && activeIdentity ? activeGrant(activeIdentity, releaseCapability, service.id, null) : null;
     const credentials = reportGrant && activeIdentity ? activeIdentity.credentials.filter((credential) => credential.grantIds.includes(reportGrant.id) && isActiveCredential(credential, now)) : [];
-    const forPair = service && environmentId ? facts2.observations.filter((run) => run.derived.serviceId === service.id && run.derived.environmentId === environmentId) : [];
-    const receivedObservation = activeIdentity ? forPair.find((run) => run.identity.reporterId === activeIdentity.identity.id) ?? null : null;
-    const otherIdentityObservation = forPair.find((run) => run !== receivedObservation && run.identity.reporterId !== activeIdentity?.identity.id) ?? null;
+    const evidence = facts2.evidence ?? { status: "none" };
+    const diagnostics = evidence.status === "ready" && service && environmentId && activeIdentity && evidence.diagnostics.machine.id === activeIdentity.identity.id && evidence.diagnostics.serviceId === service.id && evidence.diagnostics.environmentId === environmentId ? evidence.diagnostics : null;
+    const received = diagnostics?.reporting.latest ?? null;
+    const otherIdentityReport = diagnostics && received === null && evidence.status === "ready" ? evidence.otherReport : null;
     const done = {
       service: service !== null,
       environment: environmentId !== null,
@@ -4942,8 +5430,8 @@
       grants: reportGrant !== null,
       credential: credentials.length > 0,
       // The pipeline's own configuration is invisible to Launchpad. The only proof it exists is that a report arrived.
-      reporting: receivedObservation !== null,
-      observation: receivedObservation !== null
+      reporting: received !== null,
+      observation: received !== null
     };
     const noEnvironments = service !== null && environmentIds.length === 0;
     const detail = {
@@ -4954,7 +5442,7 @@
       grants: "One grant for exactly this service and environment. Never a wildcard.",
       credential: "The secret is shown once and stored in your CI/CD system's secret store.",
       reporting: "Done in your CI/CD system, where Launchpad cannot see it. Confirmed by the first report.",
-      observation: "Launchpad has received a report for this service and environment from this identity. It does not mean the deployment succeeded."
+      observation: "Launchpad has accepted a report for this service and environment from this identity, read from its whole history. It does not mean the deployment succeeded."
     };
     const labels = {
       service: "Choose the service",
@@ -4978,7 +5466,7 @@
       return { id, label: labels[id], detail: detail[id], state };
     });
     const current = steps.find((step) => step.state === "current" || step.state === "blocked");
-    return { steps, currentStepId: current?.id ?? null, destinationState, destination, activeIdentity, reporters, reportGrant, releaseGrant, credentials, noEnvironments, receivedObservation, otherIdentityObservation };
+    return { steps, currentStepId: current?.id ?? null, destinationState, destination, activeIdentity, reporters, reportGrant, releaseGrant, credentials, noEnvironments, diagnostics, evidence, received, otherIdentityReport };
   }
 
   // src/pages/services/lifecycle.ts
@@ -5398,7 +5886,7 @@
       const select3 = selectField({
         name: "onboarding_identity",
         label: "Use an existing machine identity",
-        options: [["", "Choose an identity"], ...usable2.map((entry) => [entry.identity.id, `${entry.identity.name} (${sourceLabel(entry.identity)})${reporterIds.has(entry.identity.id) ? ", already reports here" : ""}`])],
+        options: [["", "Choose an identity"], ...usable2.map((entry) => [entry.identity.id, `${entry.identity.name} (${sourceLabel(entry.identity)})${reporterIds.has(entry.identity.id) ? ", already holds the reporting grant here" : ""}`])],
         value: active?.identity.id ?? "",
         hint: "Reusing an identity avoids creating a second one. A pipeline boundary should have its own, so choose one only if it belongs to this service's pipeline."
       });
@@ -5485,13 +5973,14 @@
       "ul",
       { class: "plain-list" },
       h("li", null, progress.reportGrant ? "Done: " : "Needed: ", h("strong", { text: "report deployments" }), ` for ${loaded.service.name} in ${environmentName2}.`),
-      h("li", null, progress.releaseGrant ? "Done: " : "Optional: ", h("strong", { text: "register releases" }), ` for ${loaded.service.name}. The reporting examples register a release before the deployment report.`)
+      h("li", null, progress.releaseGrant ? "Done: " : "Recommended: ", h("strong", { text: "register releases" }), ` for ${loaded.service.name}. The reviewed wrapper registers a release before it reports. Without this grant that registration is refused and the report is recorded as unmatched.`)
     );
+    const revoked = revokedGrantNotes(progress);
     if (progress.reportGrant && (progress.releaseGrant || false)) return h("div", null, lines, h("p", { class: "field-hint", text: "Grants are exact. They do not cover other services or environments." }));
     if (loaded.unreadable.includes(identity.identity.id)) return h("div", null, lines, h("p", { class: "muted-text", text: "This identity's grants could not be read, so none will be created until a reload succeeds." }));
     const release = checkboxField({ name: "also_release", label: "Also allow it to register releases for this service", checked: !progress.releaseGrant, disabled: progress.releaseGrant !== null, hint: "Recommended. A release grant never lets the pipeline deploy anything." });
     const handle = formBlock({
-      children: [lines, ...progress.releaseGrant ? [] : [release.root]],
+      children: [lines, ...revoked, ...progress.releaseGrant ? [] : [release.root]],
       submitLabel: progress.reportGrant ? "Add the release grant" : "Add the grants",
       busyLabel: "Adding\u2026",
       context: { conflict: "This identity already has that grant, or it was disabled. Reload progress to see the current state.", codes: { invalid_machine_grant: "That grant was not accepted. The service must be associated with the environment." } },
@@ -5521,6 +6010,14 @@
     });
     return handle.form;
   }
+  function revokedGrantNotes(progress) {
+    const d = progress.diagnostics;
+    if (!d) return [];
+    const notes = [];
+    if (d.observationGrant.status === "revoked") notes.push(h("p", { class: "limitation", attrs: { role: "note" }, text: `The reporting grant for this environment was revoked (${d.observationGrant.revokedCount} earlier). Adding it again does not restore the credentials that carried the old one: issue a new credential afterwards.` }));
+    if (d.releaseGrant.status === "revoked") notes.push(h("p", { class: "limitation", attrs: { role: "note" }, text: `The release grant for this service was revoked (${d.releaseGrant.revokedCount} earlier). Adding it again does not restore the credentials that carried the old one: issue a new credential afterwards.` }));
+    return notes;
+  }
   function credentialStep(sc) {
     const { progress, loaded } = sc;
     const identity = progress.activeIdentity;
@@ -5531,15 +6028,21 @@
         null,
         h("p", null, `${progress.credentials.length} active credential${progress.credentials.length === 1 ? "" : "s"} already carr${progress.credentials.length === 1 ? "ies" : "y"} the reporting grant, so none is issued here.`),
         h("ul", { class: "plain-list" }, ...progress.credentials.map((credential) => h("li", null, identifier(credential.id), h("span", { class: "muted-text" }, " expires ", time(credential.expiresAt))))),
-        h("p", { class: "field-hint", text: "A secret is shown once, when it is issued, and cannot be shown again. If it was lost, rotate or revoke the credential on the identity's page, and issue a new one." }),
+        ...progress.diagnostics ? scopeWarnings(progress.diagnostics, { machineId: identity.identity.id, serviceId: loaded.service.id, environmentId: sc.environmentId }) : [],
+        h("p", { class: "field-hint", text: "A secret is shown once, when it is issued, and cannot be shown again. If it was lost, issue a new credential on the identity's page. A credential holds only the grants it was issued with, so after adding a grant issue a new one." }),
         h("p", null, link(machineHash(identity.identity.id), "Manage this identity's credentials"))
       );
     }
     if (loaded.unreadable.includes(identity.identity.id)) return h("p", { class: "muted-text", text: "This identity's credentials could not be read, so none will be issued until a reload succeeds. Issuing blindly could create a second one." });
+    const counts = progress.diagnostics?.credentials.counts;
+    const lifecycle = counts && counts.total > 0 ? h("p", { class: "limitation", attrs: { role: "note" }, text: `Credentials already issued to this identity: ${counts.expired} expired, ${counts.revoked} revoked, ${counts.active} active. None of the active ones carries the reporting grant for this environment, so a new one is needed. Store it in the pipeline, then remove the old secret there.` }) : null;
+    const warnings = progress.diagnostics ? scopeWarnings(progress.diagnostics, { machineId: identity.identity.id, serviceId: loaded.service.id, environmentId: sc.environmentId }) : [];
     const days = textField2({ name: "days", label: "Valid for (days)", required: true, type: "number", min: 1, max: 89, value: "30", hint: "Between 1 and 89. Launchpad allows at most 90 days; the form leaves a margin for clock differences. Plan to rotate before it expires.", check: (value) => checkLifetimeDays(value) });
     const withRelease = progress.releaseGrant !== null;
     const handle = formBlock({
       children: [
+        lifecycle,
+        ...warnings,
         h("p", { class: "section-intro", text: `The credential will carry the reporting grant${withRelease ? " and the release grant" : ""} for ${loaded.service.name}. It can do nothing else.` }),
         days.root
       ],
@@ -5590,37 +6093,39 @@
         )
       ),
       block(config.snippet.title, config.snippet.text, "Adapted from the reviewed templates in examples/reporting. Replace the deployment command with your own."),
-      block("Check the credential and source", config.verify, "Exit status 77 means the credential or its permissions were refused; 64 means the configuration is wrong."),
+      block("Check the credential and source", config.verify, "Shows the machine, organization and registered source for the credential the pipeline holds. It does not test any grant: 77 means the credential or a grant was refused, 64 means the configuration is wrong."),
+      integrationGuideBlock(source.system),
       h("p", { class: "field-hint", text: "Reports are claims by your pipeline. Launchpad records and correlates them. It does not run, approve or verify the deployment." })
     );
   }
   function observationStep(sc, poll) {
     const { progress } = sc;
-    const run = progress.receivedObservation;
+    const latest = progress.received;
     const identity = progress.activeIdentity;
-    if (run && identity) {
+    if (latest && identity) {
       const evidence = h("p", { class: "field-hint", text: "Checking which credential sent it\u2026" });
-      void credentialEvidence(run, identity.credentials.map((credential) => credential.id), sc.signal).then((text) => {
+      void credentialEvidence({ id: latest.observationId }, identity.credentials.map((credential) => credential.id), sc.signal).then((text) => {
         if (!sc.signal.aborted) evidence.textContent = text;
       });
       return h(
         "div",
         null,
-        h("p", null, h("strong", { text: "Launchpad has received a report from this identity." }), ` It is for ${sc.loaded.service.name} in ${sc.context.directory.environmentName(sc.environmentId)}, sent by ${identity.identity.name}, and was recorded `, time(run.derived.firstReceivedAt, { relative: true }), "."),
-        h("p", null, link(buildHash(["deployments", run.id]), "Open the reported deployment")),
+        h("p", null, h("strong", { text: "Launchpad has accepted a report from this identity." }), ` It is for ${sc.loaded.service.name} in ${sc.context.directory.environmentName(sc.environmentId)}, sent by ${identity.identity.name}. The latest was first received `, time(latest.firstReceivedAt, { relative: true }), ". This is read from the identity's whole history for this pair."),
+        h("p", null, link(buildHash(["deployments", latest.observationId]), "Open the latest reported deployment")),
         evidence,
         h("p", { class: "field-hint", text: "That is receipt, not success: the report says what your pipeline claimed. Launchpad has not verified the deployment, and it did not run it." })
       );
     }
-    const other = progress.otherIdentityObservation;
+    const other = progress.otherIdentityReport;
     const check = h("button", { class: "button button-secondary", attrs: { type: "button" }, text: "Check now", on: { click: () => void poll.check() } });
+    const state = progress.evidence;
     return h(
       "div",
       null,
       h("p", { text: `Waiting for the first deployment report from ${identity ? `\u201C${identity.identity.name}\u201D` : "the chosen identity"} for this service and environment. Run the pipeline (a real deployment, or a rehearsal against a safe target) and this page will notice. It checks every ten seconds while it is open, and you can leave and come back: nothing here depends on this page staying open.` }),
-      other ? h("div", { class: "limitation", attrs: { role: "note" } }, h("p", null, h("strong", { text: "A report for this service and environment already exists, but not from this identity." }), ` It came from ${other.identity.reporterId}. That does not show that this identity's credential works, so this step stays open until a report arrives from ${identity ? `\u201C${identity.identity.name}\u201D` : "it"}.`)) : null,
+      other ? h("div", { class: "limitation", attrs: { role: "note" } }, h("p", null, h("strong", { text: "A report for this service and environment already exists, but not from this identity." }), ` It came from ${other.reporterId} (`, h("a", { attrs: { href: buildHash(["deployments", other.observationId]) }, text: "open it" }), `). That does not show that this identity's credential works, so this step stays open until a report arrives from ${identity ? `\u201C${identity.identity.name}\u201D` : "it"}.`)) : null,
       h("div", { class: "form-actions" }, check, poll.status),
-      sc.loaded.observationsUnknown ? h("p", { class: "muted-text", text: 'The reports for this service could not be read just now, so "nothing yet" is not certain.' }) : null
+      state.status === "error" ? h("p", { class: "muted-text", text: `Launchpad's reporting history could not be read just now (${state.problem.title}), so \u201Cnothing yet\u201D is not certain.` }) : state.status === "pending" ? h("p", { class: "muted-text", text: "Reading the reporting history\u2026" }) : null
     );
   }
   async function credentialEvidence(run, credentialIds, signal) {
@@ -5636,10 +6141,6 @@
       if (error instanceof DOMException && error.name === "AbortError") return "";
       return "Which credential sent it could not be read just now.";
     }
-  }
-  async function firstReportFrom(serviceId, environmentId, identityId, signal) {
-    const page = await listObservations({ service_id: serviceId, environment_id: environmentId }, null, signal, 25);
-    return { fromIdentity: page.items.some((run) => run.identity.reporterId === identityId), fromOthers: page.items.some((run) => run.identity.reporterId !== identityId) };
   }
 
   // src/pages/onboarding/workflow.ts
@@ -5664,6 +6165,8 @@
     let panel = null;
     let awaitingStore = false;
     let pollTimer = null;
+    let evidence = { status: "none" };
+    let evidenceKey = null;
     const back = h("a", { class: "back-link", attrs: { href: servicesHash() }, text: "\u2190 All services" });
     const notice2 = h("div", { class: "onboarding-notice", attrs: { role: "status", "aria-live": "polite" } });
     notice2.hidden = true;
@@ -5684,6 +6187,7 @@
     async function load(initial) {
       if (initial) mount(root, back, loadingBlock("Reading Launchpad's records\u2026"));
       try {
+        evidenceKey = null;
         loaded = await loadOnboardingFacts(serviceId, controller.signal);
         if (disposed) return;
         if (!environmentId && loaded.service.environmentIds.length === 1) {
@@ -5753,7 +6257,24 @@
     function draw() {
       if (!loaded) return;
       stopPolling();
-      const progress = onboardingProgress(toFacts(loaded, environmentId, machineId));
+      const progress = onboardingProgress(toFacts(loaded, environmentId, machineId, evidence));
+      const pairKey = environmentId && progress.activeIdentity ? `${progress.activeIdentity.identity.id}|${environmentId}` : null;
+      if (pairKey !== evidenceKey) {
+        evidenceKey = pairKey;
+        if (pairKey === null) evidence = { status: "none" };
+        else {
+          evidence = { status: "pending" };
+          const [machine] = pairKey.split("|");
+          void loadEvidence(machine, serviceId, environmentId, controller.signal).then(
+            (state) => {
+              if (disposed || evidenceKey !== pairKey) return;
+              evidence = state;
+              draw();
+            },
+            () => void 0
+          );
+        }
+      }
       const sc = stepContext(progress);
       const status = h("span", { class: "muted-text", attrs: { role: "status", "aria-live": "polite" } });
       const check = async () => {
@@ -5761,12 +6282,13 @@
         if (!environmentId || !identityId) return;
         status.textContent = "Checking\u2026";
         try {
-          const found = await firstReportFrom(serviceId, environmentId, identityId, controller.signal);
+          const found = await loadEvidence(identityId, serviceId, environmentId, controller.signal);
           if (disposed) return;
-          if (found.fromIdentity) {
+          if (found.status === "ready" && found.diagnostics.reporting.everReported) {
             notify("success", "A report from this identity arrived.");
             await refresh();
-          } else status.textContent = `${found.fromOthers ? "Only reports from other identities so far. " : "Nothing yet. "}Checked at ${(/* @__PURE__ */ new Date()).toLocaleTimeString()}.`;
+          } else if (found.status === "ready") status.textContent = `${found.otherReport ? "Only reports from other identities so far. " : "Nothing yet. "}Checked at ${(/* @__PURE__ */ new Date()).toLocaleTimeString()}.`;
+          else status.textContent = `Could not check (${found.problem.title}). Trying again shortly.`;
         } catch (error) {
           if (disposed || isAbort(error)) return;
           status.textContent = `Could not check (${describeError(error).title}). Trying again shortly.`;
@@ -5783,6 +6305,18 @@
         observation: () => observationStep(sc, { status, check })
       };
       const complete = progress.steps.every((step) => step.state === "done");
+      const diagCtx = progress.activeIdentity && environmentId ? { machineId: progress.activeIdentity.identity.id, serviceId, environmentId, serviceName: loaded.service.name, environmentName: context.directory.environmentName(environmentId) } : null;
+      const diag = progress.diagnostics;
+      const failure = progress.evidence.status === "error" ? progress.evidence.problem : null;
+      const open = diag && diagCtx ? diag.issues.filter((code) => guidanceFor(code, diag, diagCtx).severity === "fix") : [];
+      const configured = complete && diag !== null && diag.configurationComplete;
+      const banner2 = !complete ? null : configured ? h("div", { class: "status-line status-success", attrs: { role: "status" } }, h("strong", { text: "Onboarding is complete for this environment." }), " Launchpad has accepted a report, and its records show the configuration is complete. That says nothing about whether the deployment succeeded or the pipeline is healthy. Repeat the steps for another environment from the selector in step 2.") : h(
+        "div",
+        { class: "status-line status-warning", attrs: { role: "status" } },
+        h("strong", { text: diag ? "A report has arrived, but the configuration is not complete." : "A report has arrived, but the configuration check could not be read." }),
+        diag ? ` ${open.length > 0 ? `${open.length} item${open.length === 1 ? "" : "s"} below need fixing before this is the full release-and-report setup.` : "The remaining items below are notes."} An observation-only setup is valid, but its reports will show as unmatched.` : " Reload progress to try again."
+      );
+      const checkSection = diag && diagCtx ? h("section", { class: "onboarding-step diagnostics-step", attrs: { "aria-labelledby": "onboarding-config-check" } }, h("h3", { attrs: { id: "onboarding-config-check" } }, "Configuration check"), h("p", { class: "section-intro", text: "Read from Launchpad's records for this identity, service and environment. It is guidance only: nothing is created or changed from here." }), diagnosticsView(diag, diagCtx)) : failure ? h("section", { class: "onboarding-step", attrs: { "aria-labelledby": "onboarding-config-check" } }, h("h3", { attrs: { id: "onboarding-config-check" } }, "Configuration check"), h("p", { class: "muted-text", text: `${failure.title}. ${failure.detail}` })) : null;
       const panels = progress.steps.map((step, index) => {
         const gate = step.id === "observation" ? index - 1 : index;
         const earlierBlocked = progress.steps.slice(0, gate).some((other) => other.state === "current" || other.state === "blocked");
@@ -5798,8 +6332,9 @@
       });
       mount(
         stepsHost,
-        complete ? h("div", { class: "status-line status-success", attrs: { role: "status" } }, h("strong", { text: "Onboarding is complete for this environment." }), " Launchpad has received a report. Repeat the steps for another environment from the selector in step 2.") : null,
+        banner2,
         stepper(progress.steps, `Onboarding progress for ${loaded.service.name}`),
+        checkSection,
         ...panels
       );
       if (progress.currentStepId === "reporting" && environmentId && !awaitingStore) {

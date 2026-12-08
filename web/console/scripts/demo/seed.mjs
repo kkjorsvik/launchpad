@@ -80,6 +80,28 @@ for (const s of plan.onboardedServices()) {
 }
 log(`reporting identities: ${Object.keys(machineIds).length} (${[...new Set(plan.onboardedServices().map((s) => plan.sourceFor(s).system))].join(" and ")})`);
 
+// ---- reporting diagnostics scenarios: identities left in complete and incomplete states ---------------------------------------
+const scenarioMachines = {};
+for (const scenario of plan.diagnosticScenarios) {
+  const service = plan.services.find((x) => x.slug === scenario.service);
+  const machine = await admin.post("/v1/machine-identities", { name: scenario.name });
+  scenarioMachines[scenario.key] = machine.id;
+  await admin.put(`/v1/machine-identities/${machine.id}/source`, { system: scenario.ci, instance: plan.CI_HOSTS[scenario.ci] });
+  const grants = {};
+  const credentials = [];
+  const expires = new Date(now.getTime() + 30 * 86_400_000).toISOString().replace(/\.\d{3}Z$/, "Z");
+  for (const step of scenario.steps) {
+    if (step.grant === "report") grants.report = (await admin.post(`/v1/machine-identities/${machine.id}/grants`, { capability: "deployment.observation.report", service_id: serviceIds[service.slug], environment_id: environmentIds[scenario.env] })).id;
+    else if (step.grant === "release") grants.release = (await admin.post(`/v1/machine-identities/${machine.id}/grants`, { capability: "release.register", service_id: serviceIds[service.slug] })).id;
+    // The one-time secret in the response is dropped: these identities exist to be diagnosed, never to report.
+    else if (step.credential) credentials.push((await admin.post(`/v1/machine-identities/${machine.id}/credentials`, { grant_ids: step.credential.map((name) => grants[name]), expires_at: expires })).credential.id);
+    else if (step.revokeCredential !== undefined) await admin.post(`/v1/machine-identities/${machine.id}/credentials/${credentials[step.revokeCredential]}/revoke`);
+    else if (step.revokeGrant) await admin.post(`/v1/machine-identities/${machine.id}/grants/${grants[step.revokeGrant]}/revoke`);
+    else if (step.disable) await admin.post(`/v1/machine-identities/${machine.id}/disable`);
+  }
+}
+log(`reporting diagnostics scenarios: ${plan.diagnosticScenarios.length} identities (missing and revoked grants, scope added late, revoked credential, separate credentials, disabled)`);
+
 // ---- releases and observations, reported as the machine identities --------------------------------------------------------
 const ids = { services: serviceIds, environments: environmentIds, bindings };
 const outcomes = {};
@@ -107,6 +129,6 @@ state.write("passwords.json", { ...state.passwords, [member.username]: memberPas
 log(`people: 2 (an administrator and ${member.name}, a member of the ${member.team} team)`);
 
 // ---- what later steps need ------------------------------------------------------------------------------------------------------
-state.write("seed-ids.json", { ids, machineIds, teamIds, projectIds, seededAt: now.toISOString() });
+state.write("seed-ids.json", { ids, machineIds, scenarioMachines, teamIds, projectIds, seededAt: now.toISOString() });
 state.write("machine-secrets.json", secrets);
 log("seeded. Throwaway reporting credentials are kept (mode 0600) in the state directory and are never printed.");

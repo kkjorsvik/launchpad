@@ -50,6 +50,27 @@ export const services = [
   { slug: "notifications-service", name: "Notifications service", team: "platform", project: "core-services", kind: "kubernetes", ci: "github-actions", envs: ["dev"], onboarded: false },
 ];
 
+/**
+ * Extra reporting identities that leave reporting configuration in a known, instructive state, so the reporting
+ * diagnostics, the guided onboarding and the machine identity pages can be seen with complete and incomplete setups.
+ * Each is for one service and environment and is built from `steps`, run in order through the public API. `expect`
+ * lists issue codes the diagnostic must contain for that pair (an empty list means the configuration is complete).
+ * None of them reports a deployment. "Orders worker reporter (second identity)" has complete configuration but has
+ * never reported, while another identity has reported for the same pair.
+ *
+ * An EXPIRED credential cannot be seeded: the API accepts only a future expiry. Expiry is covered by unit tests and by
+ * the existing credential that is about to expire (web-storefront).
+ */
+export const diagnosticScenarios = [
+  { key: "no-release-grant", name: "Payments gateway reporter (no release grant)", service: "payments-gateway", env: "staging", ci: "woodpecker", steps: [{ grant: "report" }, { credential: ["report"] }], expect: ["release_grant_missing"] },
+  { key: "grant-added-later", name: "Catalog reporter (release grant added later)", service: "catalog-service", env: "dev", ci: "github-actions", steps: [{ grant: "report" }, { credential: ["report"] }, { grant: "release" }], expect: ["release_scope_not_covered"] },
+  { key: "credential-revoked", name: "Storefront website reporter (credential revoked)", service: "web-storefront", env: "staging", ci: "github-actions", steps: [{ grant: "report" }, { grant: "release" }, { credential: ["report", "release"] }, { revokeCredential: 0 }], expect: ["no_active_credentials"] },
+  { key: "grant-revoked", name: "Payments gateway reporter (reporting grant revoked)", service: "payments-gateway", env: "production", ci: "woodpecker", steps: [{ grant: "report" }, { grant: "release" }, { credential: ["report", "release"] }, { revokeGrant: "report" }], expect: ["observation_grant_revoked"] },
+  { key: "split-credentials", name: "Checkout reporter (separate credentials)", service: "checkout-api", env: "dev", ci: "woodpecker", steps: [{ grant: "report" }, { grant: "release" }, { credential: ["report"] }, { credential: ["release"] }], expect: ["combined_credential_missing"] },
+  { key: "second-identity", name: "Orders worker reporter (second identity)", service: "orders-worker", env: "dev", ci: "woodpecker", steps: [{ grant: "report" }, { grant: "release" }, { credential: ["report", "release"] }], expect: [] },
+  { key: "disabled", name: "Retired reporter (disabled)", service: "checkout-api", env: "staging", ci: "woodpecker", steps: [{ grant: "report" }, { grant: "release" }, { credential: ["report", "release"] }, { disable: true }], expect: ["identity_disabled"] },
+];
+
 export function sourceFor(service) {
   return { system: service.ci, instance: CI_HOSTS[service.ci] };
 }

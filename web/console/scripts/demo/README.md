@@ -52,6 +52,11 @@ is written to the database directly.
   production) and **six services**.
 - **Destinations**: Kubernetes workloads across three clusters (`dev-k8s`,
   `staging-k8s`, `prod-east-k8s`) and an S3 website.
+- **Seven diagnostic identities** left in known states (a missing release grant, a release grant added after the
+  credential was issued, a revoked credential, a revoked reporting grant, separate release and report credentials, a
+  second identity for a pair another already reports for, and a disabled identity), so the reporting diagnostics and
+  guided onboarding can be seen with incomplete setups. They never report a deployment, and their secrets are discarded.
+  An *expired* credential cannot be seeded because the API accepts only a future expiry.
 - **Five reporting identities** for **Woodpecker** and **GitHub Actions**, each
   with release and reporting grants and a credential (one about to expire).
 - **Releases** (OCI images and static bundles) and **eighteen deployment

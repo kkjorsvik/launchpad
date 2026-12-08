@@ -935,3 +935,150 @@ export function parseServiceSummaryPage(value: unknown): ServiceSummaryPage {
   const page = parsePage(value, "service-summaries", parseServiceOperationalSummary);
   return { window: parseWindow(r.window, "service-summaries.window"), items: page.items, nextAfter: page.nextAfter };
 }
+
+// ---- reporting diagnostics (GET /v1/machine-identities/{id}/reporting-diagnostics) ---------------------------------
+// See platform/api/reporting-diagnostics.md. The first half is PERSISTED CONFIGURATION at `asOf`; `reporting` is
+// HISTORICAL evidence of accepted reports. Neither says the pipeline is healthy or can reach Launchpad.
+
+export interface DiagnosticGrant {
+  capability: string;
+  /** active, revoked or missing. Open string: an unknown value renders as text. */
+  status: string;
+  activeGrantId: string | null;
+  revokedCount: number;
+}
+
+export interface DiagnosticCredential {
+  id: string;
+  /** Credential lifecycle (active, expired, revoked), not identity state. */
+  status: string;
+  createdAt: string;
+  expiresAt: string;
+  revokedAt: string | null;
+  lastAuthenticatedAt: string | null;
+  /** active, revoked or missing, from the grant IDs fixed when the credential was issued. */
+  releaseScope: string;
+  observationScope: string;
+  hasLiveGrants: boolean;
+  authenticationEligible: boolean;
+}
+
+export interface CredentialCounts {
+  total: number;
+  active: number;
+  expired: number;
+  revoked: number;
+  authenticationEligible: number;
+  activeWithReleaseScope: number;
+  activeWithObservationScope: number;
+  /** One credential holding both; two credentials covering one each do not count. */
+  activeWithBothScopes: number;
+}
+
+export interface LatestReportEvidence {
+  observationId: string;
+  firstReceivedAt: string;
+  lastReceivedAt: string;
+  releaseId: string | null;
+  releaseMatch: string;
+  bindingId: string | null;
+  bindingRevision: number | null;
+  bindingMatch: string;
+}
+
+export interface ReportingDiagnostics {
+  asOf: string;
+  serviceId: string;
+  environmentId: string;
+  associated: boolean;
+  destination: { id: string; revision: number; type: string; enabled: boolean } | null;
+  machine: { id: string; status: string; source: { system: string; instance: string } | null; lastAuthenticatedAt: string | null; lastAcceptedReportAt: string | null };
+  releaseGrant: DiagnosticGrant;
+  observationGrant: DiagnosticGrant;
+  credentials: { counts: CredentialCounts; items: DiagnosticCredential[]; nextAfter: string | null };
+  reporting: { everReported: boolean; latest: LatestReportEvidence | null };
+  configurationComplete: boolean;
+  /** Stable codes, in the server's order. Unknown codes are kept and shown generically. */
+  issues: string[];
+}
+
+function parseDiagnosticGrant(value: unknown, path: string): DiagnosticGrant {
+  const g = rec(value, path);
+  return { capability: str(g.capability, `${path}.capability`), status: str(g.status, `${path}.status`), activeGrantId: nullStr(g.active_grant_id, `${path}.active_grant_id`), revokedCount: count(g, "revoked_count", path) };
+}
+
+function parseDiagnosticCredential(value: unknown, path: string): DiagnosticCredential {
+  const c = rec(value, path);
+  return {
+    id: str(c.id, `${path}.id`),
+    status: str(c.status, `${path}.status`),
+    createdAt: str(c.created_at, `${path}.created_at`),
+    expiresAt: str(c.expires_at, `${path}.expires_at`),
+    revokedAt: nullStr(c.revoked_at, `${path}.revoked_at`),
+    lastAuthenticatedAt: nullStr(c.last_authenticated_at, `${path}.last_authenticated_at`),
+    releaseScope: str(c.release_scope, `${path}.release_scope`),
+    observationScope: str(c.observation_scope, `${path}.observation_scope`),
+    hasLiveGrants: bool(c.has_live_grants, `${path}.has_live_grants`),
+    authenticationEligible: bool(c.authentication_eligible, `${path}.authentication_eligible`),
+  };
+}
+
+export function parseReportingDiagnostics(value: unknown): ReportingDiagnostics {
+  const r = rec(value, "reporting-diagnostics");
+  const p = "reporting-diagnostics";
+  const d = r.destination === undefined || r.destination === null ? null : rec(r.destination, `${p}.destination`);
+  const m = rec(r.machine, `${p}.machine`);
+  const source = m.source === undefined || m.source === null ? null : rec(m.source, `${p}.machine.source`);
+  const creds = rec(r.credentials, `${p}.credentials`);
+  const counts = rec(creds.counts, `${p}.credentials.counts`);
+  const reporting = rec(r.reporting, `${p}.reporting`);
+  const latest = reporting.latest === undefined || reporting.latest === null ? null : rec(reporting.latest, `${p}.reporting.latest`);
+  const lp = `${p}.reporting.latest`;
+  return {
+    asOf: str(r.as_of, `${p}.as_of`),
+    serviceId: str(r.service_id, `${p}.service_id`),
+    environmentId: str(r.environment_id, `${p}.environment_id`),
+    associated: bool(r.associated, `${p}.associated`),
+    destination: d ? { id: str(d.id, `${p}.destination.id`), revision: num(d.revision, `${p}.destination.revision`), type: str(d.type, `${p}.destination.type`), enabled: bool(d.enabled, `${p}.destination.enabled`) } : null,
+    machine: {
+      id: str(m.id, `${p}.machine.id`),
+      status: str(m.status, `${p}.machine.status`),
+      source: source ? { system: str(source.system, `${p}.machine.source.system`), instance: str(source.instance, `${p}.machine.source.instance`) } : null,
+      lastAuthenticatedAt: nullStr(m.last_authenticated_at, `${p}.machine.last_authenticated_at`),
+      lastAcceptedReportAt: nullStr(m.last_accepted_report_at, `${p}.machine.last_accepted_report_at`),
+    },
+    releaseGrant: parseDiagnosticGrant(r.release_grant, `${p}.release_grant`),
+    observationGrant: parseDiagnosticGrant(r.observation_grant, `${p}.observation_grant`),
+    credentials: {
+      counts: {
+        total: count(counts, "total", `${p}.credentials.counts`),
+        active: count(counts, "active", `${p}.credentials.counts`),
+        expired: count(counts, "expired", `${p}.credentials.counts`),
+        revoked: count(counts, "revoked", `${p}.credentials.counts`),
+        authenticationEligible: count(counts, "authentication_eligible", `${p}.credentials.counts`),
+        activeWithReleaseScope: count(counts, "active_with_release_scope", `${p}.credentials.counts`),
+        activeWithObservationScope: count(counts, "active_with_observation_scope", `${p}.credentials.counts`),
+        activeWithBothScopes: count(counts, "active_with_both_scopes", `${p}.credentials.counts`),
+      },
+      items: optArr(creds.items, `${p}.credentials.items`).map((item, i) => parseDiagnosticCredential(item, `${p}.credentials.items[${i}]`)),
+      nextAfter: nullStr(creds.next_after, `${p}.credentials.next_after`) || null,
+    },
+    reporting: {
+      everReported: bool(reporting.ever_reported, `${p}.reporting.ever_reported`),
+      latest: latest
+        ? {
+            observationId: str(latest.observation_id, `${lp}.observation_id`),
+            firstReceivedAt: str(latest.first_received_at, `${lp}.first_received_at`),
+            lastReceivedAt: str(latest.last_received_at, `${lp}.last_received_at`),
+            releaseId: nullStr(latest.release_id, `${lp}.release_id`),
+            releaseMatch: str(latest.release_match, `${lp}.release_match`),
+            bindingId: nullStr(latest.binding_id, `${lp}.binding_id`),
+            bindingRevision: latest.binding_revision === undefined || latest.binding_revision === null ? null : num(latest.binding_revision, `${lp}.binding_revision`),
+            bindingMatch: str(latest.binding_match, `${lp}.binding_match`),
+          }
+        : null,
+    },
+    configurationComplete: bool(r.configuration_complete, `${p}.configuration_complete`),
+    issues: optArr(r.issues, `${p}.issues`).map((item, i) => str(item, `${p}.issues[${i}]`)),
+  };
+}

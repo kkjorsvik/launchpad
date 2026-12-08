@@ -11,6 +11,7 @@ import { takeFlash } from "../src/ui/flash";
 import { environments, page, runJson, services } from "./fixtures";
 import { apiError, jsonResponse, resetDom, settle, stubFetch, type Handler, type Recorded } from "./helpers";
 import { bindingJson, bindingPage, credentialJson, grantJson, machineJson } from "./platform-fixtures";
+import { deriveDiagnostics } from "./diagnostics-fixtures";
 
 type Rec = Record<string, any>;
 const issuedValue = ["lpm1", "ISSUED", "VALUE", "0123456789"].join("_");
@@ -50,6 +51,14 @@ function fakeBackend(seed: { bindings?: Rec[]; identities?: Rec[]; grants?: Reco
     w.credentials[id] ??= [];
     routes[`GET /v1/machine-identities/${id}/grants`] = () => failing(`GET grants ${id}`) ?? w.grants[id];
     routes[`GET /v1/machine-identities/${id}/credentials`] = () => failing(`GET credentials ${id}`) ?? w.credentials[id];
+    routes[`GET /v1/machine-identities/${id}/reporting-diagnostics`] = (request) => {
+      const fail = failing("GET diagnostics");
+      if (fail) return fail;
+      const serviceId = request.url.searchParams.get("service_id")!;
+      const environmentId = request.url.searchParams.get("environment_id")!;
+      const binding = w.bindings.find((b) => b.service_id === serviceId && b.environment_id === environmentId) ?? null;
+      return deriveDiagnostics({ identity: w.identities.find((item) => item.id === id)!, grants: w.grants[id]!, credentials: w.credentials[id]!, binding, associated: (w.services[serviceId]?.environment_ids ?? []).includes(environmentId), serviceId, environmentId, runs: w.runs });
+    };
     routes[`PUT /v1/machine-identities/${id}/source`] = (request) => {
       const fail = failing("PUT source");
       if (fail) return fail;
@@ -207,7 +216,9 @@ describe("a service with one environment, starting from nothing", () => {
     expect(writes(calls)).toHaveLength(0);
     // Every record the steps depend on was read first.
     const reads = calls.map((call) => call.url.pathname);
-    for (const path of ["/v1/services/svc_web", "/v1/destination-bindings", "/v1/machine-identities", "/v1/deployment-observations"]) expect(reads).toContain(path);
+    for (const path of ["/v1/services/svc_web", "/v1/destination-bindings", "/v1/machine-identities"]) expect(reads).toContain(path);
+    // The arbitrary newest-reports search is gone: reporting history comes from the diagnostics, and only once an identity is chosen.
+    expect(reads).not.toContain("/v1/deployment-observations");
   });
 
   it("says in the banner what observed mode is, and that nothing is verified", async () => {
@@ -552,7 +563,7 @@ describe("machine identity step", () => {
     expect(stateOf("identity")).toBe("Done");
     expect(stateOf("grants")).toBe("Done");
     expect(stateOf("credential")).toBe("Next");
-    expect((field(step("identity"), "onboarding_identity") as HTMLSelectElement).selectedOptions[0]!.textContent).toContain("already reports here");
+    expect((field(step("identity"), "onboarding_identity") as HTMLSelectElement).selectedOptions[0]!.textContent).toContain("already holds the reporting grant here");
   });
 
   it("marks disabled identities as unusable by not offering them", async () => {
@@ -626,7 +637,7 @@ describe("grants step", () => {
     await open1();
     expect(stateOf("grants")).toBe("Done");
     expect(step("grants").textContent).toContain("Done: report deployments");
-    expect(step("grants").textContent).toContain("Optional: register releases");
+    expect(step("grants").textContent).toContain("Recommended: register releases");
     await submit(step("grants"));
     expect(writes(calls).map(body)).toEqual([{ capability: "release.register", service_id: "svc_web" }]);
   });
@@ -740,7 +751,7 @@ describe("credential step", () => {
     expect(stateOf("credential")).toBe("Done");
     expect(step("credential").querySelector("form")).toBeNull();
     expect(step("credential").textContent).toContain("1 active credential already carries the reporting grant");
-    expect(step("credential").textContent).toContain("rotate or revoke");
+    expect(step("credential").textContent).toContain("issue a new credential");
     expect(writes(calls)).toHaveLength(0);
   });
 
@@ -855,7 +866,7 @@ describe("reporter configuration step", () => {
 });
 
 describe("first reported deployment", () => {
-  const waiting = () => fakeBackend({ bindings: [k8sBinding()], identities: [reporter()], grants: { machine_1: [reportGrant()] }, credentials: { machine_1: [credentialJson({ id: "cred_1", machine_identity_id: "machine_1", grant_ids: ["grant_report"], secret: undefined, verifier: undefined })] } });
+  const waiting = () => fakeBackend({ bindings: [k8sBinding()], identities: [reporter()], grants: { machine_1: [reportGrant(), releaseGrant()] }, credentials: { machine_1: [credentialJson({ id: "cred_1", machine_identity_id: "machine_1", grant_ids: ["grant_report", "grant_release"], secret: undefined, verifier: undefined })] } });
   const addRun = (backend: ReturnType<typeof fakeBackend>, environmentId = "env_dev", reporterId = "machine_1") => {
     const run = runJson();
     run.derived.service_id = "svc_web";
@@ -883,7 +894,7 @@ describe("first reported deployment", () => {
     expect(text()).toContain("Onboarding is complete for this environment");
     expect(step("observation").querySelector('a[href^="#/deployments/obs_"]')).not.toBeNull();
     expect(step("observation").textContent).toContain("That is receipt, not success");
-    expect(step("observation").textContent).toContain("received a report from this identity");
+    expect(step("observation").textContent).toContain("accepted a report from this identity");
     expect(step("observation").textContent).toContain("sent by Web reporter");
   });
 
@@ -965,8 +976,9 @@ describe("first reported deployment", () => {
     await vi.advanceTimersByTimeAsync(10_000);
     await settle(10);
     expect(calls.length).toBeGreaterThan(before);
-    expect(calls.at(-1)!.url.searchParams.get("limit")).toBe("25");
-    expect(calls.at(-1)!.url.searchParams.get("environment_id")).toBe("env_dev");
+    // The check reads the identity's diagnostics for this exact pair, not a window of recent reports.
+    expect(calls.at(-1)!.url.pathname).toBe("/v1/deployment-observations");
+    expect(calls.some((c) => c.url.pathname === "/v1/machine-identities/machine_1/reporting-diagnostics" && c.url.searchParams.get("service_id") === "svc_web" && c.url.searchParams.get("environment_id") === "env_dev")).toBe(true);
     addRun(backend);
     await vi.advanceTimersByTimeAsync(10_000);
     await settle(15);
@@ -998,9 +1010,10 @@ describe("first reported deployment", () => {
 
   it("says that nothing is known when the reports cannot be read, instead of claiming there are none", async () => {
     const backend = waiting();
-    backend.w.fail.add("GET runs");
+    backend.w.fail.add("GET diagnostics");
     await openWaiting(backend);
     expect(step("observation").textContent).toContain("could not be read just now");
+    expect(stateOf("observation")).toBe("Not yet");
   });
 });
 
@@ -1122,5 +1135,147 @@ describe("reporter configuration guidance in the page", () => {
     const panel = await show(ecsBinding);
     expect(panel.textContent).toContain("Reports are claims by your pipeline");
     expect(panel.textContent).toContain("does not run, approve or verify the deployment");
+  });
+});
+
+// ---- reporting diagnostics inside the workflow -----------------------------------------------------------------------
+
+describe("configuration check from the reporting diagnostics", () => {
+  const cred = (id: string, grantIds: string[], extra: Rec = {}) => credentialJson({ id, machine_identity_id: "machine_1", grant_ids: grantIds, secret: undefined, verifier: undefined, ...extra });
+  const reported = (backend: ReturnType<typeof fakeBackend>, reporterId = "machine_1", environmentId = "env_dev") => {
+    const run = runJson();
+    run.derived.service_id = "svc_web";
+    run.derived.environment_id = environmentId;
+    run.identity.reporter_id = reporterId;
+    backend.w.runs.push(run);
+  };
+  const seeded = (seed: Parameters<typeof fakeBackend>[0], hasReported = false, identityOverrides: Rec = {}) => {
+    const backend = fakeBackend({ bindings: [k8sBinding()], identities: [reporter(identityOverrides)], ...seed });
+    if (hasReported) reported(backend);
+    return backend;
+  };
+  const openWith = async (backend: ReturnType<typeof fakeBackend>, hash = "#/onboarding/svc_web?environment_id=env_dev&machine_id=machine_1") => {
+    const calls = stubFetch(backend.routes);
+    open(hash);
+    await settle(20);
+    return calls;
+  };
+  const check = () => root.querySelector('section[aria-labelledby="onboarding-config-check"]');
+  const issueCodes = () => [...(check()?.querySelectorAll(".diag-issue-title") ?? [])].map((el) => (el.textContent ?? "").replace(/^(Fix|Note) /, ""));
+  const both = { machine_1: [reportGrant(), releaseGrant()] };
+
+  it("calls onboarding complete only when a report arrived and the stored configuration is complete", async () => {
+    const calls = await openWith(seeded({ grants: both, credentials: { machine_1: [cred("cred_1", ["grant_report", "grant_release"])] } }, true));
+    expect(text()).toContain("Onboarding is complete for this environment");
+    expect(text()).toContain("says nothing about whether the deployment succeeded or the pipeline is healthy");
+    expect(check()!.textContent).toContain("stored configuration is complete");
+    expect(root.querySelector(".status-warning")).toBeNull();
+    expect(writes(calls)).toHaveLength(0);
+  });
+
+  it("does not call a half-configured setup complete: a report without a release grant is progress, not completion", async () => {
+    const backend = seeded({ grants: { machine_1: [reportGrant()] }, credentials: { machine_1: [cred("cred_1", ["grant_report"])] } }, true);
+    const calls = await openWith(backend);
+    expect(["service", "environment", "destination", "identity", "grants", "credential", "reporting", "observation"].map(stateOf)).toEqual(Array(8).fill("Done"));
+    expect(text()).not.toContain("Onboarding is complete");
+    expect(root.querySelector(".status-warning")!.textContent).toContain("A report has arrived, but the configuration is not complete");
+    expect(root.querySelector(".status-warning")!.textContent).toContain("will show as unmatched");
+    expect(issueCodes().join(" ")).toContain("No release-registration grant");
+    expect(writes(calls)).toHaveLength(0);
+  });
+
+  it("explains that a grant added after the credential was issued is not on that credential, and creates nothing", async () => {
+    const backend = seeded({ grants: both, credentials: { machine_1: [cred("cred_old", ["grant_report"])] } });
+    const calls = await openWith(backend);
+    expect(step("credential").textContent).toContain("A release grant exists, but no active credential carries it");
+    expect(step("credential").textContent).toContain("Adding a grant later does not extend a credential that already exists");
+    expect(step("credential").querySelector('a[href="#/machines/machine_1"]')).not.toBeNull();
+    expect(issueCodes()).toContain("A release grant exists, but no active credential carries it");
+    expect(writes(calls)).toHaveLength(0);
+  });
+
+  it("tells a revoked grant apart from a missing one, and says adding it again does not restore old credentials", async () => {
+    const backend = seeded({ grants: { machine_1: [reportGrant({ id: "grant_old", revoked_at: "2026-12-01T00:00:00Z" })] } });
+    const calls = await openWith(backend);
+    expect(stateOf("grants")).toBe("Next");
+    expect(step("grants").textContent).toContain("The reporting grant for this environment was revoked (1 earlier)");
+    expect(step("grants").textContent).toContain("issue a new credential afterwards");
+    expect(issueCodes()).toContain("The observation-reporting grant was revoked");
+    expect(writes(calls)).toHaveLength(0);
+  });
+
+  it("explains expired and revoked credentials where a new one is needed", async () => {
+    const backend = seeded({ grants: both, credentials: { machine_1: [cred("cred_exp", ["grant_report", "grant_release"], { expires_at: "2026-11-01T00:00:00Z" }), cred("cred_rev", ["grant_report", "grant_release"], { revoked_at: "2026-12-01T00:00:00Z" })] } });
+    await openWith(backend);
+    expect(stateOf("credential")).toBe("Next");
+    expect(step("credential").textContent).toContain("1 expired, 1 revoked, 0 active");
+    expect(step("credential").textContent).toContain("a new one is needed");
+    expect(issueCodes()).toContain("Every credential has expired or been revoked");
+    // Issuing is still the existing, deliberate form; nothing was issued by looking.
+    expect(step("credential").querySelector("form")).not.toBeNull();
+  });
+
+  it("separates 'different credentials cover each scope' from missing scope, as a note", async () => {
+    const backend = seeded({ grants: both, credentials: { machine_1: [cred("cred_a", ["grant_report"]), cred("cred_b", ["grant_release"])] } });
+    await openWith(backend);
+    expect(check()!.querySelector(".diag-issue-note")).not.toBeNull();
+    expect(issueCodes()).toContain("Releases and reports are covered by different credentials");
+    expect(check()!.querySelector(".diag-issue-fix")).toBeNull();
+  });
+
+  it("shows a disabled identity and a disabled destination as things to fix, with links to the existing pages", async () => {
+    const backend = seeded({ bindings: [k8sBinding({ enabled: false })], grants: both, credentials: { machine_1: [cred("cred_1", ["grant_report", "grant_release"])] } }, false, { status: "disabled" });
+    await openWith(backend);
+    expect(issueCodes()).toEqual(expect.arrayContaining(["The registered destination is disabled", "The machine identity is disabled"]));
+    expect(check()!.querySelector('a[href="#/destinations/binding_k8s/edit"]')).not.toBeNull();
+    expect(check()!.querySelector('a[href="#/machines/new"]')).not.toBeNull();
+  });
+
+  it("keeps a report from another identity apart from this identity's history", async () => {
+    const backend = seeded({ grants: both, credentials: { machine_1: [cred("cred_1", ["grant_report", "grant_release"])] } });
+    reported(backend, "machine_other");
+    await openWith(backend);
+    expect(stateOf("observation")).toBe("Not yet");
+    expect(step("observation").textContent).toContain("already exists, but not from this identity");
+    expect(step("observation").querySelector('a[href="#/deployments/obs_example"]')).not.toBeNull();
+    expect(check()!.textContent).toContain("Never reported for this service and environment");
+    expect(text()).not.toContain("Onboarding is complete");
+  });
+
+  it("reads the diagnostics once per identity and environment, reads them again after a change, and never writes", async () => {
+    const backend = seeded({ grants: { machine_1: [reportGrant()] }, credentials: { machine_1: [cred("cred_1", ["grant_report"])] } });
+    const calls = await openWith(backend);
+    const diagnosticReads = () => calls.filter((c) => c.url.pathname.endsWith("reporting-diagnostics")).length;
+    expect(diagnosticReads()).toBe(1);
+    [...root.querySelectorAll("button")].find((b) => b.textContent === "Reload progress")!.click();
+    await settle(20);
+    expect(diagnosticReads()).toBe(2);
+    expect(writes(calls)).toHaveLength(0);
+  });
+
+  it("does not show the configuration check before an identity and environment are chosen, and does not read anything for it", async () => {
+    const backend = fakeBackend({ bindings: [k8sBinding()], identities: [reporter(), reporter({ id: "machine_2", name: "Other" })] });
+    const calls = await openWith(backend, "#/onboarding/svc_web?environment_id=env_dev");
+    expect(check()).toBeNull();
+    expect(calls.some((c) => c.url.pathname.endsWith("reporting-diagnostics"))).toBe(false);
+  });
+
+  it("says the check could not be read, and that 'nothing yet' is not certain, when diagnostics fail", async () => {
+    const backend = seeded({ grants: both, credentials: { machine_1: [cred("cred_1", ["grant_report", "grant_release"])] } });
+    backend.w.fail.add("GET diagnostics");
+    await openWith(backend);
+    expect(check()!.textContent).toContain("Configuration check");
+    expect(check()!.textContent).toContain("Launchpad could not complete the request");
+    expect(stateOf("observation")).toBe("Not yet");
+    expect(text()).not.toContain("Onboarding is complete");
+  });
+
+  it("includes the troubleshooting guide for the registered CI system in the reporter step", async () => {
+    const backend = seeded({ grants: both, credentials: { machine_1: [cred("cred_1", ["grant_report", "grant_release"])] } }, false, { source: { system: "woodpecker", instance: "ci.example.test" } });
+    await openWith(backend);
+    const guide = step("reporting").querySelector(".integration-guide")!;
+    expect(guide.textContent).toContain("Woodpecker: common problems");
+    expect(guide.textContent).toContain("does not test any grant");
+    expect(step("reporting").textContent).toContain("It does not test any grant");
   });
 });
