@@ -1,6 +1,6 @@
 # Source-control independence
 
-**Implemented:** explicit GitHub connection routing and immutable source snapshots. The model still assumes Git revisions; no Forgejo/Gitea verifier, webhook ingestion or non-Git adapter exists. See [runtime routing](../../platform/providers/RUNTIME_ROUTING.md).
+**Implemented:** explicit GitHub connection routing and immutable source snapshots. Explicit Forgejo and Gitea connections provide read-only repository, commit and directory verification; see [self-hosted SCM configuration](../../platform/providers/SELF_HOSTED_SCM.md). The model still assumes Git revisions; no webhook ingestion or non-Git adapter exists. See [runtime routing](../../platform/providers/RUNTIME_ROUTING.md).
 
 Original proposal: Tags: **[Verified]**, **[Proposed]**,
 **[Open]** as in [overview](overview.md). Provider vocabulary is in
