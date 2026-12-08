@@ -60,7 +60,12 @@ executes the native reporter's `version` and `--help`; only use this on
 trusted artifacts you built. It is not a substitute for native execution
 testing on all five OS/architecture pairs.
 
-### Tag-triggered workflow (operator procedure, not executed by this increment)
+### Tag-triggered workflow (operator procedure, not executed during acceptance)
+
+For v0.1.0 the [exact publication procedure](../../docs/v0.1.0-publication.md)
+separates read-only preflight, approved tag creation, draft verification and
+separate publication approval. Use the [final release notes](../../docs/v0.1.0-release-notes.md)
+from the approved commit.
 
 [Platform Distribution CI](../../.github/workflows/platform-distribution.yml)
 runs read-only packaging for relevant PRs and main pushes, verifies checksums,
