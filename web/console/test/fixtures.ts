@@ -118,3 +118,76 @@ function deepMerge(base: Record<string, any>, extra: Record<string, any>): Recor
   }
   return out;
 }
+
+// ---- operational summaries (GET /v1/dashboard/summary, /v1/service-summaries) -------------------------------------
+
+export function outcomesJson(overrides: Record<string, unknown> = {}): Record<string, number> {
+  return { total: 0, succeeded: 0, failed: 0, rolled_back: 0, disputed: 0, in_progress: 0, cancelled: 0, no_change: 0, refused: 0, stale: 0, ...(overrides as Record<string, number>) };
+}
+
+export function correlationJson(overrides: Record<string, unknown> = {}): Record<string, number> {
+  return { matched: 0, not_matched: 0, artifacts_only: 0, reference_only: 0, ambiguous: 0, unmatched: 0, ...(overrides as Record<string, number>) };
+}
+
+export function activityJson(overrides: Record<string, unknown> = {}): Record<string, any> {
+  return {
+    id: "obs_example", service_id: "svc_catalog", environment_id: "env_dev",
+    first_received_at: "2026-12-08T09:00:00Z", last_received_at: "2026-12-08T09:02:00Z", state: "succeeded", stale: false,
+    source_system: "woodpecker", destination_type: "kubernetes", release_id: "rel_example", release_match: "matched",
+    binding_id: "bind_dev", binding_revision: 1, binding_match: "matched",
+    ...overrides,
+  };
+}
+
+export function dashboardJson(overrides: Record<string, unknown> = {}): Record<string, any> {
+  return {
+    window: { range: "7d", since: "2026-12-01T10:00:00Z", as_of: "2026-12-08T10:00:00Z" },
+    visible_services: 2, associated_environments: 2, registered_destinations: 1, never_reported_services: 1,
+    observations: outcomesJson({ total: 6, succeeded: 3, failed: 1, rolled_back: 1, in_progress: 1, stale: 1 }),
+    release_correlation: correlationJson({ matched: 4, not_matched: 2, artifacts_only: 1, unmatched: 1 }),
+    recent_activity: [activityJson(), activityJson({ id: "obs_failed", state: "failed", release_match: "unmatched", release_id: null, first_received_at: "2026-12-08T08:00:00Z" })],
+    by_day: [{ day: "2026-12-01", count: 0 }, { day: "2026-12-07", count: 2 }, { day: "2026-12-08", count: 4 }],
+    by_source_system: [{ key: "woodpecker", count: 5 }, { key: "github-actions", count: 1 }],
+    other_source_system_count: 0,
+    by_destination_type: [{ key: "kubernetes", count: 6 }],
+    ...overrides,
+  };
+}
+
+export function envSummaryJson(overrides: Record<string, unknown> = {}): Record<string, any> {
+  return {
+    id: "env_dev", name: "Development", slug: "dev",
+    destination: { id: "bind_dev", revision: 2, type: "kubernetes", enabled: true },
+    latest_reported_deployment: activityJson(),
+    ...overrides,
+  };
+}
+
+export function serviceSummaryJson(overrides: Record<string, unknown> = {}): Record<string, any> {
+  return {
+    service: { id: "svc_catalog", name: "Catalog API", slug: "catalog", owning_team_id: "team_a", project_id: "proj_a", revision: 1 },
+    environments: [envSummaryJson(), envSummaryJson({ id: "env_prod", name: "Production", slug: "prod", destination: null, latest_reported_deployment: null })],
+    latest_registered_release: { id: "rel_new", created_at: "2026-12-08T09:30:00Z", source_commit: "0123456789abcdef0123456789abcdef01234567" },
+    observations: outcomesJson({ total: 1, succeeded: 1 }),
+    release_correlation: correlationJson({ matched: 1 }),
+    last_received_at: "2026-12-08T09:02:00Z",
+    never_reported: false,
+    ...overrides,
+  };
+}
+
+/** Two services as the summary API returns them: one with reports, one that never reported. */
+export function serviceSummaries(): Record<string, any>[] {
+  return [
+    serviceSummaryJson(),
+    serviceSummaryJson({
+      service: { id: "svc_web", name: "Web frontend", slug: "web", owning_team_id: "team_a", project_id: null, revision: 1 },
+      environments: [envSummaryJson({ latest_reported_deployment: null, destination: null })],
+      latest_registered_release: null, observations: outcomesJson(), release_correlation: correlationJson(), last_received_at: null, never_reported: true,
+    }),
+  ];
+}
+
+export function summaryPage(items: unknown[], next: string | null = null, range = "7d"): Record<string, any> {
+  return { window: { range, since: "2026-12-01T10:00:00Z", as_of: "2026-12-08T10:00:00Z" }, items, next_after: next };
+}

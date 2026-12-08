@@ -21,7 +21,7 @@ let activeConsolePage = "overview";
 // [title, subtitle, navigation group]. Pages without a navigation entry of their own are not listed.
 // "catalog" and "delivery" were pages of the v0.1 console; src/app.ts redirects them (see pageAliases).
 const consolePages = {
-  overview: ["Overview", "Your organization, recent reports and the places to start.", "Workspace"],
+  overview: ["Overview", "What your pipelines have reported for the services you can view, and what needs attention. Counts are reports, not uptime.", "Workspace"],
   services: ["Services", "The services registered in Launchpad, who owns them, and the releases registered for them. Registering a release records what was built; it does not deploy it.", "Workspace"],
   deployments: ["Deployments", "What your CI/CD systems have reported deploying. Launchpad records and correlates these reports; it did not run the deployments.", "Workspace"],
   onboarding: ["Onboarding", "Bring an existing service into observed mode: Launchpad records what your pipeline reports. It never runs, approves or verifies a deployment.", "Workspace"],

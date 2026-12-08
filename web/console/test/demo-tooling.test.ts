@@ -160,6 +160,7 @@ describe("screenshot specs", () => {
   const shotIds = {
     services: ids.services,
     environments: ids.environments,
+    teams: Object.fromEntries(plan.teams.map((t) => [t.slug, `team_${t.slug}`])),
     machines: Object.fromEntries(plan.onboardedServices().map((s) => [s.slug, `machine_${s.slug}`])),
     rolledBackObservation: "obs_rolled",
     failedObservation: "obs_failed",
@@ -169,14 +170,15 @@ describe("screenshot specs", () => {
   it("produces the README gallery with stable names at one viewport", () => {
     const specs = buildShotSpecs(shotIds);
     expect(specs.map((s) => s.name)).toEqual([
-      "console-overview", "console-services", "console-service-detail", "console-deployments", "console-deployment-detail",
-      "console-deployment-timeline", "console-destinations", "console-onboarding-complete", "console-deployment-detail-dark",
-      "console-deployment-disputed", "console-sidebar-collapsed", "console-mobile-navigation", "console-mobile-deployments",
+      "console-overview", "console-overview-dark", "console-services", "console-services-filtered", "console-service-detail", "console-deployments",
+      "console-deployment-detail", "console-deployment-timeline", "console-destinations", "console-onboarding-complete", "console-deployment-detail-dark",
+      "console-deployment-disputed", "console-sidebar-collapsed", "console-mobile-navigation", "console-mobile-overview", "console-mobile-deployments",
     ]);
     // One desktop viewport for the gallery, and one phone viewport for the phone images.
     expect(new Set(specs.filter((s) => !s.mobile).map((s) => `${s.w}x${s.h}`))).toEqual(new Set(["1280x800"]));
     expect(new Set(specs.filter((s) => s.mobile).map((s) => `${s.w}x${s.h}`))).toEqual(new Set(["390x844"]));
-    expect(specs.filter((s) => s.scheme === "dark")).toHaveLength(1);
+    expect(specs.filter((s) => s.scheme === "dark").map((s) => s.name)).toEqual(["console-overview-dark", "console-deployment-detail-dark"]);
+    expect(specs.find((s) => s.name === "console-services-filtered")!.hash).toContain("team=team_storefront");
     expect(specs.find((s) => s.name === "console-deployment-timeline")!.js).toContain("Event timeline");
   });
 

@@ -114,8 +114,8 @@ without adding a history entry. Everything else keeps its address.
 
 Nothing was removed from the server or from authorization. The older Catalog service list and register form are still in
 the HTML only because `src/legacy/console.js` binds to them; no page shows them, and they go when that code is replaced.
-The Catalog table's column sorting and team, project and environment filters are not carried over: the Services page has
-search only. That is a known gap, not an operation.
+The Catalog table's team, project and environment filters and its sorting are back on the Services page (see
+[Operational overview and service pages](#operational-overview-and-service-pages-v02)).
 
 **Experimental delivery configuration** keeps the experimental, validation-only request flow apart from normal deployment
 observation. Its page says that Launchpad does not deploy, that nothing on it is part of observed mode, and that cloud
@@ -156,10 +156,83 @@ outcome: Succeeded", and no row or panel presents a reported success as verified
 `src/ui/dashboard.ts` provides `metricCard` and `metricGrid`, `statusSummary` (a proportional bar whose legend, with counts
 and shares, is the accessible content), `chartFrame` (a figure whose text alternative is required), `activityList`,
 `dashPanel` and `loadPanel` (loading, empty and error-with-retry states, and cancellation). They fetch nothing and take
-no invented values. The Overview uses them for **Recent deployments** and **Latest reports by outcome**, read from the existing
-deployment-observation list, and says how much it covers: the 25 most recent reports, "not all deployments", and that
-they are claims. When the operational dashboard and service summary APIs land, pages can pass their data to the same
-components. Test fixtures are labelled as demonstration data and live only under `test/`.
+no invented values. `src/ui/operational.ts` adds what the operational summaries need: `outcomeSegments` and
+`correlationSegments`, `share` (a dash, never 0% or 100%, for a zero denominator, and rounded down), `rangeTabs`,
+`dailyChart` (an SVG bar chart whose numbers are also a table), `barList` and `summaryProblem`. Bars are sized with SVG
+attributes, not inline styles, because the content security policy forbids inline styles. Test fixtures are labelled as
+demonstration data and live only under `test/`.
+
+## Operational overview and service pages (v0.2)
+
+The Overview and the Services pages now read the server's own summaries instead of computing anything in the browser.
+The API is [`platform/api/operational-summaries.md`](../platform/api/operational-summaries.md).
+
+**Overview** (`#/overview`, `src/pages/overview/index.ts`) calls `GET /v1/dashboard/summary?range=24h|7d|30d` once. The
+range is in the address (`#/overview?range=30d`; 7d is the default and is left out). It shows:
+
+- the **catalog** numbers, which are not windowed: visible services, associated environments, registered destinations
+  (disabled ones included) and services that have never reported;
+- the **window** numbers: reports received, reported succeeded, reported failed and in progress;
+- **Needs attention**, with counts and links for failed, disputed, rolled back, refused, stale and unmatched reports and for
+  services that never reported, and a clear "nothing needs attention" state;
+- the ten **most recent reports**, **reported outcomes** (all eight, summing to the total), **release correlation**
+  (matched and the four ways of not matching), **activity by day** (UTC days, explicit zero days, with a table), and
+  **reporting systems** and **destination types**.
+
+Counting follows the backend: one count per immutable observation run, by when Launchpad first received it, at the run's
+current outcome. **Stale is a subset of in-progress**, so it is shown as a note on In progress and never added again.
+Every number is labelled as reports; the page never says uptime, availability or health, and a share of "reported
+succeeded" says it is a claim. Links from the Overview to Deployments carry `since=<window start>` so the list starts at the
+same instant as the count. Because reports can arrive after the page loaded, a list may hold a few more than the count.
+
+**Members** now get the Overview. `GET /v1/dashboard/summary` is authorization-aware (an administrator sees every
+authorized service, a member their teams' services), so the page asks the same question of everyone and requests no
+administrator-only endpoint. The old organization counts and the administration shortcuts, which come from administrator
+endpoints, are hidden for members. States handled: no visible services (an empty state that differs for administrators and
+members), a window with no reports (zeros and "No reports in this window", not fake outcomes), 403 (the account has no
+active membership: no retry), 503 `operational_summary_unavailable` (the installation's storage does not implement summaries:
+the rest of the console still works), and any other failure with a retry.
+
+**Services** (`#/services`, `src/pages/services/list.ts`) reads `GET /v1/service-summaries?limit=100` and shows, per
+service: owner (team and project), environments with their current destination type, the latest registered release, the
+latest reported deployment (outcome, environment, time) or a **Never reported** marker, and the counts for the range.
+
+*Filtering and sorting are exact over the whole catalog.* The server has no team, project, environment or reporting
+filter and only one order (service ID). So the page **follows the cursor to the end first** and only then filters and
+sorts in the browser; a filtered list is therefore the same as a server-side filter would give. If the read is cut short
+(50 pages, 5,000 services) the page says on the list that only the first N services were loaded and that filters apply to
+those, instead of showing a partial list as a result. Filters (team, project including "No project", environment,
+reporting: has reported or never reported), search, sort (name, owner, last received report, failed reports) and the
+range are all in the address. A missing value (never reported) sorts last in both directions. The cost is that opening
+Services reads the whole catalog; for the sizes the backend documents (a 100-service page in tens of milliseconds) that is
+acceptable, and a server-side filter would remove it (see the API gaps below).
+
+**Service detail** (`#/services/{id}`) adds, above the existing Details, Manage, Releases, Deployments and Destinations
+sections:
+
+- **At a glance**: who owns it, where it is expected to deploy, the latest registered release, the latest reported
+  deployment and its outcome, whether it ever reported, and the counts for the last 7 days;
+- **Environments**: one card per associated environment with the *expected destination* (registered configuration:
+  type, revision, enabled) and the *latest reported deployment* (outcome, reporter, how it compared with registered
+  releases, and which destination revision it was reported against) kept apart, plus links to the environment's reports, the
+  latest report, the reported release and, for administrators, the destination settings or registering one.
+
+Both read one `GET /v1/service-summaries?service_id=` request, so the page does not page the catalog. If it fails, only those
+two blocks show an error with a retry. Nothing is labelled "currently running": registered means Launchpad was told it
+exists, reported means a CI/CD system said it deployed, and neither is checked against the running system. Service
+management, repository configuration and onboarding actions are unchanged.
+
+### API gaps found
+
+- **No server-side service filters.** `GET /v1/service-summaries` cannot filter by team, project, environment or
+  reporting status, and cannot sort. The console reads every page and filters locally (above). A filter and sort on the
+  server would let the console page instead of reading everything.
+- **No list filter for correlation.** `GET /v1/deployment-observations` cannot filter on release match, so the
+  Overview's "Unmatched" count links to the window's reports without that filter. A `release_match` filter would make the link exact.
+- **No destination-type filter** on the observation list, so the "Destination types" breakdown is not linked.
+- **No per-day or per-environment trend** in the service summary: the daily chart is organization-wide only.
+- **Window `since` is a lower bound only.** The list has no upper bound, so a report received after the page loaded can
+  appear in a list that a count did not include.
 
 ## Route inventory and API mapping
 
@@ -174,8 +247,9 @@ components. Test fixtures are labelled as demonstration data and live only under
 | Console context | `GET /v1/me`, `GET /v1/environment-metadata` | member, admin | **done** (increment 3); replaces the `/v1/users` probe and the administrator-only environment list |
 | Overview, people, teams, invitations | `/v1/users`, `/v1/invitations`, `/v1/teams`, `/v1/projects` | admin | existing, unchanged |
 | Service registration, projects, releases, bindings, environments | `/v1/services`, `/v1/projects`, `/v1/environments`, `/v1/destination-bindings`, `/v1/services/{id}/releases` | admin | existing legacy forms, unchanged |
-| Service catalog list | `GET /v1/services` (the server already filters to what the caller may view), `GET /v1/catalog-metadata` for team and project names | member, admin | **done** |
-| Service detail | `GET /v1/services/{id}` | member, admin | **done**; 404 for a missing and a hidden service alike |
+| Overview | `GET /v1/dashboard/summary?range=` | member, admin (the server scopes the numbers) | **done** (v0.2 increment 2) |
+| Service catalog list | `GET /v1/service-summaries?range=&limit=100&after=` (every page is read before filtering), `GET /v1/catalog-metadata` for team and project names | member, admin | **done** (v0.2 increment 2) |
+| Service detail | `GET /v1/services/{id}`, `GET /v1/service-summaries?service_id=` | member, admin | **done**; 404 for a missing and a hidden service alike |
 | Rename a service | `PUT /v1/services/{id}` with `expected_revision` and `name` | offered to administrators, and to members with a note (the console cannot tell a team developer from a viewer); the server decides | **done** (increment 6) |
 | Associate an environment | `POST /v1/services/{id}/environments` with `expected_revision` and `environment_id` | administrators only | **done**, on the service page and in onboarding step 2. There is no removal control |
 | Service destinations | `GET /v1/services/{id}/destination-bindings` (reduced: type, state, revision, workload labels) | member, admin | **done** (increment 5); the same labels for both roles |

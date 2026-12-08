@@ -4,7 +4,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import html from "../index.html?raw";
 import { detectSession } from "../src/api/data";
-import { environments, page, releaseJson, runJson, services } from "./fixtures";
+import { dashboardJson, environments, page, releaseJson, runJson, serviceSummaries, services, summaryPage } from "./fixtures";
 import { apiError, resetDom, settle, stubFetch, type Handler, type Recorded } from "./helpers";
 
 let stop: () => void = () => undefined;
@@ -36,6 +36,8 @@ const member: Record<string, Handler> = {
   "GET /v1/me": () => meJson("member"),
   "GET /v1/environment-metadata": () => [{ id: "env_dev", slug: "dev", name: "Development" }],
   "GET /v1/services": () => services,
+  "GET /v1/dashboard/summary": () => dashboardJson(),
+  "GET /v1/service-summaries": () => summaryPage(serviceSummaries()),
   "GET /v1/catalog-metadata": () => ({ teams: [{ id: "team_a", slug: "platform", name: "Platform" }], projects: [] }),
   "GET /v1/deployment-observations": () => page([runJson()]),
   "GET /v1/deployment-observations/obs_example": () => runJson(),
@@ -125,7 +127,7 @@ describe("console shell", () => {
     expect(visible("account-actions")).toBe(true);
   });
 
-  it("moves a newly linked member straight to Deployments after accepting an invitation, not to the old dead end", async () => {
+  it("moves a newly linked member straight to the Overview after accepting an invitation, not to the old dead end", async () => {
     // Found in a real browser: the legacy accept handler used to call the
     // administrator loader, which 403s for members and showed "for administrators".
     let linked = false;
@@ -144,10 +146,10 @@ describe("console shell", () => {
     expect(visible("access-view")).toBe(false);
     expect(visible("member-view")).toBe(false);
     expect(visible("admin-view")).toBe(true);
-    expect(navLabels()).toEqual(["Services", "Deployments"]);
-    expect(activePage()).toBe("deployments");
+    expect(navLabels()).toEqual(["Overview", "Services", "Deployments"]);
+    expect(activePage()).toBe("overview");
     expect(document.getElementById("role-badge")!.textContent).toBe("Member");
-    expect(document.querySelectorAll("#deployments-root tbody tr")).toHaveLength(1);
+    expect(document.querySelector("#overview-recent-root .metric-card")).not.toBeNull();
     const notice = document.getElementById("notice")!;
     expect(notice.textContent).toContain("Invitation accepted");
     expect(notice.className).toContain("notice-success");
@@ -212,16 +214,26 @@ describe("console shell", () => {
   });
 
   describe("member", () => {
-    it("gets a working Deployments view, not the old dead end", async () => {
+    it("lands on the operational Overview, built from the authorization-aware summary and no administrator endpoint", async () => {
       const calls = await boot(member);
       expect(visible("admin-view")).toBe(true);
       expect(visible("member-view")).toBe(false);
-      expect(navLabels()).toEqual(["Services", "Deployments"]);
+      expect(navLabels()).toEqual(["Overview", "Services", "Deployments"]);
+      expect(activePage()).toBe("overview");
+      expect(document.getElementById("workspace-title")!.textContent).toBe("Overview");
+      expect(document.getElementById("role-badge")!.textContent).toBe("Member");
+      expect(document.querySelector("#overview-recent-root .metric-card")).not.toBeNull();
+      expect(paths(calls)).toContain("GET /v1/dashboard/summary");
+      // The organization counts and administration shortcuts of the old overview are administrator-only, and not shown.
+      for (const el of document.querySelectorAll<HTMLElement>("[data-admin-only]")) expect(el.hidden).toBe(true);
+    });
+
+    it("gets a working Deployments view from the address", async () => {
+      window.location.hash = "#/deployments";
+      const calls = await boot(member);
       expect(activePage()).toBe("deployments");
       expect(document.getElementById("workspace-title")!.textContent).toBe("Deployments");
-      expect(document.getElementById("role-badge")!.textContent).toBe("Member");
       expect(document.querySelectorAll("#deployments-root tbody tr")).toHaveLength(1);
-      expect(window.location.hash).toBe("");
       expect(paths(calls)).toContain("GET /v1/deployment-observations");
     });
 
@@ -244,7 +256,7 @@ describe("console shell", () => {
       for (const page of ["destinations", "providers", "machines", "onboarding"]) {
         window.location.hash = `#/${page}`;
         const calls = await boot(member);
-        expect(activePage()).toBe("deployments");
+        expect(activePage()).toBe("overview");
         expect(paths(calls).filter((p) => /destination-bindings|provider-connections|machine-identities|onboarding/.test(p))).toEqual([]);
         stop();
       }
@@ -253,8 +265,7 @@ describe("console shell", () => {
     it("cannot reach administrator pages by editing the address", async () => {
       window.location.hash = "#/organization";
       await boot(member);
-      expect(activePage()).toBe("deployments");
-      expect(document.querySelectorAll("#deployments-root tbody tr")).toHaveLength(1);
+      expect(activePage()).toBe("overview");
     });
 
     it("opens a deployment from a shared link", async () => {
@@ -265,6 +276,7 @@ describe("console shell", () => {
     });
 
     it("moves between list and detail with the address bar", async () => {
+      window.location.hash = "#/deployments";
       await boot(member);
       const link = document.querySelector<HTMLAnchorElement>("#deployments-root tbody a")!;
       expect(link.getAttribute("href")).toBe("#/deployments/obs_example");
@@ -332,16 +344,16 @@ describe("console shell", () => {
     it("still keeps members off the administrator pages", async () => {
       window.location.hash = "#/organization";
       await boot(catalog(member));
-      expect(activePage()).toBe("deployments");
+      expect(activePage()).toBe("overview");
       stop();
       window.location.hash = "#/experimental";
       await boot(catalog(member));
-      expect(activePage()).toBe("deployments");
+      expect(activePage()).toBe("overview");
     });
 
     it("shows a member only the workspace group, with its heading", async () => {
       await boot(catalog(member));
-      expect(navLabels()).toEqual(["Services", "Deployments"]);
+      expect(navLabels()).toEqual(["Overview", "Services", "Deployments"]);
       const visibleGroups = [...document.querySelectorAll<HTMLElement>(".nav-group")].filter((g) => !g.hidden).map((g) => g.querySelector(".nav-group-label")!.textContent);
       expect(visibleGroups).toEqual(["Workspace"]);
     });
@@ -474,6 +486,7 @@ describe("shell navigation and orientation", () => {
   });
 
   it("does not take focus when only a filter in the address changed", async () => {
+    window.location.hash = "#/deployments";
     await boot(member);
     const input = document.createElement("input");
     document.body.append(input);

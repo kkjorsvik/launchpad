@@ -16,6 +16,12 @@ export function formatUtc(value: string | null | undefined): string {
   return date ? date.toISOString() : "—";
 }
 
+/** "2026-12-08 06:13 UTC": an instant to the minute, for a window that is not worth a millisecond. */
+export function formatUtcMinute(value: string | null | undefined): string {
+  const date = parseTime(value);
+  return date ? `${date.toISOString().slice(0, 16).replace("T", " ")} UTC` : "—";
+}
+
 export function relativeTime(value: string | null | undefined, now: Date = new Date()): string {
   const date = parseTime(value);
   if (!date) return "—";

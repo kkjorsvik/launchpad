@@ -1,5 +1,7 @@
 import { get } from "./client";
 import {
+  parseDashboardSummary,
+  parseServiceSummaryPage,
   parseDestinationBinding,
   parseServiceDestination,
   parseServiceDestinations,
@@ -21,6 +23,10 @@ import {
   parseServices,
   parseTeams,
   type CurrentUser,
+  type DashboardSummary,
+  type ServiceSummaryPage,
+  type SummaryRange,
+  type ServiceOperationalSummary,
   type DestinationBinding,
   type EnvironmentLabel,
   type MachineCredential,
@@ -255,4 +261,44 @@ export async function bestEffort<T>(load: () => Promise<T>): Promise<T | null> {
     if (error instanceof DOMException && error.name === "AbortError") throw error;
     return null;
   }
+}
+
+// ---- operational summaries ----------------------------------------------------------
+
+/** GET /v1/dashboard/summary: authoritative counts for the caller's visible services over a rolling window. */
+export async function getDashboardSummary(range: SummaryRange, signal?: AbortSignal): Promise<DashboardSummary> {
+  return parseDashboardSummary(await get("/v1/dashboard/summary", { range }, signal));
+}
+
+export const serviceSummaryPageSize = 100;
+
+/** One page of service summaries in service-ID order. `after` is the previous page's opaque `next_after`. */
+export async function listServiceSummaryPage(range: SummaryRange, after?: string | null, signal?: AbortSignal, limit = serviceSummaryPageSize): Promise<ServiceSummaryPage> {
+  const query: Record<string, string | number | undefined> = { range, limit, after: after ?? undefined };
+  return parseServiceSummaryPage(await get("/v1/service-summaries", query, signal));
+}
+
+/** GET /v1/service-summaries?service_id=: one service without paging the catalog. The server answers 404 for a missing and a hidden service alike. */
+export async function getServiceOperationalSummary(serviceId: string, range: SummaryRange, signal?: AbortSignal): Promise<ServiceOperationalSummary | null> {
+  const page = parseServiceSummaryPage(await get("/v1/service-summaries", { range, service_id: serviceId }, signal));
+  return page.items[0] ?? null;
+}
+
+/**
+ * Reads every page by following the server's cursor, so a filter or sort over the result covers the whole catalog.
+ * The server has no team, project or environment filter and one fixed order (service ID), so those are applied here,
+ * and only to a complete read. When `maxPages` is reached the result says it is incomplete.
+ */
+export async function listAllServiceSummaries(range: SummaryRange, signal?: AbortSignal, maxPages = 50): Promise<{ items: ServiceOperationalSummary[]; complete: boolean; window: ServiceSummaryPage["window"] }> {
+  const items: ServiceOperationalSummary[] = [];
+  let after: string | null = null;
+  let window: ServiceSummaryPage["window"] | null = null;
+  for (let n = 0; n < maxPages; n += 1) {
+    const page: ServiceSummaryPage = await listServiceSummaryPage(range, after, signal);
+    window ??= page.window;
+    items.push(...page.items);
+    if (!page.nextAfter) return { items, complete: true, window };
+    after = page.nextAfter;
+  }
+  return { items, complete: false, window: window as ServiceSummaryPage["window"] };
 }
