@@ -50,6 +50,12 @@ transaction (as #86 already does internally); authentication alone is not
 authorization. Never use the bare machine identity grant lookup for opaque
 credentials. No route accepts a caller-provided principal.
 
+## Reporting integration diagnostics
+
+Administrator-only read projection: see [reporting diagnostics](reporting-diagnostics.md)
+for exact pair grants, immutable credential scope coverage, lifecycle and
+accepted reporting history. No authentication or reporting behavior changes.
+
 ## Management contracts
 
 All routes below are administrator-only. Paths beginning with

@@ -135,6 +135,7 @@ func (h *Handler) registerMachineIdentityRoutes(mux *http.ServeMux, auth Authent
 	} {
 		mux.Handle(pattern, RequireAuthentication(auth, h.machineAdmin(operation)))
 	}
+	mux.Handle("GET /v1/machine-identities/{machineID}/reporting-diagnostics", RequireAuthentication(auth, http.HandlerFunc(h.reportingDiagnostics)))
 	verifier, _ := h.repository.(MachineCredentialAuthenticator)
 	mux.Handle("GET /v1/machine/self", RequireMachineAuthentication(h.organizationID, verifier, http.HandlerFunc(machineSelf)))
 }
