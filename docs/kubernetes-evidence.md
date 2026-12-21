@@ -29,7 +29,11 @@ cannot establish a manifest identity.
 * **Confirmed** requires positive desired count, observed generation caught
   up, all active replicas running the expected digest, and total, updated,
   ready and available counts matching desired.
-* **Rollout** covers mixed supported digests or changing replica counts.
+* **Mixed runtime digests** means the sampled replicas reported different
+  digests. The API retains `rollout` with reason `mixed_digests` for compatibility.
+  This alone cannot establish a rollout. The console shows a transition
+  separately for `replicas_transitioning` when generation or replica counts
+  have yet to converge.
 * **Mismatch** requires a stable, uniform different digest and single-image
   manifest metadata for both digests (OCI or Docker schema 2). The observed
   digest must have an unambiguous media type registered for this service.

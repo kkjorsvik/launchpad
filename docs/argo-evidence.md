@@ -150,3 +150,35 @@ kubectl --context k3d-devlab -n lp-argo delete application lp-proof
 helm --kube-context k3d-devlab uninstall evidence -n lp-argo
 kubectl --context k3d-devlab delete namespace lp-proof lp-argo
 ```
+
+## Run both checks for one observation
+
+Build from `platform` with `go build ./cmd/launchpad-check-deployment`.
+Set the Argo variables above and the [Kubernetes operator variables](kubernetes-evidence.md)
+for the same organization, service and environment. Choose the Application
+and bound Deployment from trusted configuration. Inject the two scoped tokens
+and database URL privately into the operator process. For the runtime fixture
+use project `lp-runtime`, Application `sleeper`, path `manifests` and repository
+`http://runtime-git.lp-runtime.svc.cluster.local/runtime.git`.
+
+```sh
+./launchpad-check-deployment "$observation"
+```
+
+Argo runs first (12 seconds overall), then Kubernetes (15 seconds overall).
+Each uses its own database connection pool, deadline, scope validation and
+insert. An error on either side cannot roll back the other. The JSON object
+has independent `argo` and `kubernetes` entries with the same evidence fields
+as the individual commands. The samples need not represent the same instant.
+Each detail section shows its latest check and most recent confirmation if
+different. The original report and Argo health remain separate.
+
+* Exit 0 means both checks were recorded and written to stdout. Inspect each
+  result, including mismatches, denied access and unavailable providers.
+* Exit 1 means an invocation, scope, database or output failure. A failed
+  entry contains `{"error":"check_failed"}` or, for a legacy report without
+  an expected revision, `{"error":"missing_expected_gitops_commit"}`.
+  Check stored history before retrying because writes may already have succeeded.
+* Exit 2 means incorrect argument count or a blank ID. Neither check runs.
+
+The individual commands still accept one ID and output one check.

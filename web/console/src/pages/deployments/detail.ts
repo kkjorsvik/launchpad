@@ -195,13 +195,19 @@ function runtimeSection(run: ObservationRun): HTMLElement | null {
   return h("section", { class: "evidence evidence-verified", attrs: { "data-evidence": "runtime" } },
     h("h3", { text: "Kubernetes runtime images" }),
     ...run.runtimeChecks.map((check, index) => {
+      // Historical mixed samples also carry the broad API result "rollout".
+      const result = check.reason === "mixed_digests"
+        ? "Mixed runtime digests. The sampled replicas reported different image digests."
+        : check.reason === "replicas_transitioning"
+          ? "Deployment replicas transitioning"
+          : humanize(check.result) + " · " + humanize(check.reason);
       const ids = [...new Set(check.replicas.map((r) => r.imageID))];
       return h("div", null,
         h("h4", { text: index === 0 ? "Latest runtime check" : "Earlier runtime confirmation" }),
         facts([
           ["Checked", time(check.checkedAt)],
           ["Cluster / namespace / Deployment / container", [check.cluster, check.namespace, check.deployment, check.container].join(" / ")],
-          ["Runtime result", humanize(check.result) + " · " + humanize(check.reason)],
+          ["Runtime result", result],
           ["Registered digest", check.expected ? identifier(check.expected, "digest") : "Unresolved"],
           ["Declared image", check.declared ? identifier(check.declared) : "Unavailable"],
           ["Replicas", check.declared ? `${check.running} running · ${check.active} active · ${check.desired} desired · ${check.terminating} terminating (excluded)` : "Unavailable"],
