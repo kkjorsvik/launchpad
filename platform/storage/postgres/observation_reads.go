@@ -48,6 +48,10 @@ func (store *Store) GetVisibleDeploymentObservation(ctx context.Context, actor d
 		return domain.ObservationRun{}, observationError(err)
 	}
 	projectObservation(&run, stored, now, 0)
+	run.Baseline, err = readBaseline(ctx, tx, org, run.Reported.ServiceID, run.Reported.EnvironmentID)
+	if err != nil {
+		return domain.ObservationRun{}, observationError(err)
+	}
 	run.RuntimeChecks, err = readRuntimeChecks(ctx, tx, org, id)
 	if err != nil {
 		return domain.ObservationRun{}, observationError(err)

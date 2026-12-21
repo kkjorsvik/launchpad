@@ -30,12 +30,12 @@ func TestIndependentChecks(t *testing.T) {
 			}, func(id domain.ObservationID) (domain.RuntimeCheck, error) {
 				ids = append(ids, id)
 				return domain.RuntimeCheck{Result: "mismatch"}, tc.k
-			})
+			}, true)
 			if len(ids) != 2 || ids[0] != "obs_test" || ids[1] != ids[0] || ok != (tc.a == nil && tc.k == nil) {
 				t.Fatal(ids, ok)
 			}
 			s := buf.String()
-			if strings.Contains(s, "sensitive") || !strings.Contains(s, tc.wantA) || !strings.Contains(s, tc.wantK) {
+			if !strings.Contains(s, `"baseline_observation_id":"obs_test"`) || strings.Contains(s, "sensitive") || !strings.Contains(s, tc.wantA) || !strings.Contains(s, tc.wantK) {
 				t.Fatal(s)
 			}
 		})

@@ -461,3 +461,34 @@ it.each([
   expect(text).toContain(explanation);
   if (reason === "mixed_digests") expect(text).not.toMatch(/rollout|transition/i);
 });
+
+describe("verification baseline", () => {
+  const baseline = {
+    observation_id: "obs_example", selected_at: "2026-12-02T09:00:00Z",
+    application: "argo/default/sleeper", workload: "lab/ns/sleeper/app", newer_report: false,
+    argo: { result: "unchecked" }, kubernetes: { result: "unchecked" },
+  };
+  async function show(selection: object) {
+    const run = runJson({ baseline: selection });
+    stubFetch({ [runRoute]: () => run, [eventsRoute]: () => page([finishEventJson()]) });
+    mountDetail();
+    await settle();
+    return section("baseline");
+  }
+  it("shows a new selection as unchecked separately from the report", async () => {
+    const panel = await show(baseline);
+    expect(textOf(panel)).toContain("This deployment");
+    expect(textOf(panel).match(/Unchecked/g)).toHaveLength(2);
+    expect(textOf(section("reported"))).toContain("Succeeded");
+  });
+  it("links the prior selection and distinguishes unavailable, mismatch and confirmation times", async () => {
+    const argo = { result: "unavailable", checked_at: "2026-12-02T12:01:00Z", confirmed_at: "2026-12-02T09:01:00Z" };
+    const kubernetes = { result: "mismatch", checked_at: "2026-12-02T12:02:00Z", confirmed_at: "2026-12-02T09:02:00Z" };
+    const panel = await show({ ...baseline, observation_id: "obs_first", newer_report: true, argo, kubernetes });
+    expect(panel.querySelector("a")?.getAttribute("href")).toBe("#/deployments/obs_first");
+    expect(textOf(panel)).toMatch(/newer report.*Argo CD revision.*Unavailable.*Kubernetes runtime.*Mismatch/);
+    expect([...panel.querySelectorAll("time")].map(t => t.dateTime)).toEqual([
+      baseline.selected_at, argo.checked_at, argo.confirmed_at, kubernetes.checked_at, kubernetes.confirmed_at,
+    ]);
+  });
+});

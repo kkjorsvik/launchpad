@@ -161,7 +161,27 @@ export function parsePipelineReference(value: unknown): PipelineReference | unde
   return { repository, number, workflow: text(r.workflow), label: text(r.label), url: text(r.url) };
 }
 
+export interface BaselineResult {
+  result: string;
+  checkedAt: string | undefined;
+  confirmedAt: string | undefined;
+}
+
+function parseBaseline(value: unknown) {
+  const b = rec(value, "baseline");
+  const sample = (raw: unknown): BaselineResult => {
+    const r = rec(raw, "baseline result");
+    return { result: str(r.result, "result"), checkedAt: optStr(r.checked_at, "checked_at"), confirmedAt: optStr(r.confirmed_at, "confirmed_at") };
+  };
+  return {
+    observationId: str(b.observation_id, "observation_id"), selectedAt: str(b.selected_at, "selected_at"),
+    application: str(b.application, "application"), workload: str(b.workload, "workload"),
+    newerReport: bool(b.newer_report, "newer_report"), argo: sample(b.argo), kubernetes: sample(b.kubernetes),
+  };
+}
+
 export interface ObservationRun {
+  baseline?: ReturnType<typeof parseBaseline>;
   id: string;
   provenance: string;
   authorizationAssessment: string;
@@ -246,6 +266,7 @@ export function parseObservationRun(value: unknown, path = "observation"): Obser
       flags: strList(optArr(derived.flags, `${path}.derived.flags`), `${path}.derived.flags`),
       terminalEventId: optStr(derived.terminal_event_id, `${path}.derived.terminal_event_id`),
     },
+    baseline: o.baseline == null ? undefined : parseBaseline(o.baseline),
     runtimeChecks: optArr(o.runtime_checks, "runtime_checks").map((item) => {
       const c = rec(item, "runtime_check");
       return {

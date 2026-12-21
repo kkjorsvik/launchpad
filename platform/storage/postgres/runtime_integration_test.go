@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kkjorsvik/launchpad/platform/argo"
 	"github.com/kkjorsvik/launchpad/platform/domain"
 	"github.com/kkjorsvik/launchpad/platform/kubecheck"
 )
@@ -52,8 +53,10 @@ func TestRuntimeHistory(t *testing.T) {
 		must(err)
 		return row.Run.ID
 	}
+	legacy := create("1", media, false)
+	h.ExpectedGitOpsCommit = strings.Repeat("c", 40)
 	id := create("c", media, false)
-	create("d", media, false)
+	second := create("d", media, false)
 	index := create("e", "application/vnd.oci.image.index.v1+json", false)
 	multiple := create("9", media, true)
 	var mode atomic.Int32
@@ -63,6 +66,9 @@ func TestRuntimeHistory(t *testing.T) {
 			return
 		}
 		switch {
+		case strings.Contains(r.URL.Path, "/applications/"):
+			compared := `"destination":{"server":"https://kubernetes.default.svc","namespace":"lab"},"source":{"repoURL":"https://example.test/git","path":"manifests"}`
+			fmt.Fprintf(w, `{"metadata":{"name":"test","namespace":"argo"},"spec":{"project":"default",%s},"status":{"sync":{"comparedTo":{%s},"status":"Synced","revision":%q},"health":{"status":"Healthy"}}}`, compared, compared, h.ExpectedGitOpsCommit)
 		case strings.HasSuffix(r.URL.Path, "/app"):
 			fmt.Fprint(w, `{"metadata":{"name":"app","namespace":"lab","uid":"u","generation":1,"resourceVersion":"1"},"spec":{"replicas":1,"template":{"spec":{"containers":[{"name":"main","image":"registry.example/team/app:tag"}]}}},"status":{"observedGeneration":1,"replicas":1,"updatedReplicas":1,"readyReplicas":1,"availableReplicas":1}}`)
 		case strings.HasSuffix(r.URL.Path, "/replicasets"):
@@ -115,4 +121,78 @@ func TestRuntimeHistory(t *testing.T) {
 	if _, err = s.GetVisibleDeploymentObservation(ctx, f.noGrantUser.ID, org, id); err != domain.ErrNotFound {
 		t.Fatal(err)
 	}
+
+	t.Run("explicit selection", func(t *testing.T) {
+		mode.Store(0)
+		a := argo.Binding{Organization: org, Service: h.ServiceID, Environment: h.EnvironmentID, Namespace: "argo", Project: "default", Application: "test", Repository: "https://example.test/git", Path: "manifests", Origin: srv.URL}
+		ac, err := argo.New(a, "fixture", roots)
+		must(err)
+		target := VerificationTarget{Argo: a, Kubernetes: client.Binding(), KubeOrigin: srv.URL}
+		if _, err = s.ResolveBaseline(ctx, target); err != domain.ErrNotFound {
+			t.Fatal(err)
+		}
+		for _, invalid := range []domain.ObservationID{legacy, multiple} {
+			if _, err = s.SelectBaseline(ctx, target, invalid); err != ErrBaseline {
+				t.Fatal("accepted invalid inputs", err)
+			}
+		}
+		bad := target
+		bad.Kubernetes.Destination = "unrelated"
+		if _, err = s.SelectBaseline(ctx, bad, id); err != domain.ErrNotFound {
+			t.Fatal("wrong binding", err)
+		}
+		bad = target
+		bad.Argo.Service = "wrong"
+		if _, err = s.SelectBaseline(ctx, bad, id); err != ErrBaseline {
+			t.Fatal("mixed scopes", err)
+		}
+		_, err = s.SelectBaseline(ctx, target, id)
+		must(err)
+		read := func(run domain.ObservationID) *domain.VerificationBaseline {
+			detail, err := s.GetVisibleDeploymentObservation(ctx, f.admin.ID, org, run)
+			must(err)
+			if detail.Baseline == nil {
+				t.Fatal("missing selection")
+			}
+			return detail.Baseline
+		}
+		if got := read(second); got.Observation != id || !got.NewerReport || got.Kubernetes.Result != "unchecked" {
+			t.Fatal(got)
+		}
+		first, err := s.ResolveBaseline(ctx, target)
+		must(err)
+		ar, err := first.CheckArgo(ctx, s, ac)
+		must(err)
+		kr, err := first.CheckRuntime(ctx, s, client)
+		must(err)
+		mode.Store(2)
+		_, err = first.CheckArgo(ctx, s, ac)
+		must(err)
+		_, err = first.CheckRuntime(ctx, s, client)
+		must(err)
+		got := read(id)
+		if got.Argo.Result != "denied" || got.Kubernetes.Result != "unavailable" || got.Argo.ConfirmedAt == nil || got.Kubernetes.ConfirmedAt == nil || !got.Argo.ConfirmedAt.Equal(ar.CheckedAt) || !got.Kubernetes.ConfirmedAt.Equal(kr.CheckedAt) {
+			t.Fatal(got)
+		}
+		bad = target
+		bad.Kubernetes.Container = "other"
+		if _, err = s.ResolveBaseline(ctx, bad); err != ErrTargetChanged {
+			t.Fatal(err)
+		}
+		_, err = s.SelectBaseline(ctx, target, second)
+		must(err)
+		_, err = first.CheckRuntime(ctx, s, client)
+		must(err)
+		if got = read(id); got.Observation != second || got.Kubernetes.CheckedAt != nil || got.Argo.Result != "unchecked" {
+			t.Fatal(got)
+		}
+		_, err = s.SelectBaseline(ctx, target, id)
+		must(err)
+		if got = read(id); got.Kubernetes.Result != "unchecked" || got.Argo.ConfirmedAt != nil {
+			t.Fatal(got)
+		}
+		if _, err = s.GetVisibleDeploymentObservation(ctx, f.noGrantUser.ID, org, id); err != domain.ErrNotFound {
+			t.Fatal(err)
+		}
+	})
 }

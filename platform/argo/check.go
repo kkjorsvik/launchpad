@@ -40,12 +40,19 @@ func (c *Client) Binding() Binding { return c.binding }
 
 var name = regexp.MustCompile(`^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$`)
 
-func New(b Binding, token string, roots *x509.CertPool) (*Client, error) {
+func (b Binding) Validate() error {
 	u, err := url.Parse(b.Origin)
 	if err != nil || u.Scheme != "https" || u.Hostname() == "" || b.Origin != "https://"+u.Host ||
 		!name.MatchString(b.Application) || !name.MatchString(b.Namespace) || !name.MatchString(b.Project) ||
-		b.Service == "" || b.Environment == "" || b.Organization == "" || b.Repository == "" || b.Path == "" || token == "" {
-		return nil, errors.New("invalid Argo binding")
+		b.Service == "" || b.Environment == "" || b.Organization == "" || b.Repository == "" || b.Path == "" {
+		return errors.New("invalid Argo binding")
+	}
+	return nil
+}
+
+func New(b Binding, token string, roots *x509.CertPool) (*Client, error) {
+	if b.Validate() != nil || token == "" {
+		return nil, errors.New("invalid provider configuration")
 	}
 	return &Client{binding: b, token: token, http: &http.Client{
 		Timeout:       5 * time.Second,

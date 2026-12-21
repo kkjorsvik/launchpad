@@ -28,13 +28,9 @@ func roots(path string) (*x509.CertPool, error) {
 	return pool, nil
 }
 
-func Argo(id domain.ObservationID) (domain.ArgoCheck, error) {
+func argoBinding() argo.Binding {
 	env := os.Getenv
-	roots, err := roots(env("LAUNCHPAD_ARGO_CA"))
-	if err != nil {
-		return domain.ArgoCheck{}, err
-	}
-	client, err := argo.New(argo.Binding{
+	return argo.Binding{
 		Organization: domain.OrganizationID(env("LAUNCHPAD_ARGO_ORG")),
 		Service:      domain.ServiceID(env("LAUNCHPAD_ARGO_SERVICE")),
 		Environment:  domain.EnvironmentID(env("LAUNCHPAD_ARGO_ENVIRONMENT")),
@@ -44,7 +40,20 @@ func Argo(id domain.ObservationID) (domain.ArgoCheck, error) {
 		Application:  env("LAUNCHPAD_ARGO_APP"),
 		Repository:   env("LAUNCHPAD_ARGO_REPO"),
 		Path:         env("LAUNCHPAD_ARGO_PATH"),
-	}, env("LAUNCHPAD_ARGO_TOKEN"), roots)
+	}
+}
+
+func Argo(id domain.ObservationID) (domain.ArgoCheck, error) {
+	return Checks{}.Argo(id)
+}
+
+func (checks Checks) Argo(id domain.ObservationID) (domain.ArgoCheck, error) {
+	env := os.Getenv
+	roots, err := roots(env("LAUNCHPAD_ARGO_CA"))
+	if err != nil {
+		return domain.ArgoCheck{}, err
+	}
+	client, err := argo.New(argoBinding(), env("LAUNCHPAD_ARGO_TOKEN"), roots)
 	if err != nil {
 		return domain.ArgoCheck{}, err
 	}
@@ -55,16 +64,18 @@ func Argo(id domain.ObservationID) (domain.ArgoCheck, error) {
 		return domain.ArgoCheck{}, err
 	}
 	defer db.Close()
+	if checks.Selection != nil {
+		if checks.Selection.Observation() != id {
+			return domain.ArgoCheck{}, errConfig
+		}
+		return checks.Selection.CheckArgo(ctx, db, client)
+	}
 	return db.CheckArgo(ctx, id, client)
 }
 
-func Kubernetes(id domain.ObservationID) (domain.RuntimeCheck, error) {
+func kubecheckBinding() kubecheck.Binding {
 	env := os.Getenv
-	roots, err := roots(env("LAUNCHPAD_KUBE_CA"))
-	if err != nil {
-		return domain.RuntimeCheck{}, err
-	}
-	client, err := kubecheck.New(kubecheck.Binding{
+	return kubecheck.Binding{
 		Organization: domain.OrganizationID(env("LAUNCHPAD_KUBE_ORG")),
 		Service:      domain.ServiceID(env("LAUNCHPAD_KUBE_SERVICE")),
 		Environment:  domain.EnvironmentID(env("LAUNCHPAD_KUBE_ENVIRONMENT")),
@@ -73,7 +84,20 @@ func Kubernetes(id domain.ObservationID) (domain.RuntimeCheck, error) {
 		Namespace:    env("LAUNCHPAD_KUBE_NAMESPACE"),
 		Deployment:   env("LAUNCHPAD_KUBE_DEPLOYMENT"),
 		Container:    env("LAUNCHPAD_KUBE_CONTAINER"),
-	}, env("LAUNCHPAD_KUBE_ORIGIN"), env("LAUNCHPAD_KUBE_TOKEN"), roots)
+	}
+}
+
+func Kubernetes(id domain.ObservationID) (domain.RuntimeCheck, error) {
+	return Checks{}.Kubernetes(id)
+}
+
+func (checks Checks) Kubernetes(id domain.ObservationID) (domain.RuntimeCheck, error) {
+	env := os.Getenv
+	roots, err := roots(env("LAUNCHPAD_KUBE_CA"))
+	if err != nil {
+		return domain.RuntimeCheck{}, err
+	}
+	client, err := kubecheck.New(kubecheckBinding(), env("LAUNCHPAD_KUBE_ORIGIN"), env("LAUNCHPAD_KUBE_TOKEN"), roots)
 	if err != nil {
 		return domain.RuntimeCheck{}, err
 	}
@@ -84,5 +108,18 @@ func Kubernetes(id domain.ObservationID) (domain.RuntimeCheck, error) {
 		return domain.RuntimeCheck{}, err
 	}
 	defer db.Close()
+	if checks.Selection != nil {
+		if checks.Selection.Observation() != id {
+			return domain.RuntimeCheck{}, errConfig
+		}
+		return checks.Selection.CheckRuntime(ctx, db, client)
+	}
 	return db.CheckRuntime(ctx, id, client)
+}
+
+// A nil selection preserves the individual and direct observation commands.
+type Checks struct{ Selection *postgres.Selection }
+
+func Target() postgres.VerificationTarget {
+	return postgres.VerificationTarget{Argo: argoBinding(), Kubernetes: kubecheckBinding(), KubeOrigin: os.Getenv("LAUNCHPAD_KUBE_ORIGIN")}
 }
