@@ -500,8 +500,9 @@ explanations, and the labels never blur:
 2. **Reported by the pipeline**: claims stored as received.
 3. **Derived by Launchpad**: computed from Launchpad's own records (release
    match, binding comparison, flags, receipt times).
-4. **Independently verified**: always empty in v0.1, and says so explicitly
-   ("Nothing. Launchpad has not independently checked…").
+4. **Independent checks** show the latest [Argo CD result](argo-evidence.md)
+   and any earlier confirmation when the latest check is inconclusive or
+   different. A legacy report explains why exact verification is unavailable.
 
 Every page states that deployments were observed, not executed, and that
 authorization was not evaluated, once and briefly: the one-line banner, the

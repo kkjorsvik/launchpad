@@ -88,18 +88,19 @@ type ExternalPipelineReference struct {
 }
 
 type ObservationHeader struct {
-	Source          MachineSource
-	ExternalRunID   string
-	Attempt         int32
-	Job             string
-	ServiceID       ServiceID
-	EnvironmentID   EnvironmentID
-	Kind            ObservationKind
-	Release         ObservedRelease
-	PreviousRelease *ObservedRelease
-	Destination     ObservedDestination
-	Binding         *ObservationBindingReference
-	Pipeline        *ExternalPipelineReference `json:",omitempty"`
+	Source               MachineSource
+	ExternalRunID        string
+	Attempt              int32
+	Job                  string
+	ServiceID            ServiceID
+	EnvironmentID        EnvironmentID
+	Kind                 ObservationKind
+	Release              ObservedRelease
+	PreviousRelease      *ObservedRelease
+	Destination          ObservedDestination
+	Binding              *ObservationBindingReference
+	ExpectedGitOpsCommit string                     `json:",omitempty"`
+	Pipeline             *ExternalPipelineReference `json:",omitempty"`
 }
 
 type ObservationVerificationClaim struct {
@@ -160,8 +161,8 @@ type ObservationProjection struct {
 	Stale          bool
 }
 
-// ObservationRun is externally observed, with no Launchpad authorization or
-// independent verification asserted. Projection is recomputed from events.
+// ObservationRun projects pipeline events. Detail reads attach independent
+// Argo checks without changing the projection or authorization assessment.
 type ObservationRun struct {
 	ID                      ObservationID
 	OrganizationID          OrganizationID
@@ -173,8 +174,8 @@ type ObservationRun struct {
 	Derived                 ObservationProjection
 	Provenance              string
 	AuthorizationAssessment string
-	// Verified is independently established evidence; no verifier runs in this increment.
-	Verified ObservationVerifiedEvidence
+	ArgoChecks              []ArgoCheck
+	Verified                ObservationVerifiedEvidence
 }
 type ObservationVerifiedEvidence struct{ Performed bool }
 

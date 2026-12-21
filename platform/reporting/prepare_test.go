@@ -38,6 +38,20 @@ func TestWoodpeckerPrepare(t *testing.T) {
 		}
 		return raw
 	}
+	gitops := strings.Repeat("c", 40)
+	other := filepath.Join(t.TempDir(), "gitops")
+	code, out, diag = invokePrep(prepTarget, other, "--expected-gitops-commit", gitops, "--source-commit", strings.Repeat("d", 40))
+	wantResult(t, code, out, diag, ExitOK, token)
+	raw, err := os.ReadFile(filepath.Join(other, "header.json"))
+	if err != nil || !strings.Contains(string(raw), `"expected_gitops_commit":"`+gitops+`"`) {
+		t.Fatal("missing gitops metadata", err)
+	}
+	registration, err := os.ReadFile(filepath.Join(other, "release.json"))
+	if err != nil || strings.Contains(string(registration), gitops) || !strings.Contains(string(registration), strings.Repeat("d", 40)) {
+		t.Fatal("source commit changed", err)
+	}
+	code, out, diag = invokePrep(prepTarget, other+"bad", "--expected-gitops-commit", "main")
+	wantResult(t, code, out, diag, ExitInvalid, token)
 	release := read("release.json")
 	header := read("header.json")
 	var h struct {
@@ -71,7 +85,7 @@ func TestWoodpeckerPrepare(t *testing.T) {
 	}
 	code, out, diag = invokePrep(prepTarget, badPath, "--omit-url", "--attempt", "4")
 	wantResult(t, code, out, diag, ExitOK, token)
-	raw, _ := os.ReadFile(filepath.Join(badPath, "header.json"))
+	raw, _ = os.ReadFile(filepath.Join(badPath, "header.json"))
 	if bytes.Contains(raw, []byte("other.example.test")) || !bytes.Contains(raw, []byte(`"attempt":4`)) {
 		t.Fatal("override did not apply")
 	}

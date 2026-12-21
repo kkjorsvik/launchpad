@@ -15,6 +15,12 @@ import (
 	"github.com/kkjorsvik/launchpad/platform/domain"
 )
 
+var gitOpsSHA = regexp.MustCompile(`^[a-f0-9]{40}$`)
+
+func ValidGitOpsCommit(s string) bool {
+	return gitOpsSHA.MatchString(s) && s != strings.Repeat("0", 40)
+}
+
 var identifier = regexp.MustCompile(`^[A-Za-z0-9._:-]{1,128}$`)
 var code = regexp.MustCompile(`^[a-z0-9][a-z0-9_.-]{0,63}$`)
 var artifactName = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,62}$`)
@@ -24,6 +30,9 @@ func CanonicalHeader(h domain.ObservationHeader) (domain.ObservationHeader, erro
 		h.Attempt = 1
 	}
 	if h.Source.Validate() != nil || !identifier.MatchString(h.ExternalRunID) || h.Attempt < 1 || (h.Job != "" && !identifier.MatchString(h.Job)) || h.ServiceID == "" || h.EnvironmentID == "" || (h.Kind != domain.ObservationDeploy && h.Kind != domain.ObservationRollback) {
+		return h, domain.ErrInvalidObservation
+	}
+	if h.ExpectedGitOpsCommit != "" && !ValidGitOpsCommit(h.ExpectedGitOpsCommit) {
 		return h, domain.ErrInvalidObservation
 	}
 	if h.Pipeline != nil && ValidatePipelineReference(h.Source, *h.Pipeline) != nil {
