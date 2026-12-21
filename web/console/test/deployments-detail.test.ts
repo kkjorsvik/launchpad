@@ -438,3 +438,26 @@ it("separates a runtime mismatch and the historical match from Argo and the repo
   expect(textOf(section("reported"))).toContain("Succeeded");
   expect(textOf(section("verified"))).not.toContain("Nothing.");
 });
+
+it.each([
+  ["mixed_digests", "Mixed runtime digests. The sampled replicas reported different image digests."],
+  ["replicas_transitioning", "Deployment replicas transitioning"],
+])("explains stored rollout results using %s", async (reason, explanation) => {
+  const check = {
+    cluster: "lab", namespace: "runtime", deployment: "sleeper", container: "app",
+    expected_digest: digest, declared_image: "example.test/app@" + digest,
+    result: "rollout", reason, checked_at: "2026-12-02T10:05:00Z",
+    running: 2, desired: reason === "mixed_digests" ? 2 : 3, active: 2, terminating: 0,
+    replicas: [
+      { pod: "pod-a", image_id: "example.test/app@" + digest },
+      { pod: "pod-b", image_id: "example.test/app@" + (reason === "mixed_digests" ? "sha256:" + "b".repeat(64) : digest) },
+    ],
+  };
+  const run = runJson({ runtime_checks: [check] });
+  stubFetch({ [runRoute]: () => run, [eventsRoute]: () => page([finishEventJson()]) });
+  mountDetail();
+  await settle();
+  const text = textOf(section("runtime"));
+  expect(text).toContain(explanation);
+  if (reason === "mixed_digests") expect(text).not.toMatch(/rollout|transition/i);
+});

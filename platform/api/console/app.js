@@ -3212,6 +3212,7 @@
       { class: "evidence evidence-verified", attrs: { "data-evidence": "runtime" } },
       h("h3", { text: "Kubernetes runtime images" }),
       ...run.runtimeChecks.map((check, index) => {
+        const result = check.reason === "mixed_digests" ? "Mixed runtime digests. The sampled replicas reported different image digests." : check.reason === "replicas_transitioning" ? "Deployment replicas transitioning" : humanize(check.result) + " \xB7 " + humanize(check.reason);
         const ids = [...new Set(check.replicas.map((r) => r.imageID))];
         return h(
           "div",
@@ -3220,7 +3221,7 @@
           facts([
             ["Checked", time(check.checkedAt)],
             ["Cluster / namespace / Deployment / container", [check.cluster, check.namespace, check.deployment, check.container].join(" / ")],
-            ["Runtime result", humanize(check.result) + " \xB7 " + humanize(check.reason)],
+            ["Runtime result", result],
             ["Registered digest", check.expected ? identifier(check.expected, "digest") : "Unresolved"],
             ["Declared image", check.declared ? identifier(check.declared) : "Unavailable"],
             ["Replicas", check.declared ? `${check.running} running \xB7 ${check.active} active \xB7 ${check.desired} desired \xB7 ${check.terminating} terminating (excluded)` : "Unavailable"],
