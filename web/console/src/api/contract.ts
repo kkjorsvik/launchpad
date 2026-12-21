@@ -190,6 +190,12 @@ export interface ObservationRun {
     flags: string[];
     terminalEventId: string | undefined;
   };
+  runtimeChecks?: {
+    cluster: string; namespace: string; deployment: string; container: string;
+    expected: string; declared: string; result: string; reason: string; checkedAt: string;
+    desired: number; active: number; running: number; terminating: number;
+    replicas: { pod: string; imageID: string }[];
+  }[];
   argoChecks?: {
     provider: string; application: string; expected: string; observed: string;
     sync: string; health: string; result: string; checkedAt: string;
@@ -240,6 +246,21 @@ export function parseObservationRun(value: unknown, path = "observation"): Obser
       flags: strList(optArr(derived.flags, `${path}.derived.flags`), `${path}.derived.flags`),
       terminalEventId: optStr(derived.terminal_event_id, `${path}.derived.terminal_event_id`),
     },
+    runtimeChecks: optArr(o.runtime_checks, "runtime_checks").map((item) => {
+      const c = rec(item, "runtime_check");
+      return {
+        cluster: str(c.cluster, "cluster"), namespace: str(c.namespace, "namespace"),
+        deployment: str(c.deployment, "deployment"), container: str(c.container, "container"),
+        expected: str(c.expected_digest, "expected_digest"), declared: str(c.declared_image, "declared_image"),
+        result: str(c.result, "result"), reason: str(c.reason, "reason"), checkedAt: str(c.checked_at, "checked_at"),
+        desired: num(c.desired, "desired"), active: num(c.active, "active"),
+        running: num(c.running, "running"), terminating: num(c.terminating, "terminating"),
+        replicas: optArr(c.replicas, "replicas").map((row) => {
+          const replica = rec(row, "replica");
+          return { pod: str(replica.pod, "pod"), imageID: str(replica.image_id, "image_id") };
+        }),
+      };
+    }),
     argoChecks: optArr(o.argo_checks, "argo_checks").map((item) => {
       const check = rec(item, "argo_check");
       return {
