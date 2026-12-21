@@ -33,17 +33,25 @@ type Client struct {
 	http          *http.Client
 }
 
+func (c *Client) Origin() string   { return c.origin }
 func (c *Client) Binding() Binding { return c.binding }
 
 var label = regexp.MustCompile(`^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$`)
 var cluster = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`)
 
-func New(b Binding, origin, token string, roots *x509.CertPool) (*Client, error) {
+func (b Binding) Validate(origin string) error {
 	u, err := url.Parse(origin)
-	if err != nil || u.Scheme != "https" || u.Hostname() == "" || origin != "https://"+u.Host || token == "" ||
+	if err != nil || u.Scheme != "https" || u.Hostname() == "" || origin != "https://"+u.Host ||
 		b.Organization == "" || b.Service == "" || b.Environment == "" || b.Destination == "" || !cluster.MatchString(b.Cluster) ||
 		!label.MatchString(b.Namespace) || !label.MatchString(b.Deployment) || !label.MatchString(b.Container) {
-		return nil, errors.New("invalid Kubernetes binding")
+		return errors.New("invalid Kubernetes binding")
+	}
+	return nil
+}
+
+func New(b Binding, origin, token string, roots *x509.CertPool) (*Client, error) {
+	if b.Validate(origin) != nil || token == "" {
+		return nil, errors.New("invalid provider configuration")
 	}
 	return &Client{binding: b, origin: origin, token: token, http: &http.Client{
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },

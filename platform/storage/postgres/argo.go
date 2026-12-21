@@ -12,6 +12,9 @@ import (
 // CheckArgo is operator-only. The immutable header must match every scope ID
 // before making the request. No transaction or connection spans provider I/O.
 func (s *Store) CheckArgo(ctx context.Context, id domain.ObservationID, c *argo.Client) (domain.ArgoCheck, error) {
+	return s.checkArgo(ctx, id, c, nil)
+}
+func (s *Store) checkArgo(ctx context.Context, id domain.ObservationID, c *argo.Client, selection *int64) (domain.ArgoCheck, error) {
 	b := c.Binding()
 	var h domain.ObservationHeader
 	err := s.pool.QueryRow(ctx, `SELECT reported_header FROM deployment_observations
@@ -25,10 +28,10 @@ func (s *Store) CheckArgo(ctx context.Context, id domain.ObservationID, c *argo.
 	check := c.Check(ctx, h.ExpectedGitOpsCommit)
 	err = s.pool.QueryRow(ctx, `
         INSERT INTO argo_checks(organization_id,run_id,result,provider,application,
-                                expected_revision,observed_revision,sync_status,health)
-        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING checked_at`,
+                                expected_revision,observed_revision,sync_status,health,baseline_id)
+        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING checked_at`,
 		b.Organization, id, check.Result, check.Provider, check.Application,
-		check.Expected, check.Observed, check.Sync, check.Health).Scan(&check.CheckedAt)
+		check.Expected, check.Observed, check.Sync, check.Health, selection).Scan(&check.CheckedAt)
 	return check, err
 }
 

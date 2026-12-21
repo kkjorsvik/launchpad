@@ -182,3 +182,6 @@ different. The original report and Argo health remain separate.
 * Exit 2 means incorrect argument count or a blank ID. Neither check runs.
 
 The individual commands still accept one ID and output one check.
+
+For repeated checks against an explicitly selected deployment, see the
+[verification baseline guide](verification-baseline.md).

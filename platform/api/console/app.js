@@ -216,6 +216,22 @@
     if (!repository || !number) return void 0;
     return { repository, number, workflow: text(r.workflow), label: text(r.label), url: text(r.url) };
   }
+  function parseBaseline(value) {
+    const b = rec(value, "baseline");
+    const sample = (raw) => {
+      const r = rec(raw, "baseline result");
+      return { result: str(r.result, "result"), checkedAt: optStr(r.checked_at, "checked_at"), confirmedAt: optStr(r.confirmed_at, "confirmed_at") };
+    };
+    return {
+      observationId: str(b.observation_id, "observation_id"),
+      selectedAt: str(b.selected_at, "selected_at"),
+      application: str(b.application, "application"),
+      workload: str(b.workload, "workload"),
+      newerReport: bool(b.newer_report, "newer_report"),
+      argo: sample(b.argo),
+      kubernetes: sample(b.kubernetes)
+    };
+  }
   function parseObservationRun(value, path = "observation") {
     const o = rec(value, path);
     const identity = rec(o.identity, `${path}.identity`);
@@ -259,6 +275,7 @@
         flags: strList(optArr(derived.flags, `${path}.derived.flags`), `${path}.derived.flags`),
         terminalEventId: optStr(derived.terminal_event_id, `${path}.derived.terminal_event_id`)
       },
+      baseline: o.baseline == null ? void 0 : parseBaseline(o.baseline),
       runtimeChecks: optArr(o.runtime_checks, "runtime_checks").map((item) => {
         const c = rec(item, "runtime_check");
         return {
@@ -3061,7 +3078,7 @@
         if (disposed) return;
         const eventList = [...events.items];
         const timeline = h("div", { class: "timeline-host" });
-        mount(root, back, header(run, context.directory), banner(run), h("div", { class: "evidence-stack" }, identitySection(run, context.role), reportedSection(run), derivedSection(run, context.directory, context.role, controller.signal), verifiedSection(run), runtimeSection(run)), h("section", { class: "panel timeline-panel", attrs: { "aria-labelledby": "timeline-title" } }, h("h3", { text: "Event timeline", attrs: { id: "timeline-title" } }), h("p", { class: "evidence-help", text: "Each event shows two clocks: when the reporter says it happened (reported) and when Launchpad received it (derived). Only the receipt time is Launchpad's own." }), timeline));
+        mount(root, back, header(run, context.directory), banner(run), h("div", { class: "evidence-stack" }, baselineSection(run), identitySection(run, context.role), reportedSection(run), derivedSection(run, context.directory, context.role, controller.signal), verifiedSection(run), runtimeSection(run)), h("section", { class: "panel timeline-panel", attrs: { "aria-labelledby": "timeline-title" } }, h("h3", { text: "Event timeline", attrs: { id: "timeline-title" } }), h("p", { class: "evidence-help", text: "Each event shows two clocks: when the reporter says it happened (reported) and when Launchpad received it (derived). Only the receipt time is Launchpad's own." }), timeline));
         renderTimeline(timeline, eventList, events.nextAfter, async (cursor) => {
           const next = await listObservationEvents(id, cursor, controller.signal);
           eventList.push(...next.items);
@@ -3203,6 +3220,42 @@
       null,
       h("div", { text: bindingMatchLabel(binding.match) }),
       binding.reference ? h("div", { class: "muted-text" }, `Binding ${binding.reference.id} revision ${binding.reference.revision}${binding.disabled ? " (disabled)" : ""}`, role === "admin" ? h("span", null, " ", h("a", { attrs: { href: buildHash(["destinations", binding.reference.id]) }, text: "View registered destination" })) : null) : null
+    );
+  }
+  function baselineSection(run) {
+    const b = run.baseline;
+    if (!b) return null;
+    const here = b.observationId === run.id;
+    function sample(name, target, check) {
+      const result = check.result === "mixed_digests" ? "Mixed runtime digests" : humanize(check.result);
+      return h(
+        "div",
+        null,
+        h("h4", { text: name }),
+        h("p", { class: "evidence-help", text: target }),
+        facts([
+          ["Latest result", h("strong", { text: result })],
+          ["Last checked", check.checkedAt ? time(check.checkedAt) : "Not checked"],
+          ["Last confirmed", check.confirmedAt ? time(check.confirmedAt) : "No confirmation"]
+        ])
+      );
+    }
+    return h(
+      "section",
+      { class: "evidence evidence-verified", attrs: { "data-evidence": "baseline", "aria-labelledby": "baseline-title" } },
+      h("h3", { text: "Verification baseline", attrs: { id: "baseline-title" } }),
+      facts([
+        ["Selected observation", here ? h("span", null, "This deployment \xB7 ", identifier(run.id)) : h("a", { text: b.observationId, attrs: { href: buildHash(["deployments", b.observationId]) } })],
+        ["Selected", time(b.selectedAt)]
+      ]),
+      b.newerReport ? h("p", { class: "baseline-review", text: "A newer report is available for this destination. Review the baseline before changing it." }) : null,
+      h(
+        "div",
+        { class: "baseline-providers" },
+        sample("Argo CD revision", b.application, b.argo),
+        sample("Kubernetes runtime", b.workload, b.kubernetes)
+      ),
+      h("p", { class: "evidence-help", text: here ? "Only checks for this selection appear here. Deployment history below includes earlier and individual checks." : "These checks belong to the selected observation. The evidence below belongs to the deployment you opened." })
     );
   }
   function runtimeSection(run) {

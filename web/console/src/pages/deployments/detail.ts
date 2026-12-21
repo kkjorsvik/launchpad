@@ -1,4 +1,4 @@
-import type { EventData, ObservationEvent, ObservationRun, ReleaseClaim } from "../../api/contract";
+import type { BaselineResult, EventData, ObservationEvent, ObservationRun, ReleaseClaim } from "../../api/contract";
 import { getObservation, listObservationEvents } from "../../api/data";
 import type { Directory } from "../../api/directory";
 import { ApiError } from "../../api/errors";
@@ -31,7 +31,7 @@ export function renderDeploymentDetail(root: HTMLElement, context: DetailContext
       if (disposed) return;
       const eventList = [...events.items];
       const timeline = h("div", { class: "timeline-host" });
-      mount(root, back, header(run, context.directory), banner(run), h("div", { class: "evidence-stack" }, identitySection(run, context.role), reportedSection(run), derivedSection(run, context.directory, context.role, controller.signal), verifiedSection(run), runtimeSection(run)), h("section", { class: "panel timeline-panel", attrs: { "aria-labelledby": "timeline-title" } }, h("h3", { text: "Event timeline", attrs: { id: "timeline-title" } }), h("p", { class: "evidence-help", text: "Each event shows two clocks: when the reporter says it happened (reported) and when Launchpad received it (derived). Only the receipt time is Launchpad's own." }), timeline));
+      mount(root, back, header(run, context.directory), banner(run), h("div", { class: "evidence-stack" }, baselineSection(run), identitySection(run, context.role), reportedSection(run), derivedSection(run, context.directory, context.role, controller.signal), verifiedSection(run), runtimeSection(run)), h("section", { class: "panel timeline-panel", attrs: { "aria-labelledby": "timeline-title" } }, h("h3", { text: "Event timeline", attrs: { id: "timeline-title" } }), h("p", { class: "evidence-help", text: "Each event shows two clocks: when the reporter says it happened (reported) and when Launchpad received it (derived). Only the receipt time is Launchpad's own." }), timeline));
       renderTimeline(timeline, eventList, events.nextAfter, async (cursor) => {
         const next = await listObservationEvents(id, cursor, controller.signal);
         eventList.push(...next.items);
@@ -187,6 +187,39 @@ function bindingMatch(run: ObservationRun, role: "admin" | "member"): HTMLElemen
     null,
     h("div", { text: bindingMatchLabel(binding.match) }),
     binding.reference ? h("div", { class: "muted-text" }, `Binding ${binding.reference.id} revision ${binding.reference.revision}${binding.disabled ? " (disabled)" : ""}`, role === "admin" ? h("span", null, " ", h("a", { attrs: { href: buildHash(["destinations", binding.reference.id]) }, text: "View registered destination" })) : null) : null,
+  );
+}
+
+function baselineSection(run: ObservationRun): HTMLElement | null {
+  const b = run.baseline;
+  if (!b) return null;
+  const here = b.observationId === run.id;
+  function sample(name: string, target: string, check: BaselineResult): HTMLElement {
+    const result = check.result === "mixed_digests" ? "Mixed runtime digests" : humanize(check.result);
+    return h("div", null,
+      h("h4", { text: name }),
+      h("p", { class: "evidence-help", text: target }),
+      facts([
+        ["Latest result", h("strong", { text: result })],
+        ["Last checked", check.checkedAt ? time(check.checkedAt) : "Not checked"],
+        ["Last confirmed", check.confirmedAt ? time(check.confirmedAt) : "No confirmation"],
+      ]),
+    );
+  }
+  return h("section", { class: "evidence evidence-verified", attrs: { "data-evidence": "baseline", "aria-labelledby": "baseline-title" } },
+    h("h3", { text: "Verification baseline", attrs: { id: "baseline-title" } }),
+    facts([
+      ["Selected observation", here ? h("span", null, "This deployment · ", identifier(run.id))
+        : h("a", { text: b.observationId, attrs: { href: buildHash(["deployments", b.observationId]) } })],
+      ["Selected", time(b.selectedAt)],
+    ]),
+    b.newerReport ? h("p", { class: "baseline-review", text: "A newer report is available for this destination. Review the baseline before changing it." }) : null,
+    h("div", { class: "baseline-providers" },
+      sample("Argo CD revision", b.application, b.argo),
+      sample("Kubernetes runtime", b.workload, b.kubernetes)),
+    h("p", { class: "evidence-help", text: here
+      ? "Only checks for this selection appear here. Deployment history below includes earlier and individual checks."
+      : "These checks belong to the selected observation. The evidence below belongs to the deployment you opened." }),
   );
 }
 
