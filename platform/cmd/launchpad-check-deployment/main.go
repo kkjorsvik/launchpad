@@ -19,13 +19,13 @@ func main() {
 	var ok bool
 	switch {
 	case len(args) == 2 && args[0] == "--select" && strings.TrimSpace(args[1]) != "":
-		ok = baseline(domain.ObservationID(args[1]))
-	case len(args) == 1 && args[0] == "--baseline":
-		ok = baseline("")
+		ok = baseline(domain.ObservationID(args[1]), false)
+	case len(args) == 1 && (args[0] == "--baseline" || args[0] == "--scheduled-baseline"):
+		ok = baseline("", args[0] == "--scheduled-baseline")
 	case len(args) == 1 && strings.TrimSpace(args[0]) != "" && !strings.HasPrefix(args[0], "-"):
 		ok = run(domain.ObservationID(args[0]), os.Stdout, operator.Argo, operator.Kubernetes, false)
 	default:
-		fmt.Fprintln(os.Stderr, "usage: launchpad-check-deployment OBSERVATION_ID | --select OBSERVATION_ID | --baseline")
+		fmt.Fprintln(os.Stderr, "usage: launchpad-check-deployment OBSERVATION_ID | --select OBSERVATION_ID | --baseline | --scheduled-baseline")
 		os.Exit(2)
 	}
 	if !ok {
@@ -56,7 +56,7 @@ func run(id domain.ObservationID, w io.Writer, argo func(domain.ObservationID) (
 	return json.NewEncoder(w).Encode(out) == nil && ae == nil && ke == nil
 }
 
-func baseline(id domain.ObservationID) bool {
+func baseline(id domain.ObservationID, scheduled bool) bool {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	db, err := postgres.Open(ctx, os.Getenv("LAUNCHPAD_DATABASE_URL"))
@@ -73,11 +73,22 @@ func baseline(id domain.ObservationID) bool {
 		}
 		return json.NewEncoder(os.Stdout).Encode(b) == nil
 	}
-	selection, err := db.ResolveBaseline(ctx, target)
+	skip, err := db.WithBaseline(ctx, target, func(selection postgres.Selection) error {
+		checks := operator.Checks{Selection: &selection}
+		if !run(selection.Observation(), os.Stdout, checks.Argo, checks.Kubernetes, true) {
+			return fmt.Errorf("incomplete baseline check")
+		}
+		return nil
+	})
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "No valid baseline for these settings. Check the target and select an observation.")
 		return false
 	}
-	checks := operator.Checks{Selection: &selection}
-	return run(selection.Observation(), os.Stdout, checks.Argo, checks.Kubernetes, true)
+	if skip == "" {
+		return true
+	}
+	if scheduled {
+		return json.NewEncoder(os.Stdout).Encode(map[string]string{"skipped": skip}) == nil
+	}
+	fmt.Fprintln(os.Stderr, "Baseline check skipped:", skip)
+	return false
 }

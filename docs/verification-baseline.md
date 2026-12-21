@@ -2,7 +2,7 @@
 
 An operator selects one observation for a service and environment. A report
 can suggest a review. Only another explicit selection changes the baseline.
-There is no scheduler, web trigger or deployment action.
+Only the [opt-in devlab CronJob](../packaging/kubernetes/devlab/schedule/README.md) schedules checks. There is no web trigger or deployment action.
 
 ## Configure and run
 
