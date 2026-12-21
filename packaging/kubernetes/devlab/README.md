@@ -55,3 +55,5 @@ provider). Copy and edit it to match your installation, or point `DEVLAB_OVERLAY
 - A tag that does not change (a clean tree at the same commit) needs `--restart` to pick up a rebuilt image.
 - Local test clusters are not evidence for your production network: for example K3s's bundled network-policy controller
   behaves differently from Cilium. Treat the NetworkPolicy results here as indicative only.
+
+The [suspended sleeper CronJob](schedule/README.md) is a separate opt-in experiment. Neither the overlay nor the deploy script installs it.

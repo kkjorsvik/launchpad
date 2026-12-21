@@ -131,6 +131,23 @@ func TestRuntimeHistory(t *testing.T) {
 	ac, err := argo.New(a, "fixture", roots)
 	must(err)
 	target := VerificationTarget{Argo: a, Kubernetes: client.Binding(), KubeOrigin: srv.URL}
+	assertSkip := func(target VerificationTarget, reason string) {
+		t.Helper()
+		counts := func() [2]int64 {
+			var n [2]int64
+			must(s.pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM argo_checks WHERE run_id=$1),(SELECT count(*) FROM runtime_checks WHERE run_id=$1)`, id).Scan(&n[0], &n[1]))
+			return n
+		}
+		before, n := counts(), reads.Load()
+		skip, e := s.WithBaseline(ctx, target, func(b Selection) error {
+			t.Fatal("skip entered provider callback")
+			return nil
+		})
+		if e != nil || skip != reason || reads.Load() != n || counts() != before {
+			t.Fatalf("expected %s without reads or writes, got %q %v", reason, skip, e)
+		}
+	}
+	assertSkip(target, "missing_baseline")
 	t.Run("explicit selection", func(t *testing.T) {
 		mode.Store(0)
 		if _, err = s.ResolveBaseline(ctx, target); err != domain.ErrNotFound {
@@ -237,12 +254,42 @@ func TestRuntimeHistory(t *testing.T) {
 		if _, err = selected.CheckRuntime(ctx, s, client); err != nil {
 			t.Fatal(err)
 		}
+		t.Run("lock spans both providers and releases on failure", func(t *testing.T) {
+			skip, e := s.WithBaseline(ctx, target, func(b Selection) error {
+				assertSkip(target, "overlap")
+				other := target
+				other.Argo.Environment = "env_other"
+				other.Kubernetes.Environment = "env_other"
+				assertSkip(other, "missing_baseline")
+				mode.Store(2)
+				a, err := b.CheckArgo(ctx, s, ac)
+				mode.Store(0)
+				if err != nil || a.Result != "denied" {
+					t.Fatal(a, err)
+				}
+				assertSkip(target, "overlap")
+				k, err := b.CheckRuntime(ctx, s, client)
+				if err != nil || k.Result != "confirmed" {
+					t.Fatal(k, err)
+				}
+				assertSkip(target, "overlap")
+				return domain.ErrNotFound // callback errors must never become resolution skips
+			})
+			if skip != "" || e != domain.ErrNotFound {
+				t.Fatal(skip, e)
+			}
+			skip, e = s.WithBaseline(ctx, target, func(b Selection) error { _, err := b.CheckArgo(ctx, s, ac); return err })
+			if skip != "" || e != nil {
+				t.Fatal(skip, e)
+			}
+		})
 		n := reads.Load()
 		before := detail("synthetic-admin", 200)
 		if before.DestinationStatus != "eligible" || before.Argo.Result != "confirmed" || before.Kubernetes.Result != "confirmed" || before.Argo.ConfirmedAt == nil || before.Kubernetes.ConfirmedAt == nil {
 			t.Fatalf("initial: %+v", before)
 		}
 		invalid := func(status string) {
+			assertSkip(target, "destination_"+status)
 			t.Helper()
 			if _, err := s.ResolveBaseline(ctx, target); err != domain.ErrNotFound {
 				t.Fatalf("resolved %s: %v", status, err)

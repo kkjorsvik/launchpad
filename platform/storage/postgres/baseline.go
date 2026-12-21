@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/kkjorsvik/launchpad/platform/argo"
@@ -90,6 +91,10 @@ func (s *Store) SelectBaseline(ctx context.Context, t VerificationTarget, id dom
 // Resolve once for both checks. A concurrent selection cannot redirect
 // the second check or inherit results that are still in flight.
 func (s *Store) ResolveBaseline(ctx context.Context, t VerificationTarget) (Selection, error) {
+	return resolveBaseline(ctx, s.pool, t)
+}
+
+func resolveBaseline(ctx context.Context, q runtimeQuerier, t VerificationTarget) (Selection, error) {
 	hash, err := t.fingerprint()
 	if err != nil {
 		return Selection{}, err
@@ -97,7 +102,7 @@ func (s *Store) ResolveBaseline(ctx context.Context, t VerificationTarget) (Sele
 	var selected Selection
 	var stored []byte
 	k := t.Kubernetes
-	err = s.pool.QueryRow(ctx, `SELECT id,run_id,target_hash FROM verification_baselines
+	err = q.QueryRow(ctx, `SELECT id,run_id,target_hash FROM verification_baselines
  WHERE organization_id=$1 AND service_id=$2 AND environment_id=$3 ORDER BY id DESC LIMIT 1`, k.Organization, k.Service, k.Environment).Scan(&selected.id, &selected.observation, &stored)
 	if err != nil {
 		return Selection{}, observationError(err)
@@ -105,7 +110,7 @@ func (s *Store) ResolveBaseline(ctx context.Context, t VerificationTarget) (Sele
 	if !bytes.Equal(hash, stored) {
 		return Selection{}, ErrTargetChanged
 	}
-	if err = validateBaseline(ctx, s.pool, t, selected.observation); err != nil {
+	if err = validateBaseline(ctx, q, t, selected.observation); err != nil {
 		return Selection{}, err
 	}
 	selected.target = t
@@ -156,4 +161,58 @@ func readBaseline(ctx context.Context, tx pgx.Tx, org domain.OrganizationID, ser
 		return nil, nil
 	}
 	return &b, err
+}
+
+// WithBaseline holds a target-scoped transaction lock through both independent
+// writes. The callback uses separate connections so a failed write cannot
+// abort the other check. Only resolution errors can become baseline skips.
+func (s *Store) WithBaseline(ctx context.Context, t VerificationTarget, check func(Selection) error) (skip string, err error) {
+	k := t.Kubernetes
+	key, err := json.Marshal([]string{"launchpad.baseline", string(k.Organization), string(k.Service), string(k.Environment)})
+	if err != nil {
+		return "", err
+	}
+	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
+	if err != nil {
+		return "", err
+	}
+	defer func() {
+		// Provider deadlines can outlast the resolution context.
+		cleanup, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		if e := tx.Rollback(cleanup); e != nil {
+			skip = ""
+			err = e
+		}
+	}()
+	var locked bool
+	if err = tx.QueryRow(ctx, `SELECT pg_try_advisory_xact_lock(hashtextextended($1,0))`, string(key)).Scan(&locked); err != nil {
+		return "", err
+	}
+	if !locked {
+		return "overlap", nil
+	}
+	selected, err := resolveBaseline(ctx, tx, t)
+	switch err {
+	case domain.ErrNotFound:
+		b, e := readBaseline(ctx, tx, k.Organization, k.Service, k.Environment)
+		if e != nil {
+			return "", e
+		}
+		if b == nil {
+			return "missing_baseline", nil
+		}
+		if b.DestinationStatus != "eligible" {
+			return "destination_" + b.DestinationStatus, nil
+		}
+		return "invalid_baseline", nil
+	case ErrTargetChanged:
+		return "target_changed", nil
+	case ErrBaseline:
+		return "invalid_target_or_inputs", nil
+	case nil:
+		return "", check(selected)
+	default:
+		return "", err
+	}
 }
