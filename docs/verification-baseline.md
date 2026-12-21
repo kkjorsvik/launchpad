@@ -71,3 +71,14 @@ other can still record evidence.
   observation, showing the latest and last confirmation per provider. Only
   `--baseline` updates the separate selection summary. Historical confirmation
   does not imply current state or uninterrupted operation.
+
+## When the destination changes
+
+Authorized deployment detail includes `baseline.destination_status`. It compares the selected observation with the current registered destination on each read, without calling a provider.
+
+- `eligible` means the enabled binding still matches the selected revision. The CLI also checks local operator settings before contacting providers.
+- `disabled` takes precedence over a revision change because disabling advances the revision.
+- `revision_changed` means the enabled binding has a different revision, even if the previous settings were restored.
+- `unavailable` means the current binding or a usable match could not be established.
+
+For any invalid selection, treat the displayed checks and confirmations as historical. Restore an enabled destination if needed, then explicitly select a qualifying observation for its current revision. The new selection starts unchecked. Neither a newer report nor a provider outage changes destination eligibility or moves the selection. Older responses without this field leave status unreported.

@@ -135,7 +135,7 @@ func readBaseline(ctx context.Context, tx pgx.Tx, org domain.OrganizationID, ser
  SELECT * FROM verification_baselines
  WHERE organization_id=$1 AND service_id=$2 AND environment_id=$3 ORDER BY id DESC LIMIT 1
  )
- SELECT b.run_id,b.selected_at,b.application,b.workload,
+ SELECT b.run_id,b.selected_at,b.application,b.workload,`+destinationStatusSQL+`,
  EXISTS(SELECT 1 FROM deployment_observations newer
  WHERE newer.organization_id=$1 AND newer.service_id=$2 AND newer.environment_id=$3
  AND newer.binding_id=o.binding_id AND newer.binding_match='matched'
@@ -146,10 +146,11 @@ func readBaseline(ctx context.Context, tx pgx.Tx, org domain.OrganizationID, ser
  (SELECT max(checked_at) FROM runtime_checks WHERE baseline_id=b.id AND evidence->>'result'='confirmed')
  FROM current_selection b
  JOIN deployment_observations o ON (o.organization_id,o.id)=(b.organization_id,b.run_id)
+`+currentDestinationJoin+`
  LEFT JOIN LATERAL (SELECT result,checked_at FROM argo_checks WHERE baseline_id=b.id ORDER BY checked_at DESC,id DESC LIMIT 1) a ON true
  LEFT JOIN LATERAL (SELECT CASE WHEN evidence->>'reason'='mixed_digests' THEN 'mixed_digests'
  ELSE evidence->>'result' END AS result,checked_at FROM runtime_checks WHERE baseline_id=b.id ORDER BY checked_at DESC,id DESC LIMIT 1) k ON true`,
-		org, service, env).Scan(&b.Observation, &b.SelectedAt, &b.Application, &b.Workload, &b.NewerReport,
+		org, service, env).Scan(&b.Observation, &b.SelectedAt, &b.Application, &b.Workload, &b.DestinationStatus, &b.NewerReport,
 		&b.Argo.Result, &b.Argo.CheckedAt, &b.Argo.ConfirmedAt, &b.Kubernetes.Result, &b.Kubernetes.CheckedAt, &b.Kubernetes.ConfirmedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
