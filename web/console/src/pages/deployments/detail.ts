@@ -101,6 +101,10 @@ function reportedSection(run: ObservationRun): HTMLElement {
     "What the pipeline reported",
     facts([
       ...pipelineFacts(run),
+      ["GitOps result", r.run.job === "gitops-landed" && r.run.expectedGitOpsCommit && terminal?.result === "succeeded" &&
+        r.release.artifacts.some((a) => a.type === "oci-image")
+        ? "The pipeline reported that the GitOps change landed with the image digest shown below." : null],
+      ["Expected GitOps commit", r.run.expectedGitOpsCommit ? identifier(r.run.expectedGitOpsCommit) : "Not reported"],
       ["Run ID (opaque)", h("span", null, identifier(r.run.id), h("span", { class: "muted-text", text: " The identity of this run in Launchpad. A report that repeats it with a different attempt is a different run." }))],
       ["Kind", humanize(r.kind)],
       ["Release", releaseDetail(r.release)],
@@ -187,10 +191,40 @@ function bindingMatch(run: ObservationRun, role: "admin" | "member"): HTMLElemen
 }
 
 function verifiedSection(run: ObservationRun): HTMLElement {
+  const checks = run.argoChecks ?? [];
+  if (checks.length) {
+    const reasons: Record<string, string> = {
+      confirmed: "Confirmed at check time",
+      pending: "Pending synchronization",
+      mismatch: "Different revision synchronized. This check cannot establish whether the expected revision ran earlier.",
+      unavailable: "Provider unavailable",
+      denied: "Access denied",
+      incomplete: "Incomplete or inconsistent comparison",
+      ambiguous: "Ambiguous or multiple sources",
+    };
+    return h("section", { class: "evidence evidence-verified", attrs: { "data-evidence": "verified" } },
+      h("h3", { text: "Independent Argo CD checks" }),
+      h("p", { class: "evidence-help", text: "Synchronization compares Git revisions. Health describes the Application. Running images have not been checked." }),
+      ...checks.map((check, index) => h("div", null,
+        h("h4", { text: index === 0 ? "Latest check" : "Earlier confirmation" }),
+        facts([
+          ["Checked", time(check.checkedAt)],
+          ["Argo CD", check.provider],
+          ["Application (namespace/project/name)", check.application],
+          ["Revision check", reasons[check.result] ?? "Unrecognized result"],
+          ["Expected GitOps commit", identifier(check.expected)],
+          ["Observed GitOps commit", check.observed ? identifier(check.observed) : "Unavailable"],
+          ["Argo CD synchronization", check.sync || "Unavailable"],
+          ["Argo CD Application health", check.health || "Unavailable"],
+        ]),
+      )),
+    );
+  }
   return evidenceSection(
     "verified",
     "What Launchpad verified",
-    run.verified.length === 0 ? verifiedNone() : h("p", { text: `${run.verified.length} independent verification record${run.verified.length === 1 ? "" : "s"} exist; this console version cannot display them.` }),
+    h("p", { text: run.reported.run.expectedGitOpsCommit ? "No Argo CD check recorded." : "Exact revision verification unavailable. The pipeline did not report an expected GitOps commit." }),
+    verifiedNone(),
   );
 }
 

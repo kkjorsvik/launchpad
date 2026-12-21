@@ -146,8 +146,9 @@ Run view example (synthetic):
 Event views separately expose reported (occurred_at and data), derived
 (received_at, ingest_seq, flags) and identity (reporter_id, credential_id).
 No credential secret or verifier is returned. A selected terminal is source
-evidence even when derived state is disputed. No independent verification
-or approval assessment is asserted.
+evidence even when derived state is disputed. No approval assessment is asserted. Optional `run.expected_gitops_commit`
+carries a full lowercase 40-hex GitOps commit. Only the authorized detail GET
+may include `argo_checks`. See the [evidence contract](../../docs/argo-evidence.md).
 
 ## Limits and errors
 
@@ -179,7 +180,7 @@ never reflected:
 Relative to the architecture proposal, arbitrary details, unrestricted URLs, free text,
 durations, external request links and field-level error paths remain deferred. Bounded
 external pipeline references are now supported (see below).
-Rejection auditing, independent verification, federated identity, global
+Rejection auditing, federated identity, global
 rate limiting and large-scale query optimization are follow-up work. Scope
 authorization and successful ingestion audits remain atomic; no deployment
 execution or infrastructure access is introduced.

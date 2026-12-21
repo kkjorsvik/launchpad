@@ -39,6 +39,8 @@ func prepareIntegration(args []string, stdin io.Reader, lookup func(string) (str
 	f := flags("prepare " + system)
 	target := f.String("target", "", "")
 	output := f.String("output", "", "")
+	sourceCommit := f.String("source-commit", "", "")
+	expected := f.String("expected-gitops-commit", "", "")
 	digest := f.String("digest", "", "")
 	job := f.String("job", "", "")
 	attemptFlag := f.Int("attempt", 0, "")
@@ -101,6 +103,12 @@ func prepareIntegration(args []string, stdin io.Reader, lookup func(string) (str
 			ref.URL = server + "/" + repo + "/actions/runs/" + runID
 		}
 	}
+	if *sourceCommit != "" {
+		if *expected == "" {
+			return invalid()
+		}
+		commit = *sourceCommit
+	}
 	if domain.ValidateReleaseSource(commit) != nil || domain.ValidateImageDigest(*digest) != nil || !identifier.MatchString(*job) || len(*job) > 80 || attempt < 1 || attempt > 2147483647 {
 		return invalid()
 	}
@@ -157,7 +165,14 @@ func prepareIntegration(args []string, stdin io.Reader, lookup func(string) (str
 	}
 	// Retain the earlier examples' repository/run/job hash exactly.
 	id := sha256.Sum256([]byte(key + ":" + *job))
-	config.Header["run"], _ = json.Marshal(map[string]any{"id": hex.EncodeToString(id[:]), "attempt": attempt, "reference": ref})
+	run := map[string]any{"id": hex.EncodeToString(id[:]), "attempt": attempt, "reference": ref}
+	if *expected != "" {
+		if !observations.ValidGitOpsCommit(*expected) {
+			return invalid()
+		}
+		run["expected_gitops_commit"] = *expected
+	}
+	config.Header["run"], _ = json.Marshal(run)
 	a := config.Artifact
 	a.Digest = *digest
 	if a.Type == domain.ArtifactStaticBundle {

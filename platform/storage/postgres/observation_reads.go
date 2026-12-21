@@ -48,6 +48,10 @@ func (store *Store) GetVisibleDeploymentObservation(ctx context.Context, actor d
 		return domain.ObservationRun{}, observationError(err)
 	}
 	projectObservation(&run, stored, now, 0)
+	run.ArgoChecks, err = readArgoChecks(ctx, tx, org, id)
+	if err != nil {
+		return domain.ObservationRun{}, observationError(err)
+	}
 	if err := tx.Commit(ctx); err != nil {
 		return domain.ObservationRun{}, observationError(err)
 	}

@@ -91,6 +91,7 @@ describe("deployment detail", () => {
     const verified = section("verified");
     expect(textOf(verified)).toContain("Nothing. Launchpad has not independently checked");
     expect(verified.querySelector(".verified-empty")).not.toBeNull();
+    expect(textOf(verified)).toContain("did not report an expected GitOps commit");
     expect(textOf(root)).not.toMatch(/\bverified by launchpad\b/i);
   });
 
@@ -376,4 +377,24 @@ describe("deployment detail shows the exact registered revision the report refer
     await settle();
     expect(calls.map((call) => call.url.pathname)).not.toContain("/v1/services/svc_catalog/destination-bindings/binding_example/revisions/2");
   });
+});
+
+it("keeps earlier Argo confirmation apart from current health and the original report", async () => {
+  const expected = "c".repeat(40);
+  const check = { provider: "https://argo.test", application: "argo/default/app", expected_revision: expected,
+    observed_revision: expected, sync: "Synced", health: "Healthy", result: "confirmed", checked_at: "2026-12-02T10:02:00Z" };
+  const run = runJson();
+  run.identity.source.system = "woodpecker";
+  run.reported.run.job = "gitops-landed";
+  run.reported.run.expected_gitops_commit = expected;
+  run.argo_checks = [{ ...check, observed_revision: "d".repeat(40), result: "mismatch", checked_at: "2026-12-02T10:03:00Z" }, check];
+  stubFetch({ [runRoute]: () => run, [eventsRoute]: () => page([finishEventJson()]) });
+  mountDetail();
+  await settle();
+  expect(textOf(section("reported"))).toContain("Expected GitOps commit");
+  expect(textOf(section("reported"))).toContain("GitOps change landed");
+  const evidence = textOf(section("verified"));
+  expect(evidence).toMatch(/Latest check.*Different revision synchronized.*Healthy.*Earlier confirmation.*Confirmed at check time/);
+  expect(evidence).not.toContain("Nothing.");
+  expect(textOf(section("reported"))).not.toContain("Healthy");
 });
