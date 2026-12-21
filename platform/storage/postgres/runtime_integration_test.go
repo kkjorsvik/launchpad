@@ -286,9 +286,15 @@ func TestRuntimeHistory(t *testing.T) {
 		n := reads.Load()
 		checkSummary := func(want domain.VerificationBaseline) {
 			t.Helper()
-			page, e := s.ServiceOperationalSummaries(ctx, f.admin.ID, org, domain.ServiceSummaryQuery{Range: domain.Range30Days, Limit: 1, ServiceID: h.ServiceID})
-			if e != nil || len(page.Items) != 1 {
-				t.Fatal(e)
+			// Compare both HTTP projections after JSON decoding. A database
+			// timestamp can have a distinct Go location for the same instant.
+			req := httptest.NewRequest(http.MethodGet, "/v1/service-summaries?range=7d&service_id="+string(h.ServiceID), nil)
+			req.Header.Set("Authorization", "Bearer synthetic-admin")
+			w := httptest.NewRecorder()
+			handler.ServeHTTP(w, req)
+			var page domain.ServiceSummaryPage
+			if e := json.Unmarshal(w.Body.Bytes(), &page); w.Code != 200 || e != nil || len(page.Items) != 1 {
+				t.Fatalf("summary HTTP %d: %v", w.Code, e)
 			}
 			for _, env := range page.Items[0].Environments {
 				if env.ID == h.EnvironmentID {
