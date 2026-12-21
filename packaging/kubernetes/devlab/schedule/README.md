@@ -45,7 +45,7 @@ lab logs job/JOB_NAME
 lab patch cronjob sleeper-baseline --type=merge -p '{"spec":{"suspend":true}}'
 ```
 
-The 15-minute schedule allows 30 seconds for a missed start, including after resumption. Each Job gets 60 seconds, no retries and no concurrent scheduled Job. Two successful Jobs and one failed Job are retained. Suspension does not cancel active Jobs.
+The 15-minute schedule allows 30 seconds for a missed start, including after resumption. Each Job gets 60 seconds, no Job retries and no concurrent scheduled Job. Before locking, scheduled mode retries initial database network failures up to four times at one-second intervals within the ten-second resolution deadline. It never retries a provider read or evidence write. Two successful Jobs and one failed Job are retained. Suspension does not cancel active Jobs.
 
 Both manual `--baseline` and `--scheduled-baseline` try the same PostgreSQL transaction advisory lock for the organization, service and environment before resolving the selection. Keep database idle transaction timeouts longer than the combined checks. The lock lasts through both independent checks and releases on rollback or disconnect. Explicit observation-ID checks and selection are separate operations. An in-flight check stays attached to its original selection.
 

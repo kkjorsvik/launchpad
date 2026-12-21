@@ -3,8 +3,10 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"strings"
 	"time"
@@ -59,7 +61,22 @@ func run(id domain.ObservationID, w io.Writer, argo func(domain.ObservationID) (
 func baseline(id domain.ObservationID, scheduled bool) bool {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	db, err := postgres.Open(ctx, os.Getenv("LAUNCHPAD_DATABASE_URL"))
+	dsn := os.Getenv("LAUNCHPAD_DATABASE_URL")
+	db, err := postgres.Open(ctx, dsn)
+	// A new devlab Pod can reach DNS before its network policy permits
+	// PostgreSQL. Retry only initial network failures, never a check or write.
+	for attempt := 1; scheduled && attempt < 5 && err != nil; attempt++ {
+		var network *net.OpError
+		if !errors.As(err, &network) {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			return false
+		case <-time.After(time.Second):
+		}
+		db, err = postgres.Open(ctx, dsn)
+	}
 	if err != nil {
 		return false
 	}
