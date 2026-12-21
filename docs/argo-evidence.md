@@ -19,9 +19,9 @@ adds an append-only check history. Deployment execution stays disabled.
    Application can have synchronized the expected revision. A healthy
    Application at another revision cannot establish that it did.
 
-The console shows these facts on deployment detail. There is no inspection
-of running images, polling of CI, scheduled refresh or inference about
-whether the pipeline or Launchpad caused a sync.
+The console shows these facts on deployment detail. This check does
+not inspect images, poll CI, schedule refreshes or infer who caused a sync.
+See [Kubernetes evidence](kubernetes-evidence.md) for a separate runtime check.
 
 ## Reporting contract
 
