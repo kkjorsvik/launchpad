@@ -31,7 +31,7 @@ export function renderDeploymentDetail(root: HTMLElement, context: DetailContext
       if (disposed) return;
       const eventList = [...events.items];
       const timeline = h("div", { class: "timeline-host" });
-      mount(root, back, header(run, context.directory), banner(run), h("div", { class: "evidence-stack" }, identitySection(run, context.role), reportedSection(run), derivedSection(run, context.directory, context.role, controller.signal), verifiedSection(run)), h("section", { class: "panel timeline-panel", attrs: { "aria-labelledby": "timeline-title" } }, h("h3", { text: "Event timeline", attrs: { id: "timeline-title" } }), h("p", { class: "evidence-help", text: "Each event shows two clocks: when the reporter says it happened (reported) and when Launchpad received it (derived). Only the receipt time is Launchpad's own." }), timeline));
+      mount(root, back, header(run, context.directory), banner(run), h("div", { class: "evidence-stack" }, identitySection(run, context.role), reportedSection(run), derivedSection(run, context.directory, context.role, controller.signal), verifiedSection(run), runtimeSection(run)), h("section", { class: "panel timeline-panel", attrs: { "aria-labelledby": "timeline-title" } }, h("h3", { text: "Event timeline", attrs: { id: "timeline-title" } }), h("p", { class: "evidence-help", text: "Each event shows two clocks: when the reporter says it happened (reported) and when Launchpad received it (derived). Only the receipt time is Launchpad's own." }), timeline));
       renderTimeline(timeline, eventList, events.nextAfter, async (cursor) => {
         const next = await listObservationEvents(id, cursor, controller.signal);
         eventList.push(...next.items);
@@ -190,6 +190,28 @@ function bindingMatch(run: ObservationRun, role: "admin" | "member"): HTMLElemen
   );
 }
 
+function runtimeSection(run: ObservationRun): HTMLElement | null {
+  if (!run.runtimeChecks?.length) return null;
+  return h("section", { class: "evidence evidence-verified", attrs: { "data-evidence": "runtime" } },
+    h("h3", { text: "Kubernetes runtime images" }),
+    ...run.runtimeChecks.map((check, index) => {
+      const ids = [...new Set(check.replicas.map((r) => r.imageID))];
+      return h("div", null,
+        h("h4", { text: index === 0 ? "Latest runtime check" : "Earlier runtime confirmation" }),
+        facts([
+          ["Checked", time(check.checkedAt)],
+          ["Cluster / namespace / Deployment / container", [check.cluster, check.namespace, check.deployment, check.container].join(" / ")],
+          ["Runtime result", humanize(check.result) + " · " + humanize(check.reason)],
+          ["Registered digest", check.expected ? identifier(check.expected, "digest") : "Unresolved"],
+          ["Declared image", check.declared ? identifier(check.declared) : "Unavailable"],
+          ["Replicas", check.declared ? `${check.running} running · ${check.active} active · ${check.desired} desired · ${check.terminating} terminating (excluded)` : "Unavailable"],
+          ["Runtime image IDs", ids.length ? h("div", null, ...ids.map((id) => h("div", null, identifier(id)))) : "No supported identity"],
+        ]),
+      );
+    }),
+  );
+}
+
 function verifiedSection(run: ObservationRun): HTMLElement {
   const checks = run.argoChecks ?? [];
   if (checks.length) {
@@ -204,7 +226,7 @@ function verifiedSection(run: ObservationRun): HTMLElement {
     };
     return h("section", { class: "evidence evidence-verified", attrs: { "data-evidence": "verified" } },
       h("h3", { text: "Independent Argo CD checks" }),
-      h("p", { class: "evidence-help", text: "Synchronization compares Git revisions. Health describes the Application. Running images have not been checked." }),
+      h("p", { class: "evidence-help", text: "Synchronization compares Git revisions. Health describes the Application. Neither establishes the running image." }),
       ...checks.map((check, index) => h("div", null,
         h("h4", { text: index === 0 ? "Latest check" : "Earlier confirmation" }),
         facts([
@@ -227,7 +249,7 @@ function verifiedSection(run: ObservationRun): HTMLElement {
     "verified",
     "What Launchpad verified",
     h("p", { text: run.reported.run.expectedGitOpsCommit ? "No Argo CD check recorded." : "Exact revision verification unavailable. The pipeline did not report an expected GitOps commit." }),
-    verifiedNone(),
+    run.runtimeChecks?.length ? null : verifiedNone(),
   );
 }
 

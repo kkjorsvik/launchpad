@@ -259,6 +259,28 @@
         flags: strList(optArr(derived.flags, `${path}.derived.flags`), `${path}.derived.flags`),
         terminalEventId: optStr(derived.terminal_event_id, `${path}.derived.terminal_event_id`)
       },
+      runtimeChecks: optArr(o.runtime_checks, "runtime_checks").map((item) => {
+        const c = rec(item, "runtime_check");
+        return {
+          cluster: str(c.cluster, "cluster"),
+          namespace: str(c.namespace, "namespace"),
+          deployment: str(c.deployment, "deployment"),
+          container: str(c.container, "container"),
+          expected: str(c.expected_digest, "expected_digest"),
+          declared: str(c.declared_image, "declared_image"),
+          result: str(c.result, "result"),
+          reason: str(c.reason, "reason"),
+          checkedAt: str(c.checked_at, "checked_at"),
+          desired: num(c.desired, "desired"),
+          active: num(c.active, "active"),
+          running: num(c.running, "running"),
+          terminating: num(c.terminating, "terminating"),
+          replicas: optArr(c.replicas, "replicas").map((row2) => {
+            const replica = rec(row2, "replica");
+            return { pod: str(replica.pod, "pod"), imageID: str(replica.image_id, "image_id") };
+          })
+        };
+      }),
       argoChecks: optArr(o.argo_checks, "argo_checks").map((item) => {
         const check = rec(item, "argo_check");
         return {
@@ -3039,7 +3061,7 @@
         if (disposed) return;
         const eventList = [...events.items];
         const timeline = h("div", { class: "timeline-host" });
-        mount(root, back, header(run, context.directory), banner(run), h("div", { class: "evidence-stack" }, identitySection(run, context.role), reportedSection(run), derivedSection(run, context.directory, context.role, controller.signal), verifiedSection(run)), h("section", { class: "panel timeline-panel", attrs: { "aria-labelledby": "timeline-title" } }, h("h3", { text: "Event timeline", attrs: { id: "timeline-title" } }), h("p", { class: "evidence-help", text: "Each event shows two clocks: when the reporter says it happened (reported) and when Launchpad received it (derived). Only the receipt time is Launchpad's own." }), timeline));
+        mount(root, back, header(run, context.directory), banner(run), h("div", { class: "evidence-stack" }, identitySection(run, context.role), reportedSection(run), derivedSection(run, context.directory, context.role, controller.signal), verifiedSection(run), runtimeSection(run)), h("section", { class: "panel timeline-panel", attrs: { "aria-labelledby": "timeline-title" } }, h("h3", { text: "Event timeline", attrs: { id: "timeline-title" } }), h("p", { class: "evidence-help", text: "Each event shows two clocks: when the reporter says it happened (reported) and when Launchpad received it (derived). Only the receipt time is Launchpad's own." }), timeline));
         renderTimeline(timeline, eventList, events.nextAfter, async (cursor) => {
           const next = await listObservationEvents(id, cursor, controller.signal);
           eventList.push(...next.items);
@@ -3183,6 +3205,31 @@
       binding.reference ? h("div", { class: "muted-text" }, `Binding ${binding.reference.id} revision ${binding.reference.revision}${binding.disabled ? " (disabled)" : ""}`, role === "admin" ? h("span", null, " ", h("a", { attrs: { href: buildHash(["destinations", binding.reference.id]) }, text: "View registered destination" })) : null) : null
     );
   }
+  function runtimeSection(run) {
+    if (!run.runtimeChecks?.length) return null;
+    return h(
+      "section",
+      { class: "evidence evidence-verified", attrs: { "data-evidence": "runtime" } },
+      h("h3", { text: "Kubernetes runtime images" }),
+      ...run.runtimeChecks.map((check, index) => {
+        const ids = [...new Set(check.replicas.map((r) => r.imageID))];
+        return h(
+          "div",
+          null,
+          h("h4", { text: index === 0 ? "Latest runtime check" : "Earlier runtime confirmation" }),
+          facts([
+            ["Checked", time(check.checkedAt)],
+            ["Cluster / namespace / Deployment / container", [check.cluster, check.namespace, check.deployment, check.container].join(" / ")],
+            ["Runtime result", humanize(check.result) + " \xB7 " + humanize(check.reason)],
+            ["Registered digest", check.expected ? identifier(check.expected, "digest") : "Unresolved"],
+            ["Declared image", check.declared ? identifier(check.declared) : "Unavailable"],
+            ["Replicas", check.declared ? `${check.running} running \xB7 ${check.active} active \xB7 ${check.desired} desired \xB7 ${check.terminating} terminating (excluded)` : "Unavailable"],
+            ["Runtime image IDs", ids.length ? h("div", null, ...ids.map((id) => h("div", null, identifier(id)))) : "No supported identity"]
+          ])
+        );
+      })
+    );
+  }
   function verifiedSection(run) {
     const checks = run.argoChecks ?? [];
     if (checks.length) {
@@ -3199,7 +3246,7 @@
         "section",
         { class: "evidence evidence-verified", attrs: { "data-evidence": "verified" } },
         h("h3", { text: "Independent Argo CD checks" }),
-        h("p", { class: "evidence-help", text: "Synchronization compares Git revisions. Health describes the Application. Running images have not been checked." }),
+        h("p", { class: "evidence-help", text: "Synchronization compares Git revisions. Health describes the Application. Neither establishes the running image." }),
         ...checks.map((check, index) => h(
           "div",
           null,
@@ -3222,7 +3269,7 @@
       "verified",
       "What Launchpad verified",
       h("p", { text: run.reported.run.expectedGitOpsCommit ? "No Argo CD check recorded." : "Exact revision verification unavailable. The pipeline did not report an expected GitOps commit." }),
-      verifiedNone()
+      run.runtimeChecks?.length ? null : verifiedNone()
     );
   }
   function eventTitle(event) {

@@ -174,6 +174,7 @@ type ObservationRun struct {
 	Derived                 ObservationProjection
 	Provenance              string
 	AuthorizationAssessment string
+	RuntimeChecks           []RuntimeCheck
 	ArgoChecks              []ArgoCheck
 	Verified                ObservationVerifiedEvidence
 }

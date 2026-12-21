@@ -236,6 +236,7 @@ type observationDerivedResponse struct {
 	TerminalEventID string                          `json:"terminal_event_id,omitempty"`
 }
 type observationResponse struct {
+	RuntimeChecks           []domain.RuntimeCheck       `json:"runtime_checks,omitempty"`
 	ArgoChecks              []domain.ArgoCheck          `json:"argo_checks,omitempty"`
 	ID                      domain.ObservationID        `json:"id"`
 	Provenance              string                      `json:"provenance"`
@@ -250,7 +251,7 @@ func formatObservation(run domain.ObservationRun) observationResponse {
 	h := run.Reported
 	p := run.Derived
 	c := run.Correlation
-	out := observationResponse{ArgoChecks: run.ArgoChecks, ID: run.ID, Provenance: "externally_observed", AuthorizationAssessment: "not_evaluated", Identity: observationIdentityResponse{ReporterID: run.ReporterID, Source: machineSourceResponse{System: h.Source.System, Instance: h.Source.Instance}},
+	out := observationResponse{RuntimeChecks: run.RuntimeChecks, ArgoChecks: run.ArgoChecks, ID: run.ID, Provenance: "externally_observed", AuthorizationAssessment: "not_evaluated", Identity: observationIdentityResponse{ReporterID: run.ReporterID, Source: machineSourceResponse{System: h.Source.System, Instance: h.Source.Instance}},
 		Reported: observationReportedResponse{Run: observationExternalRunDTO{ID: h.ExternalRunID, Attempt: &h.Attempt, Job: h.Job, Reference: h.Pipeline, ExpectedGitOpsCommit: h.ExpectedGitOpsCommit}, Kind: h.Kind, Release: formatObservationRelease(h.Release), Destination: observationDestinationDTO{Type: h.Destination.Type, Locator: h.Destination.Locator}, Binding: formatObservationBinding(h.Binding), StartedAt: p.StartedAt, FinishedAt: p.FinishedAt},
 		Derived:  observationDerivedResponse{ServiceID: h.ServiceID, EnvironmentID: h.EnvironmentID, State: p.State, Stale: p.Stale, Release: observationReleaseMatchResponse{ID: c.ReleaseID, Match: c.ReleaseMatch, ArtifactIDs: append([]domain.ReleaseArtifactID{}, c.ArtifactIDs...), SourceMismatch: c.SourceMismatch}, Binding: observationBindingMatchResponse{Reference: formatObservationBinding(c.Binding), Match: c.BindingMatch, Disabled: c.BindingDisabled}, FirstReceivedAt: run.FirstReceivedAt, LastReceivedAt: p.LastReceivedAt, EventCount: p.EventCount, Flags: append([]string{}, p.Flags...)}, Verified: []struct{}{}}
 	if h.PreviousRelease != nil {

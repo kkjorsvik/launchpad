@@ -417,3 +417,24 @@ it.each([
   expect(evidence).toContain("Application healthHealthy");
   expect(evidence).not.toMatch(/queued|pending|deployed|is synchronized|confirmed at check time/i);
 });
+
+it("separates a runtime mismatch and the historical match from Argo and the report", async () => {
+  const previous = {
+    cluster: "lab", namespace: "runtime", deployment: "sleeper", container: "app",
+    expected_digest: digest, declared_image: "example.test/app@" + digest,
+    result: "confirmed", reason: "all_running_match", checked_at: "2026-12-02T10:05:00Z",
+    running: 1, desired: 1, active: 1, terminating: 0, replicas: [{ pod: "pod-a", image_id: "example.test/app@" + digest }],
+  };
+  const latest = { ...previous, checked_at: "2026-12-02T11:00:00Z", result: "mismatch", reason: "different_manifest",
+    replicas: [{pod: "pod-b", image_id: "example.test/app@sha256:" + "b".repeat(64)}] };
+  const run = runJson({ runtime_checks: [latest, previous] });
+  stubFetch({ [runRoute]: () => run, [eventsRoute]: () => page([finishEventJson()]) });
+  mountDetail();
+  await settle();
+  const runtime = section("runtime");
+  expect(textOf(runtime)).toMatch(/Latest runtime check.*Mismatch.*Earlier runtime confirmation.*Confirmed/);
+  expect(textOf(runtime)).toContain("lab / runtime / sleeper / app");
+  expect([...runtime.querySelectorAll("time")].map(t => t.dateTime)).toEqual([latest.checked_at, previous.checked_at]);
+  expect(textOf(section("reported"))).toContain("Succeeded");
+  expect(textOf(section("verified"))).not.toContain("Nothing.");
+});
