@@ -82,3 +82,11 @@ Authorized deployment detail includes `baseline.destination_status`. It compares
 - `unavailable` means the current binding or a usable match could not be established.
 
 For any invalid selection, treat the displayed checks and confirmations as historical. Restore an enabled destination if needed, then explicitly select a qualifying observation for its current revision. The new selection starts unchecked. Neither a newer report nor a provider outage changes destination eligibility or moves the selection. Older responses without this field leave status unreported.
+
+## Reading freshness
+
+Service detail uses the existing service-filtered `GET /v1/service-summaries?service_id=…&range=7d` response. Each authorized environment can include an optional `baseline` with the same fields as deployment detail. The selection is independent of the report window and recent deployment list. General catalog pages omit this evidence.
+
+Each provider's latest sample is **Recent** for less than 30 minutes from its own `checked_at` and **Stale** at 30 minutes or later. This allows two nominal 15-minute devlab intervals. It is a display threshold, independent of any configured schedule. The browser clock ages the displayed sample without polling. A future check time indicates a clock discrepancy. Unchecked selections have no sample.
+
+A stale mismatch remains a mismatch at its check time. A recent unavailable result may have an older last confirmation. Disabled or changed destinations mark the selected evidence as historical. Reports, skipped Jobs and page reloads cannot advance either provider timestamp. Reload to fetch new evidence. Neither age nor outcome establishes current workload health or whether scheduling is active.

@@ -203,6 +203,15 @@ func (store *Store) ServiceOperationalSummaries(ctx context.Context, actor domai
 	if len(ids) == 0 {
 		return out, tx.Commit(ctx)
 	}
+	// Only service detail needs verification evidence. Scope to the visible
+	// page, never the caller's unverified filter. One query covers all environments.
+	var baselines map[domain.EnvironmentID]*domain.VerificationBaseline
+	if q.ServiceID != "" && len(ids) == 1 && domain.ServiceID(ids[0]) == q.ServiceID {
+		baselines, err = readBaselines(ctx, tx, org, q.ServiceID, "")
+		if err != nil {
+			return out, err
+		}
+	}
 	// Environments and current bindings in one query. No locator/provider/auth
 	// details are selected; historical observations carry their original reference.
 	rows, err := tx.Query(ctx, `SELECT se.service_id,e.id,e.name,e.slug,b.id,r.revision,r.destination_type,r.enabled
@@ -232,6 +241,7 @@ func (store *Store) ServiceOperationalSummaries(ctx context.Context, actor domai
 		if bid != nil && rev != nil && typ != nil && enabled != nil {
 			e.Destination = &domain.SummaryDestination{ID: *bid, Revision: *rev, Type: *typ, Enabled: *enabled}
 		}
+		e.Baseline = baselines[e.ID]
 		item := &out.Items[index[svc]]
 		envIndex[pair{svc, e.ID}] = len(item.Environments)
 		item.Environments = append(item.Environments, e)

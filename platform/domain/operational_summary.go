@@ -192,11 +192,12 @@ type SummaryDestination struct {
 	Enabled  bool                 `json:"enabled"`
 }
 type SummaryEnvironment struct {
-	ID                       EnvironmentID       `json:"id"`
-	Name                     string              `json:"name"`
-	Slug                     string              `json:"slug"`
-	Destination              *SummaryDestination `json:"destination"`
-	LatestReportedDeployment *SummaryObservation `json:"latest_reported_deployment"`
+	Baseline                 *VerificationBaseline `json:"baseline,omitempty"`
+	ID                       EnvironmentID         `json:"id"`
+	Name                     string                `json:"name"`
+	Slug                     string                `json:"slug"`
+	Destination              *SummaryDestination   `json:"destination"`
+	LatestReportedDeployment *SummaryObservation   `json:"latest_reported_deployment"`
 }
 type SummaryRelease struct {
 	ID           ReleaseID `json:"id"`

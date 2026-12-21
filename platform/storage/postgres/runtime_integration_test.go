@@ -284,7 +284,24 @@ func TestRuntimeHistory(t *testing.T) {
 			}
 		})
 		n := reads.Load()
+		checkSummary := func(want domain.VerificationBaseline) {
+			t.Helper()
+			page, e := s.ServiceOperationalSummaries(ctx, f.admin.ID, org, domain.ServiceSummaryQuery{Range: domain.Range30Days, Limit: 1, ServiceID: h.ServiceID})
+			if e != nil || len(page.Items) != 1 {
+				t.Fatal(e)
+			}
+			for _, env := range page.Items[0].Environments {
+				if env.ID == h.EnvironmentID {
+					if !reflect.DeepEqual(env.Baseline, &want) {
+						t.Fatalf("summary differs from detail: %+v vs %+v", env.Baseline, want)
+					}
+					return
+				}
+			}
+			t.Fatal("missing environment")
+		}
 		before := detail("synthetic-admin", 200)
+		checkSummary(before)
 		if before.DestinationStatus != "eligible" || before.Argo.Result != "confirmed" || before.Kubernetes.Result != "confirmed" || before.Argo.ConfirmedAt == nil || before.Kubernetes.ConfirmedAt == nil {
 			t.Fatalf("initial: %+v", before)
 		}
@@ -299,6 +316,7 @@ func TestRuntimeHistory(t *testing.T) {
 			}
 			want := before
 			want.DestinationStatus = status
+			checkSummary(want)
 			if got := detail("synthetic-admin", 200); !reflect.DeepEqual(got, want) {
 				t.Fatalf("unexpected baseline after %s: %+v", status, got)
 			}

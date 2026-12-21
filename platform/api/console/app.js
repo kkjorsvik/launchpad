@@ -642,6 +642,7 @@
       id: str(e.id, `${path}.id`),
       name: str(e.name, `${path}.name`),
       slug: str(e.slug, `${path}.slug`),
+      baseline: e.baseline == null ? void 0 : parseBaseline(e.baseline),
       destination: d ? { id: str(d.id, `${path}.destination.id`), revision: num(d.revision, `${path}.destination.revision`), type: str(d.type, `${path}.destination.type`), enabled: bool(d.enabled, `${path}.destination.enabled`) } : null,
       latestReportedDeployment: e.latest_reported_deployment === void 0 || e.latest_reported_deployment === null ? null : parseActivityRun(e.latest_reported_deployment, `${path}.latest_reported_deployment`)
     };
@@ -2411,33 +2412,6 @@
     return id.length > 18 ? `${id.slice(0, 16)}\u2026` : id;
   }
 
-  // src/lib/pipeline.ts
-  function pipelineTitle(reference) {
-    return reference.label ?? `${reference.repository} #${reference.number}`;
-  }
-  function pipelineParts(reference, attempt) {
-    const parts = [];
-    if (reference.label) parts.push(reference.repository);
-    if (reference.workflow) parts.push(`workflow ${reference.workflow}`);
-    if (attempt !== void 0 && attempt > 0) parts.push(`attempt ${attempt}`);
-    return parts;
-  }
-  function pipelineLink(reference, instance) {
-    const raw = reference.url;
-    if (raw === void 0) return { link: null, reason: "none" };
-    if (raw.length > 768 || /[\\\s]/.test(raw) || !raw.startsWith("https://") || /\/\/.*\/\/|\/\.\.?(\/|$)/.test(raw.slice("https://".length - 2))) return { link: null, reason: "unsafe" };
-    let url;
-    try {
-      url = new URL(raw);
-    } catch {
-      return { link: null, reason: "unsafe" };
-    }
-    if (url.protocol !== "https:" || url.username !== "" || url.password !== "" || url.search !== "" || url.hash !== "" || url.port !== "" || /\/\/|\/\.\.?(\/|$)|%/.test(url.pathname) || url.pathname.endsWith("/")) return { link: null, reason: "unsafe" };
-    const registered = instance.trim().toLowerCase().replace(/:443$/, "");
-    if (url.hostname !== registered) return { link: null, reason: "other_host" };
-    return { link: { href: url.href, host: url.hostname } };
-  }
-
   // src/ui/flags.ts
   var catalog = {
     missing_start: { label: "No start event", severity: "info", explanation: "A finishing event arrived without a start event, so the start time is unknown." },
@@ -2572,6 +2546,198 @@
     return wrap;
   }
 
+  // src/ui/evidence.ts
+  var evidenceCopy = {
+    identity: {
+      label: "Authenticated reporter",
+      chip: "Reporter",
+      short: "Who sent the reports. It does not show the content is true.",
+      help: "Who sent these reports. It shows the sender held a valid Launchpad machine credential for this service and environment. It does not show that the content is true."
+    },
+    reported: {
+      label: "Reported by the pipeline",
+      chip: "Reported",
+      short: "Claims from the external system, stored as received.",
+      help: "Claims made by the external system that ran the deployment. Launchpad stores them as received and has not checked them against the real destination."
+    },
+    derived: {
+      label: "Derived by Launchpad",
+      chip: "Derived",
+      short: "Computed from Launchpad's own records. The destination is not inspected.",
+      help: "Computed by Launchpad from its own records (registered releases, destination bindings, receipt times). It compares the claims with what Launchpad knows. It does not inspect the destination."
+    },
+    registered: {
+      label: "Registered configuration",
+      chip: "Registered",
+      short: "Configuration an administrator registered. Not checked against infrastructure.",
+      help: "Configuration an administrator registered in Launchpad, such as a release or a destination. Launchpad has not looked at the account, cluster or bucket it names."
+    },
+    verified: {
+      label: "Independently verified",
+      chip: "Verified",
+      short: "Facts Launchpad confirmed against the real destination.",
+      help: "Facts Launchpad itself confirmed against the real destination."
+    }
+  };
+  function evidenceBadge(kind) {
+    return h("span", { class: `evidence-badge evidence-badge-${kind}`, text: evidenceCopy[kind].label });
+  }
+  function evidenceChip(kind) {
+    return h("span", { class: `chip chip-${kind}`, text: evidenceCopy[kind].chip, attrs: { title: evidenceCopy[kind].short } });
+  }
+  function authorizationChip(label) {
+    return h("span", { class: "chip chip-authorization", text: `Authorization: ${label}`, attrs: { title: "Launchpad did not authorize or approve this deployment, and has not assessed whether it was authorized." } });
+  }
+  var correlation = {
+    matched: { text: "Matched", tone: "ok" },
+    artifacts_only: { text: "Artifacts match", tone: "ok" },
+    reference_only: { text: "ID only", tone: "info" },
+    ambiguous: { text: "Ambiguous", tone: "warn" },
+    unmatched: { text: "Unmatched", tone: "warn" },
+    mismatch: { text: "Mismatch", tone: "warn" },
+    no_binding: { text: "No binding", tone: "info" }
+  };
+  function correlationChip(match, full) {
+    const known = correlation[match];
+    const tone = known?.tone ?? "info";
+    const safe = /^[a-z_]{1,32}$/.test(match) ? match : "unknown";
+    return h("span", { class: `chip chip-correlation chip-tone-${tone} correlation-${safe}`, text: known?.text ?? full, attrs: { title: full } });
+  }
+  function staleChip() {
+    return h("span", { class: "chip chip-stale", text: "Stale", attrs: { title: "No finishing report arrived within 24 hours of the first report. The outcome is unknown; it is not recorded as a failure." } });
+  }
+  function disputedChip() {
+    return h("span", { class: "chip chip-disputed", text: "Disputed", attrs: { title: "Reports disagree about the outcome. The reported evidence is shown; Launchpad does not pick a verdict." } });
+  }
+  function verifiedNone() {
+    return h("p", { class: "verified-empty" }, evidenceChip("verified"), " Nothing. Launchpad has not independently checked this deployment against the destination. Everything else on this page is reported by the pipeline or derived from those reports.");
+  }
+  function externallyReportedChip() {
+    return h("span", { class: "chip chip-reported", text: "Externally reported", attrs: { title: evidenceCopy.reported.short } });
+  }
+  function evidenceLegend(kinds = ["reported", "derived", "registered", "verified"]) {
+    const list2 = h("ul", { class: "evidence-legend", attrs: { "aria-label": "Key to the markers on this page" } });
+    for (const kind of kinds) list2.append(h("li", null, evidenceChip(kind), h("span", { class: "muted-text", text: ` ${evidenceCopy[kind].short}` })));
+    return list2;
+  }
+  var counter = 0;
+  function evidenceSection(kind, title, ...body) {
+    const headingId = `evidence-${kind}-${counter += 1}`;
+    const copy = evidenceCopy[kind];
+    return h(
+      "section",
+      { class: `evidence evidence-${kind}`, attrs: { "aria-labelledby": headingId, "data-evidence": kind } },
+      h("header", { class: "evidence-header" }, evidenceBadge(kind), h("h3", { text: title, attrs: { id: headingId } })),
+      h("p", { class: "evidence-help", text: copy.short }),
+      copy.help === copy.short ? null : h("details", { class: "evidence-more" }, h("summary", { text: "What this means" }), h("p", { text: copy.help })),
+      ...body
+    );
+  }
+  function facts(rows) {
+    const list2 = h("dl", { class: "facts" });
+    for (const [label, value] of rows) {
+      list2.append(h("dt", { text: label }), h("dd", null, value === null || value === void 0 || value === "" ? "\u2014" : value));
+    }
+    return list2;
+  }
+
+  // src/ui/baseline.ts
+  var freshMinutes = 30;
+  function freshness(check, signal) {
+    const checked = parseTime(check.checkedAt);
+    const label = h("strong", { class: "sample-age" });
+    if (!checked || check.result === "unchecked") {
+      label.textContent = "No sample";
+      return label;
+    }
+    const age = Date.now() - checked.getTime();
+    const remaining = freshMinutes * 6e4 - age;
+    const stale = () => {
+      label.textContent = "Stale";
+      label.classList.add("sample-stale");
+    };
+    if (age < 0) label.textContent = "Clock discrepancy";
+    else if (remaining <= 0) stale();
+    else {
+      label.textContent = "Recent";
+      const timer = window.setTimeout(stale, remaining);
+      signal.addEventListener("abort", () => window.clearTimeout(timer), { once: true });
+    }
+    return label;
+  }
+  function baselineSection(b, signal, runId) {
+    const here = b.observationId === runId;
+    const warning = b.destinationStatus === "disabled" ? "The destination binding is disabled. Select an observation that matches an enabled destination." : b.destinationStatus === "revision_changed" ? "The destination binding changed. Select an observation that matches the current destination." : b.destinationStatus && b.destinationStatus !== "eligible" ? "The destination binding is unavailable. Review the registered destination before selecting a baseline." : null;
+    function sample(name, target, check) {
+      const result = check.result === "mixed_digests" ? "Mixed runtime digests" : humanize(check.result);
+      return h(
+        "div",
+        null,
+        h("h4", { text: name }),
+        h("p", { class: "evidence-help", text: target }),
+        facts([
+          [warning ? "Historical result" : "Latest result", h("strong", { text: result })],
+          ["Sample age", freshness(check, signal)],
+          ["Last checked", check.checkedAt ? time(check.checkedAt) : "Not checked"],
+          ["Last confirmed", check.confirmedAt ? time(check.confirmedAt) : "No confirmation"]
+        ])
+      );
+    }
+    return h(
+      "section",
+      { class: "evidence evidence-verified", attrs: { "data-evidence": "baseline", "aria-label": "Verification baseline" } },
+      h("h3", { text: "Verification baseline" }),
+      h("p", { class: "evidence-help", text: `Samples become stale after ${freshMinutes} minutes. A recent check does not establish current health or schedule activity.` }),
+      facts([
+        ["Selected observation", here ? h("span", null, "This deployment \xB7 ", identifier(b.observationId)) : h("a", { text: b.observationId, attrs: { href: buildHash(["deployments", b.observationId]) } })],
+        ["Selected", time(b.selectedAt)],
+        ["Destination binding", warning ? "Needs review" : b.destinationStatus === "eligible" ? "Eligible" : "Status not reported"]
+      ]),
+      warning ? h(
+        "div",
+        { class: "baseline-invalid" },
+        h("strong", { text: "Baseline needs review. " }),
+        warning,
+        h("p", { text: "This selection cannot be checked again. The results and times below are historical." })
+      ) : null,
+      b.newerReport ? h("p", { class: "baseline-review", text: "A newer report is available for this destination. Review the baseline before changing it." }) : null,
+      h(
+        "div",
+        { class: "baseline-providers" },
+        sample("Argo CD revision", b.application, b.argo),
+        sample("Kubernetes runtime", b.workload, b.kubernetes)
+      ),
+      !runId ? null : h("p", { class: "evidence-help", text: here ? "Only checks for this selection appear here. Deployment history below includes earlier and individual checks." : "These checks belong to the selected observation. The evidence below belongs to the deployment you opened." })
+    );
+  }
+
+  // src/lib/pipeline.ts
+  function pipelineTitle(reference) {
+    return reference.label ?? `${reference.repository} #${reference.number}`;
+  }
+  function pipelineParts(reference, attempt) {
+    const parts = [];
+    if (reference.label) parts.push(reference.repository);
+    if (reference.workflow) parts.push(`workflow ${reference.workflow}`);
+    if (attempt !== void 0 && attempt > 0) parts.push(`attempt ${attempt}`);
+    return parts;
+  }
+  function pipelineLink(reference, instance) {
+    const raw = reference.url;
+    if (raw === void 0) return { link: null, reason: "none" };
+    if (raw.length > 768 || /[\\\s]/.test(raw) || !raw.startsWith("https://") || /\/\/.*\/\/|\/\.\.?(\/|$)/.test(raw.slice("https://".length - 2))) return { link: null, reason: "unsafe" };
+    let url;
+    try {
+      url = new URL(raw);
+    } catch {
+      return { link: null, reason: "unsafe" };
+    }
+    if (url.protocol !== "https:" || url.username !== "" || url.password !== "" || url.search !== "" || url.hash !== "" || url.port !== "" || /\/\/|\/\.\.?(\/|$)|%/.test(url.pathname) || url.pathname.endsWith("/")) return { link: null, reason: "unsafe" };
+    const registered = instance.trim().toLowerCase().replace(/:443$/, "");
+    if (url.hostname !== registered) return { link: null, reason: "other_host" };
+    return { link: { href: url.href, host: url.hostname } };
+  }
+
   // src/ui/pipeline.ts
   function externalAnchor(link2, text, label, className = "pipeline-link") {
     const a = document.createElement("a");
@@ -2702,101 +2868,6 @@
   }
   function provenanceLabel(value) {
     return value === "externally_observed" ? "Externally observed: run and reported by an external system" : humanize(value);
-  }
-
-  // src/ui/evidence.ts
-  var evidenceCopy = {
-    identity: {
-      label: "Authenticated reporter",
-      chip: "Reporter",
-      short: "Who sent the reports. It does not show the content is true.",
-      help: "Who sent these reports. It shows the sender held a valid Launchpad machine credential for this service and environment. It does not show that the content is true."
-    },
-    reported: {
-      label: "Reported by the pipeline",
-      chip: "Reported",
-      short: "Claims from the external system, stored as received.",
-      help: "Claims made by the external system that ran the deployment. Launchpad stores them as received and has not checked them against the real destination."
-    },
-    derived: {
-      label: "Derived by Launchpad",
-      chip: "Derived",
-      short: "Computed from Launchpad's own records. The destination is not inspected.",
-      help: "Computed by Launchpad from its own records (registered releases, destination bindings, receipt times). It compares the claims with what Launchpad knows. It does not inspect the destination."
-    },
-    registered: {
-      label: "Registered configuration",
-      chip: "Registered",
-      short: "Configuration an administrator registered. Not checked against infrastructure.",
-      help: "Configuration an administrator registered in Launchpad, such as a release or a destination. Launchpad has not looked at the account, cluster or bucket it names."
-    },
-    verified: {
-      label: "Independently verified",
-      chip: "Verified",
-      short: "Facts Launchpad confirmed against the real destination.",
-      help: "Facts Launchpad itself confirmed against the real destination."
-    }
-  };
-  function evidenceBadge(kind) {
-    return h("span", { class: `evidence-badge evidence-badge-${kind}`, text: evidenceCopy[kind].label });
-  }
-  function evidenceChip(kind) {
-    return h("span", { class: `chip chip-${kind}`, text: evidenceCopy[kind].chip, attrs: { title: evidenceCopy[kind].short } });
-  }
-  function authorizationChip(label) {
-    return h("span", { class: "chip chip-authorization", text: `Authorization: ${label}`, attrs: { title: "Launchpad did not authorize or approve this deployment, and has not assessed whether it was authorized." } });
-  }
-  var correlation = {
-    matched: { text: "Matched", tone: "ok" },
-    artifacts_only: { text: "Artifacts match", tone: "ok" },
-    reference_only: { text: "ID only", tone: "info" },
-    ambiguous: { text: "Ambiguous", tone: "warn" },
-    unmatched: { text: "Unmatched", tone: "warn" },
-    mismatch: { text: "Mismatch", tone: "warn" },
-    no_binding: { text: "No binding", tone: "info" }
-  };
-  function correlationChip(match, full) {
-    const known = correlation[match];
-    const tone = known?.tone ?? "info";
-    const safe = /^[a-z_]{1,32}$/.test(match) ? match : "unknown";
-    return h("span", { class: `chip chip-correlation chip-tone-${tone} correlation-${safe}`, text: known?.text ?? full, attrs: { title: full } });
-  }
-  function staleChip() {
-    return h("span", { class: "chip chip-stale", text: "Stale", attrs: { title: "No finishing report arrived within 24 hours of the first report. The outcome is unknown; it is not recorded as a failure." } });
-  }
-  function disputedChip() {
-    return h("span", { class: "chip chip-disputed", text: "Disputed", attrs: { title: "Reports disagree about the outcome. The reported evidence is shown; Launchpad does not pick a verdict." } });
-  }
-  function verifiedNone() {
-    return h("p", { class: "verified-empty" }, evidenceChip("verified"), " Nothing. Launchpad has not independently checked this deployment against the destination. Everything else on this page is reported by the pipeline or derived from those reports.");
-  }
-  function externallyReportedChip() {
-    return h("span", { class: "chip chip-reported", text: "Externally reported", attrs: { title: evidenceCopy.reported.short } });
-  }
-  function evidenceLegend(kinds = ["reported", "derived", "registered", "verified"]) {
-    const list2 = h("ul", { class: "evidence-legend", attrs: { "aria-label": "Key to the markers on this page" } });
-    for (const kind of kinds) list2.append(h("li", null, evidenceChip(kind), h("span", { class: "muted-text", text: ` ${evidenceCopy[kind].short}` })));
-    return list2;
-  }
-  var counter = 0;
-  function evidenceSection(kind, title, ...body) {
-    const headingId = `evidence-${kind}-${counter += 1}`;
-    const copy = evidenceCopy[kind];
-    return h(
-      "section",
-      { class: `evidence evidence-${kind}`, attrs: { "aria-labelledby": headingId, "data-evidence": kind } },
-      h("header", { class: "evidence-header" }, evidenceBadge(kind), h("h3", { text: title, attrs: { id: headingId } })),
-      h("p", { class: "evidence-help", text: copy.short }),
-      copy.help === copy.short ? null : h("details", { class: "evidence-more" }, h("summary", { text: "What this means" }), h("p", { text: copy.help })),
-      ...body
-    );
-  }
-  function facts(rows) {
-    const list2 = h("dl", { class: "facts" });
-    for (const [label, value] of rows) {
-      list2.append(h("dt", { text: label }), h("dd", null, value === null || value === void 0 || value === "" ? "\u2014" : value));
-    }
-    return list2;
   }
 
   // src/pages/services/artifacts.ts
@@ -3079,7 +3150,7 @@
         if (disposed) return;
         const eventList = [...events.items];
         const timeline = h("div", { class: "timeline-host" });
-        mount(root, back, header(run, context.directory), banner(run), h("div", { class: "evidence-stack" }, baselineSection(run), identitySection(run, context.role), reportedSection(run), derivedSection(run, context.directory, context.role, controller.signal), verifiedSection(run), runtimeSection(run)), h("section", { class: "panel timeline-panel", attrs: { "aria-labelledby": "timeline-title" } }, h("h3", { text: "Event timeline", attrs: { id: "timeline-title" } }), h("p", { class: "evidence-help", text: "Each event shows two clocks: when the reporter says it happened (reported) and when Launchpad received it (derived). Only the receipt time is Launchpad's own." }), timeline));
+        mount(root, back, header(run, context.directory), banner(run), h("div", { class: "evidence-stack" }, run.baseline ? baselineSection(run.baseline, controller.signal, run.id) : null, identitySection(run, context.role), reportedSection(run), derivedSection(run, context.directory, context.role, controller.signal), verifiedSection(run), runtimeSection(run)), h("section", { class: "panel timeline-panel", attrs: { "aria-labelledby": "timeline-title" } }, h("h3", { text: "Event timeline", attrs: { id: "timeline-title" } }), h("p", { class: "evidence-help", text: "Each event shows two clocks: when the reporter says it happened (reported) and when Launchpad received it (derived). Only the receipt time is Launchpad's own." }), timeline));
         renderTimeline(timeline, eventList, events.nextAfter, async (cursor) => {
           const next = await listObservationEvents(id, cursor, controller.signal);
           eventList.push(...next.items);
@@ -3221,51 +3292,6 @@
       null,
       h("div", { text: bindingMatchLabel(binding.match) }),
       binding.reference ? h("div", { class: "muted-text" }, `Binding ${binding.reference.id} revision ${binding.reference.revision}${binding.disabled ? " (disabled)" : ""}`, role === "admin" ? h("span", null, " ", h("a", { attrs: { href: buildHash(["destinations", binding.reference.id]) }, text: "View registered destination" })) : null) : null
-    );
-  }
-  function baselineSection(run) {
-    const b = run.baseline;
-    if (!b) return null;
-    const here = b.observationId === run.id;
-    const warning = b.destinationStatus === "disabled" ? "The destination binding is disabled. Select an observation that matches an enabled destination." : b.destinationStatus === "revision_changed" ? "The destination binding changed. Select an observation that matches the current destination." : b.destinationStatus && b.destinationStatus !== "eligible" ? "The destination binding is unavailable. Review the registered destination before selecting a baseline." : null;
-    function sample(name, target, check) {
-      const result = check.result === "mixed_digests" ? "Mixed runtime digests" : humanize(check.result);
-      return h(
-        "div",
-        null,
-        h("h4", { text: name }),
-        h("p", { class: "evidence-help", text: target }),
-        facts([
-          [warning ? "Historical result" : "Latest result", h("strong", { text: result })],
-          ["Last checked", check.checkedAt ? time(check.checkedAt) : "Not checked"],
-          ["Last confirmed", check.confirmedAt ? time(check.confirmedAt) : "No confirmation"]
-        ])
-      );
-    }
-    return h(
-      "section",
-      { class: "evidence evidence-verified", attrs: { "data-evidence": "baseline", "aria-labelledby": "baseline-title" } },
-      h("h3", { text: "Verification baseline", attrs: { id: "baseline-title" } }),
-      facts([
-        ["Selected observation", here ? h("span", null, "This deployment \xB7 ", identifier(run.id)) : h("a", { text: b.observationId, attrs: { href: buildHash(["deployments", b.observationId]) } })],
-        ["Selected", time(b.selectedAt)],
-        ["Destination binding", warning ? "Needs review" : b.destinationStatus === "eligible" ? "Eligible" : "Status not reported"]
-      ]),
-      warning ? h(
-        "div",
-        { class: "baseline-invalid" },
-        h("strong", { text: "Baseline needs review. " }),
-        warning,
-        h("p", { text: "This selection cannot be checked again. The results and times below are historical." })
-      ) : null,
-      b.newerReport ? h("p", { class: "baseline-review", text: "A newer report is available for this destination. Review the baseline before changing it." }) : null,
-      h(
-        "div",
-        { class: "baseline-providers" },
-        sample("Argo CD revision", b.application, b.argo),
-        sample("Kubernetes runtime", b.workload, b.kubernetes)
-      ),
-      h("p", { class: "evidence-help", text: here ? "Only checks for this selection appear here. Deployment history below includes earlier and individual checks." : "These checks belong to the selected observation. The evidence below belongs to the deployment you opened." })
     );
   }
   function runtimeSection(run) {
@@ -7570,13 +7596,13 @@
   function answer(question, body, chip) {
     return h("div", { class: "env-card" }, h("p", { class: "metric-label" }, question, chip ? h("span", null, " ", chip) : null), h("div", { class: "answer-body" }, body));
   }
-  function environmentCards(item, observations = /* @__PURE__ */ new Map()) {
+  function environmentCards(item, observations, signal) {
     if (item.environments.length === 0) return h("p", { class: "muted-text", text: "No environment is attached to this service." });
     const grid = h("div", { class: "env-cards" });
-    for (const env of item.environments) grid.append(environmentCard(item, env, observations));
+    for (const env of item.environments) grid.append(environmentCard(item, env, observations, signal));
     return grid;
   }
-  function environmentCard(item, env, observations) {
+  function environmentCard(item, env, observations, signal) {
     const manageDestinations = item.capabilities?.manageTrustedDestinations === true;
     const run = env.latestReportedDeployment;
     const destination = env.destination ? h("span", null, h("strong", { text: env.destination.type }), h("span", { class: "muted-text", text: ` \xB7 revision ${env.destination.revision} \xB7 ${env.destination.enabled ? "enabled" : "disabled"}` })) : h("span", { class: "muted-text", text: "No destination is registered for this environment." });
@@ -7600,6 +7626,7 @@
         h("div", null, h("dt", null, "Expected destination ", evidenceChip("registered")), h("dd", null, destination)),
         h("div", null, h("dt", null, "Latest reported deployment ", evidenceChip("reported")), h("dd", null, run ? reportedBlock(run, env, observations.get(run.id)) : h("span", { class: "muted-text", text: "Nothing has been reported for this environment." })))
       ),
+      env.baseline ? baselineSection(env.baseline, signal) : h("p", { class: "muted-text", text: "No verification baseline reported." }),
       links
     );
   }
@@ -7611,7 +7638,7 @@
       { class: "summary-cell" },
       h("span", null, statePill(run.state, run.stale), " ", time(run.firstReceivedAt, { relative: true })),
       h("span", { class: "muted-text", text: `${run.sourceSystem} reported ${run.destinationType}` }),
-      full ? pipelineCell(full) : null,
+      full ? pipelineCell(full) : h("a", { attrs: { href: buildHash(["deployments", run.id]) }, text: "View report and pipeline" }),
       h("span", null, correlationChip(run.releaseMatch, matchLabel(run.releaseMatch))),
       h("span", { class: "muted-text", text: against })
     );
@@ -7867,7 +7894,7 @@
         h("div", { class: "detail-header" }, h("div", null, h("p", { class: "eyebrow", text: "Service" }), h("h2", { text: service.name })), actionsHost),
         jumpNav(),
         section("At a glance", "glance", null, glanceHost),
-        section("Environments", "environments", "Per environment: where deployments are expected to go, and what was last reported there.", environmentsHost),
+        section("Environments", "environments", "Compare the latest report with checks for the selected baseline in each environment.", environmentsHost),
         section("Recent reported deployments", "deployments", observedNote(), deploymentsHost),
         section(
           "Registered releases",
@@ -7890,16 +7917,16 @@
         return summary;
       };
       asyncSection(glanceHost, "Loading the service summary\u2026", loadSummary, (item) => item ? h("div", null, serviceGlance(item, directory, "7d"), glanceFootnote()) : emptyBlock("No summary is available", "The summary service did not return this service."), controller.signal);
+      let recent = null;
+      const loadRecent = () => recent ??= listObservations({ service_id: service.id }, null, controller.signal, recentDeployments2).catch((error) => {
+        recent = null;
+        throw error;
+      });
       asyncSection(
         environmentsHost,
         "Loading environments\u2026",
-        async () => {
-          const item = await loadSummary();
-          const ids = [...new Set((item?.environments ?? []).map((e) => e.latestReportedDeployment?.id).filter((id) => id !== void 0))];
-          const runs = await Promise.all(ids.map((id) => bestEffort(() => getObservation(id, controller.signal))));
-          return { item, runs: new Map(runs.filter((r) => r !== null).map((r) => [r.id, r])) };
-        },
-        ({ item, runs }) => item ? environmentCards(item, runs) : null,
+        () => Promise.all([loadSummary(), bestEffort(loadRecent)]),
+        ([item, page]) => item ? environmentCards(item, new Map(page?.items.map((run) => [run.id, run])), controller.signal) : null,
         controller.signal
       );
       const applyCapabilities = (caps) => {
@@ -7913,7 +7940,7 @@
       asyncSection(
         deploymentsHost,
         "Loading deployments\u2026",
-        () => listObservations({ service_id: service.id }, null, controller.signal, recentDeployments2),
+        loadRecent,
         (page) => page.items.length === 0 ? emptyBlock("No deployments have been reported for this service", "Nothing has been reported by a CI/CD system for it yet.") : h("div", null, deploymentsTable(page.items, directory), h("p", { class: "section-link" }, h("a", { attrs: { href: buildHash(["deployments"], { service_id: service.id }) }, text: page.nextAfter ? "View all reported deployments for this service \u2192" : "Open in Deployments \u2192" }))),
         controller.signal
       );
