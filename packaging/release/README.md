@@ -1,9 +1,13 @@
-# Launchpad v0.1 distribution
+# Launchpad distribution
 
 This tooling packages the provider-neutral reporter and the existing
 self-hosted platform without provisioning any infrastructure. The platform is
 distributed as a source bundle suitable for the existing Compose build;
 it is **not** a prebuilt OCI image or managed SaaS installation.
+
+For the v0.3 candidate, follow the [devlab acceptance walkthrough](../../docs/v0.3-devlab-acceptance.md)
+to build the three operator commands from the platform source archive,
+rehearse migration and verify a reported deployment.
 
 ## Assets
 
