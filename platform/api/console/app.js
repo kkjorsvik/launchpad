@@ -227,6 +227,7 @@
       selectedAt: str(b.selected_at, "selected_at"),
       application: str(b.application, "application"),
       workload: str(b.workload, "workload"),
+      destinationStatus: optStr(b.destination_status, "destination_status"),
       newerReport: bool(b.newer_report, "newer_report"),
       argo: sample(b.argo),
       kubernetes: sample(b.kubernetes)
@@ -3226,6 +3227,7 @@
     const b = run.baseline;
     if (!b) return null;
     const here = b.observationId === run.id;
+    const warning = b.destinationStatus === "disabled" ? "The destination binding is disabled. Select an observation that matches an enabled destination." : b.destinationStatus === "revision_changed" ? "The destination binding changed. Select an observation that matches the current destination." : b.destinationStatus && b.destinationStatus !== "eligible" ? "The destination binding is unavailable. Review the registered destination before selecting a baseline." : null;
     function sample(name, target, check) {
       const result = check.result === "mixed_digests" ? "Mixed runtime digests" : humanize(check.result);
       return h(
@@ -3234,7 +3236,7 @@
         h("h4", { text: name }),
         h("p", { class: "evidence-help", text: target }),
         facts([
-          ["Latest result", h("strong", { text: result })],
+          [warning ? "Historical result" : "Latest result", h("strong", { text: result })],
           ["Last checked", check.checkedAt ? time(check.checkedAt) : "Not checked"],
           ["Last confirmed", check.confirmedAt ? time(check.confirmedAt) : "No confirmation"]
         ])
@@ -3246,8 +3248,16 @@
       h("h3", { text: "Verification baseline", attrs: { id: "baseline-title" } }),
       facts([
         ["Selected observation", here ? h("span", null, "This deployment \xB7 ", identifier(run.id)) : h("a", { text: b.observationId, attrs: { href: buildHash(["deployments", b.observationId]) } })],
-        ["Selected", time(b.selectedAt)]
+        ["Selected", time(b.selectedAt)],
+        ["Destination binding", warning ? "Needs review" : b.destinationStatus === "eligible" ? "Eligible" : "Status not reported"]
       ]),
+      warning ? h(
+        "div",
+        { class: "baseline-invalid" },
+        h("strong", { text: "Baseline needs review. " }),
+        warning,
+        h("p", { text: "This selection cannot be checked again. The results and times below are historical." })
+      ) : null,
       b.newerReport ? h("p", { class: "baseline-review", text: "A newer report is available for this destination. Review the baseline before changing it." }) : null,
       h(
         "div",

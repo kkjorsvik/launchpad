@@ -4,14 +4,17 @@ package postgres
 
 import (
 	"crypto/x509"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/kkjorsvik/launchpad/platform/api"
 	"github.com/kkjorsvik/launchpad/platform/argo"
 	"github.com/kkjorsvik/launchpad/platform/domain"
 	"github.com/kkjorsvik/launchpad/platform/kubecheck"
@@ -60,7 +63,9 @@ func TestRuntimeHistory(t *testing.T) {
 	index := create("e", "application/vnd.oci.image.index.v1+json", false)
 	multiple := create("9", media, true)
 	var mode atomic.Int32
+	var reads atomic.Int32
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		reads.Add(1)
 		if mode.Load() == 2 {
 			w.WriteHeader(403)
 			return
@@ -122,12 +127,12 @@ func TestRuntimeHistory(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	a := argo.Binding{Organization: org, Service: h.ServiceID, Environment: h.EnvironmentID, Namespace: "argo", Project: "default", Application: "test", Repository: "https://example.test/git", Path: "manifests", Origin: srv.URL}
+	ac, err := argo.New(a, "fixture", roots)
+	must(err)
+	target := VerificationTarget{Argo: a, Kubernetes: client.Binding(), KubeOrigin: srv.URL}
 	t.Run("explicit selection", func(t *testing.T) {
 		mode.Store(0)
-		a := argo.Binding{Organization: org, Service: h.ServiceID, Environment: h.EnvironmentID, Namespace: "argo", Project: "default", Application: "test", Repository: "https://example.test/git", Path: "manifests", Origin: srv.URL}
-		ac, err := argo.New(a, "fixture", roots)
-		must(err)
-		target := VerificationTarget{Argo: a, Kubernetes: client.Binding(), KubeOrigin: srv.URL}
 		if _, err = s.ResolveBaseline(ctx, target); err != domain.ErrNotFound {
 			t.Fatal(err)
 		}
@@ -193,6 +198,85 @@ func TestRuntimeHistory(t *testing.T) {
 		}
 		if _, err = s.GetVisibleDeploymentObservation(ctx, f.noGrantUser.ID, org, id); err != domain.ErrNotFound {
 			t.Fatal(err)
+		}
+	})
+
+	t.Run("destination changes invalidate only the selection", func(t *testing.T) {
+		mode.Store(0)
+		handler, err := api.NewHandler(org, s, machineHTTPHumanAuth{admin: f.admin.ID, member: f.noGrantUser.ID})
+		if err != nil {
+			t.Fatal(err)
+		}
+		detail := func(actor string, want int) domain.VerificationBaseline {
+			t.Helper()
+			req := httptest.NewRequest(http.MethodGet, "/v1/deployment-observations/"+string(id), nil)
+			req.Header.Set("Authorization", "Bearer "+actor)
+			w := httptest.NewRecorder()
+			handler.ServeHTTP(w, req)
+			if w.Code != want {
+				t.Fatalf("detail HTTP %d, want %d", w.Code, want)
+			}
+			var out struct {
+				Baseline domain.VerificationBaseline `json:"baseline"`
+			}
+			if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil {
+				t.Fatal(err)
+			}
+			return out.Baseline
+		}
+		if _, err = s.SelectBaseline(ctx, target, id); err != nil {
+			t.Fatal(err)
+		}
+		selected, err := s.ResolveBaseline(ctx, target)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = selected.CheckArgo(ctx, s, ac); err != nil {
+			t.Fatal(err)
+		}
+		if _, err = selected.CheckRuntime(ctx, s, client); err != nil {
+			t.Fatal(err)
+		}
+		n := reads.Load()
+		before := detail("synthetic-admin", 200)
+		if before.DestinationStatus != "eligible" || before.Argo.Result != "confirmed" || before.Kubernetes.Result != "confirmed" || before.Argo.ConfirmedAt == nil || before.Kubernetes.ConfirmedAt == nil {
+			t.Fatalf("initial: %+v", before)
+		}
+		invalid := func(status string) {
+			t.Helper()
+			if _, err := s.ResolveBaseline(ctx, target); err != domain.ErrNotFound {
+				t.Fatalf("resolved %s: %v", status, err)
+			}
+			if _, err := s.SelectBaseline(ctx, target, id); err != domain.ErrNotFound {
+				t.Fatalf("reselected %s: %v", status, err)
+			}
+			want := before
+			want.DestinationStatus = status
+			if got := detail("synthetic-admin", 200); !reflect.DeepEqual(got, want) {
+				t.Fatalf("unexpected baseline after %s: %+v", status, got)
+			}
+			if got := detail("synthetic-member", 404); got.Observation != "" {
+				t.Fatal("exposed baseline")
+			}
+			if n != reads.Load() {
+				t.Fatal("unexpected provider read")
+			}
+		}
+		if _, err = s.DisableDestinationBinding(ctx, f.admin.ID, org, dest.ID, 1); err != nil {
+			t.Fatal(err)
+		}
+		invalid("disabled")
+		if _, err = s.ReviseDestinationBinding(ctx, f.admin.ID, org, dest.ID, 2, settings); err != nil {
+			t.Fatal(err)
+		}
+		invalid("revision_changed")
+		h.Binding.Revision = 3
+		fresh := create("2", media, false)
+		if _, err = s.SelectBaseline(ctx, target, fresh); err != nil {
+			t.Fatal(err)
+		}
+		if got := detail("synthetic-admin", 200); got.Observation != fresh || got.DestinationStatus != "eligible" || got.Argo.Result != "unchecked" || got.Kubernetes.Result != "unchecked" {
+			t.Fatalf("fresh baseline: %+v", got)
 		}
 	})
 }

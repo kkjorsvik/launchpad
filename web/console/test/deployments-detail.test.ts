@@ -478,17 +478,36 @@ describe("verification baseline", () => {
   it("shows a new selection as unchecked separately from the report", async () => {
     const panel = await show(baseline);
     expect(textOf(panel)).toContain("This deployment");
+    expect(textOf(panel)).toContain("Status not reported");
     expect(textOf(panel).match(/Unchecked/g)).toHaveLength(2);
     expect(textOf(section("reported"))).toContain("Succeeded");
   });
   it("links the prior selection and distinguishes unavailable, mismatch and confirmation times", async () => {
     const argo = { result: "unavailable", checked_at: "2026-12-02T12:01:00Z", confirmed_at: "2026-12-02T09:01:00Z" };
     const kubernetes = { result: "mismatch", checked_at: "2026-12-02T12:02:00Z", confirmed_at: "2026-12-02T09:02:00Z" };
-    const panel = await show({ ...baseline, observation_id: "obs_first", newer_report: true, argo, kubernetes });
+    const panel = await show({ ...baseline, destination_status: "eligible", observation_id: "obs_first", newer_report: true, argo, kubernetes });
     expect(panel.querySelector("a")?.getAttribute("href")).toBe("#/deployments/obs_first");
+    expect(textOf(panel)).toContain("Eligible");
+    expect(panel.querySelector(".baseline-invalid")).toBeNull();
     expect(textOf(panel)).toMatch(/newer report.*Argo CD revision.*Unavailable.*Kubernetes runtime.*Mismatch/);
     expect([...panel.querySelectorAll("time")].map(t => t.dateTime)).toEqual([
       baseline.selected_at, argo.checked_at, argo.confirmed_at, kubernetes.checked_at, kubernetes.confirmed_at,
     ]);
+  });
+  it.each([
+    ["disabled", "The destination binding is disabled."],
+    ["revision_changed", "The destination binding changed."],
+    ["unavailable", "The destination binding is unavailable."],
+  ])("shows %s above historical results without changing confirmations", async (status, reason) => {
+    const a = "2026-12-02T10:05:00Z";
+    const k = "2026-12-02T10:06:00Z";
+    const panel = await show({ ...baseline, destination_status: status, newer_report: true,
+      argo: { result: "confirmed", checked_at: a, confirmed_at: a },
+      kubernetes: { result: "confirmed", checked_at: k, confirmed_at: k },
+    });
+    expect(textOf(panel)).toContain("Baseline needs review. " + reason);
+    expect(textOf(panel)).toMatch(/Baseline needs review.*newer report.*Argo CD revision.*Historical resultConfirmed.*Kubernetes runtime.*Historical resultConfirmed/);
+    expect(textOf(panel)).not.toContain("Latest result");
+    expect([...panel.querySelectorAll("time")].map(t => t.dateTime)).toEqual([baseline.selected_at, a, a, k, k]);
   });
 });

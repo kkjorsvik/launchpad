@@ -137,5 +137,7 @@
 .baseline-providers { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 330px), 1fr)); gap: 18px; margin: 16px 0; }
 .baseline-providers > div { border-top: 1px solid var(--line); padding-top: 12px; overflow-wrap: anywhere; }
 .baseline-providers .facts { grid-template-columns: max-content minmax(0, 1fr); }
+.baseline-invalid { margin-top: 14px; padding: 12px 14px; border: 1px solid var(--warn-line); border-radius: 8px; background: var(--warn-bg); color: var(--warn-fg-strong); }
+.baseline-invalid p { margin: 6px 0 0; }
 .baseline-review { font-weight: 600; margin: 14px 0; }
 [data-evidence="baseline"] dd { overflow-wrap: anywhere; }

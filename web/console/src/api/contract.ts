@@ -176,6 +176,7 @@ function parseBaseline(value: unknown) {
   return {
     observationId: str(b.observation_id, "observation_id"), selectedAt: str(b.selected_at, "selected_at"),
     application: str(b.application, "application"), workload: str(b.workload, "workload"),
+    destinationStatus: optStr(b.destination_status, "destination_status"),
     newerReport: bool(b.newer_report, "newer_report"), argo: sample(b.argo), kubernetes: sample(b.kubernetes),
   };
 }
