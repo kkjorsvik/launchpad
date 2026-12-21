@@ -2047,6 +2047,17 @@ code {
 [data-evidence=baseline] dd {
   overflow-wrap: anywhere;
 }
+.sample-stale {
+  color: var(--warn-fg-strong);
+}
+.env-card [data-evidence=baseline] {
+  min-width: 0;
+  padding: 12px;
+  overflow-wrap: anywhere;
+}
+.env-card [data-evidence=baseline] .facts {
+  grid-template-columns: minmax(0, 1fr);
+}
 
 /* src/styles/dashboard.css */
 .metric-grid {

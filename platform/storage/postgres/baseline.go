@@ -134,15 +134,20 @@ func (b Selection) CheckRuntime(ctx context.Context, s *Store, c *kubecheck.Clie
 // Detail reads call this only after service.view authorization. Selection reads
 // its own insert in the same snapshot used to validate the destination.
 func readBaseline(ctx context.Context, tx pgx.Tx, org domain.OrganizationID, service domain.ServiceID, env domain.EnvironmentID) (*domain.VerificationBaseline, error) {
-	var b domain.VerificationBaseline
-	err := tx.QueryRow(ctx, `
+	baselines, err := readBaselines(ctx, tx, org, service, env)
+	return baselines[env], err
+}
+
+// An empty environment projects all selections for one authorized service.
+func readBaselines(ctx context.Context, tx pgx.Tx, org domain.OrganizationID, service domain.ServiceID, env domain.EnvironmentID) (map[domain.EnvironmentID]*domain.VerificationBaseline, error) {
+	rows, err := tx.Query(ctx, `
  WITH current_selection AS (
- SELECT * FROM verification_baselines
- WHERE organization_id=$1 AND service_id=$2 AND environment_id=$3 ORDER BY id DESC LIMIT 1
+ SELECT DISTINCT ON (environment_id) * FROM verification_baselines
+ WHERE organization_id=$1 AND service_id=$2 AND ($3='' OR environment_id=$3) ORDER BY environment_id,id DESC
  )
- SELECT b.run_id,b.selected_at,b.application,b.workload,`+destinationStatusSQL+`,
+ SELECT b.environment_id,b.run_id,b.selected_at,b.application,b.workload,`+destinationStatusSQL+`,
  EXISTS(SELECT 1 FROM deployment_observations newer
- WHERE newer.organization_id=$1 AND newer.service_id=$2 AND newer.environment_id=$3
+ WHERE newer.organization_id=$1 AND newer.service_id=$2 AND newer.environment_id=b.environment_id
  AND newer.binding_id=o.binding_id AND newer.binding_match='matched'
  AND newer.first_received_at>o.first_received_at),
  coalesce(a.result,'unchecked'),a.checked_at,
@@ -155,12 +160,23 @@ func readBaseline(ctx context.Context, tx pgx.Tx, org domain.OrganizationID, ser
  LEFT JOIN LATERAL (SELECT result,checked_at FROM argo_checks WHERE baseline_id=b.id ORDER BY checked_at DESC,id DESC LIMIT 1) a ON true
  LEFT JOIN LATERAL (SELECT CASE WHEN evidence->>'reason'='mixed_digests' THEN 'mixed_digests'
  ELSE evidence->>'result' END AS result,checked_at FROM runtime_checks WHERE baseline_id=b.id ORDER BY checked_at DESC,id DESC LIMIT 1) k ON true`,
-		org, service, env).Scan(&b.Observation, &b.SelectedAt, &b.Application, &b.Workload, &b.DestinationStatus, &b.NewerReport,
-		&b.Argo.Result, &b.Argo.CheckedAt, &b.Argo.ConfirmedAt, &b.Kubernetes.Result, &b.Kubernetes.CheckedAt, &b.Kubernetes.ConfirmedAt)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, nil
+		org, service, env)
+	if err != nil {
+		return nil, err
 	}
-	return &b, err
+	defer rows.Close()
+	result := make(map[domain.EnvironmentID]*domain.VerificationBaseline)
+	for rows.Next() {
+		var id domain.EnvironmentID
+		var b domain.VerificationBaseline
+		err = rows.Scan(&id, &b.Observation, &b.SelectedAt, &b.Application, &b.Workload, &b.DestinationStatus, &b.NewerReport,
+			&b.Argo.Result, &b.Argo.CheckedAt, &b.Argo.ConfirmedAt, &b.Kubernetes.Result, &b.Kubernetes.CheckedAt, &b.Kubernetes.ConfirmedAt)
+		if err != nil {
+			return nil, err
+		}
+		result[id] = &b
+	}
+	return result, rows.Err()
 }
 
 // WithBaseline holds a target-scoped transaction lock through both independent

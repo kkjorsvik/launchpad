@@ -1,3 +1,4 @@
+import { baselineSection } from "../../ui/baseline";
 import type { ActivityRun, EnvironmentSummary, ObservationRun, ServiceOperationalSummary, SummaryRange } from "../../api/contract";
 import type { Directory } from "../../api/directory";
 import { h } from "../../lib/dom";
@@ -76,14 +77,14 @@ function answer(question: string, body: Node, chip?: Node): HTMLElement {
 }
 
 /** One card per associated environment: the current destination, the latest reported deployment, and links to the records behind them. */
-export function environmentCards(item: ServiceOperationalSummary, observations: ReadonlyMap<string, ObservationRun> = new Map()): HTMLElement {
+export function environmentCards(item: ServiceOperationalSummary, observations: ReadonlyMap<string, ObservationRun>, signal: AbortSignal): HTMLElement {
   if (item.environments.length === 0) return h("p", { class: "muted-text", text: "No environment is attached to this service." });
   const grid = h("div", { class: "env-cards" });
-  for (const env of item.environments) grid.append(environmentCard(item, env, observations));
+  for (const env of item.environments) grid.append(environmentCard(item, env, observations, signal));
   return grid;
 }
 
-function environmentCard(item: ServiceOperationalSummary, env: EnvironmentSummary, observations: ReadonlyMap<string, ObservationRun>): HTMLElement {
+function environmentCard(item: ServiceOperationalSummary, env: EnvironmentSummary, observations: ReadonlyMap<string, ObservationRun>, signal: AbortSignal): HTMLElement {
   // Destination configuration is offered by capability, not role: the server says whether this account may manage it.
   const manageDestinations = item.capabilities?.manageTrustedDestinations === true;
   const run = env.latestReportedDeployment;
@@ -110,6 +111,7 @@ function environmentCard(item: ServiceOperationalSummary, env: EnvironmentSummar
       h("div", null, h("dt", null, "Expected destination ", evidenceChip("registered")), h("dd", null, destination)),
       h("div", null, h("dt", null, "Latest reported deployment ", evidenceChip("reported")), h("dd", null, run ? reportedBlock(run, env, observations.get(run.id)) : h("span", { class: "muted-text", text: "Nothing has been reported for this environment." }))),
     ),
+    env.baseline ? baselineSection(env.baseline, signal) : h("p", { class: "muted-text", text: "No verification baseline reported." }),
     links,
   );
 }
@@ -127,7 +129,7 @@ function reportedBlock(run: ActivityRun, env: EnvironmentSummary, full: Observat
     { class: "summary-cell" },
     h("span", null, statePill(run.state, run.stale), " ", time(run.firstReceivedAt, { relative: true })),
     h("span", { class: "muted-text", text: `${run.sourceSystem} reported ${run.destinationType}` }),
-    full ? pipelineCell(full) : null,
+    full ? pipelineCell(full) : h("a", { attrs: { href: buildHash(["deployments", run.id]) }, text: "View report and pipeline" }),
     h("span", null, correlationChip(run.releaseMatch, matchLabel(run.releaseMatch))),
     h("span", { class: "muted-text", text: against }),
   );

@@ -284,7 +284,30 @@ func TestRuntimeHistory(t *testing.T) {
 			}
 		})
 		n := reads.Load()
+		checkSummary := func(want domain.VerificationBaseline) {
+			t.Helper()
+			// Compare both HTTP projections after JSON decoding. A database
+			// timestamp can have a distinct Go location for the same instant.
+			req := httptest.NewRequest(http.MethodGet, "/v1/service-summaries?range=7d&service_id="+string(h.ServiceID), nil)
+			req.Header.Set("Authorization", "Bearer synthetic-admin")
+			w := httptest.NewRecorder()
+			handler.ServeHTTP(w, req)
+			var page domain.ServiceSummaryPage
+			if e := json.Unmarshal(w.Body.Bytes(), &page); w.Code != 200 || e != nil || len(page.Items) != 1 {
+				t.Fatalf("summary HTTP %d: %v", w.Code, e)
+			}
+			for _, env := range page.Items[0].Environments {
+				if env.ID == h.EnvironmentID {
+					if !reflect.DeepEqual(env.Baseline, &want) {
+						t.Fatalf("summary differs from detail: %+v vs %+v", env.Baseline, want)
+					}
+					return
+				}
+			}
+			t.Fatal("missing environment")
+		}
 		before := detail("synthetic-admin", 200)
+		checkSummary(before)
 		if before.DestinationStatus != "eligible" || before.Argo.Result != "confirmed" || before.Kubernetes.Result != "confirmed" || before.Argo.ConfirmedAt == nil || before.Kubernetes.ConfirmedAt == nil {
 			t.Fatalf("initial: %+v", before)
 		}
@@ -299,6 +322,7 @@ func TestRuntimeHistory(t *testing.T) {
 			}
 			want := before
 			want.DestinationStatus = status
+			checkSummary(want)
 			if got := detail("synthetic-admin", 200); !reflect.DeepEqual(got, want) {
 				t.Fatalf("unexpected baseline after %s: %+v", status, got)
 			}

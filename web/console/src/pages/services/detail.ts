@@ -1,5 +1,5 @@
 import type { ServiceCapabilities, ServiceOperationalSummary, ServiceSummary } from "../../api/contract";
-import { bestEffort, getObservation, getService, getServiceOperationalSummary, listObservations, listServiceDestinations } from "../../api/data";
+import { bestEffort, getService, getServiceOperationalSummary, listObservations, listServiceDestinations } from "../../api/data";
 import { ApiError } from "../../api/errors";
 import { h, mount } from "../../lib/dom";
 import { buildHash } from "../../lib/router";
@@ -84,7 +84,7 @@ export function renderServiceDetail(root: HTMLElement, context: ServicesContext,
       h("div", { class: "detail-header" }, h("div", null, h("p", { class: "eyebrow", text: "Service" }), h("h2", { text: service.name })), actionsHost),
       jumpNav(),
       section("At a glance", "glance", null, glanceHost),
-      section("Environments", "environments", "Per environment: where deployments are expected to go, and what was last reported there.", environmentsHost),
+      section("Environments", "environments", "Compare the latest report with checks for the selected baseline in each environment.", environmentsHost),
       section("Recent reported deployments", "deployments", observedNote(), deploymentsHost),
       section(
         "Registered releases",
@@ -109,18 +109,18 @@ export function renderServiceDetail(root: HTMLElement, context: ServicesContext,
       return summary;
     };
     asyncSection(glanceHost, "Loading the service summary…", loadSummary, (item) => (item ? h("div", null, serviceGlance(item, directory, "7d"), glanceFootnote()) : emptyBlock("No summary is available", "The summary service did not return this service.")), controller.signal);
-    // The cards show the pipeline each latest report named. The summary does not carry it, so each latest run is read (one per
-    // environment at most); a run that cannot be read just shows without a pipeline.
+    // Share the recent reports with the cards. Baselines come from the
+    // summary even when the selected observation is outside this page.
+    let recent: ReturnType<typeof listObservations> | null = null;
+    const loadRecent = () => recent ??= listObservations({ service_id: service.id }, null, controller.signal, recentDeployments).catch((error: unknown) => {
+      recent = null;
+      throw error;
+    });
     asyncSection(
       environmentsHost,
       "Loading environments…",
-      async () => {
-        const item = await loadSummary();
-        const ids = [...new Set((item?.environments ?? []).map((e) => e.latestReportedDeployment?.id).filter((id): id is string => id !== undefined))];
-        const runs = await Promise.all(ids.map((id) => bestEffort(() => getObservation(id, controller.signal))));
-        return { item, runs: new Map(runs.filter((r): r is NonNullable<typeof r> => r !== null).map((r) => [r.id, r])) };
-      },
-      ({ item, runs }) => (item ? environmentCards(item, runs) : null),
+      () => Promise.all([loadSummary(), bestEffort(loadRecent)]),
+      ([item, page]) => item ? environmentCards(item, new Map(page?.items.map(run => [run.id, run])), controller.signal) : null,
       controller.signal,
     );
     // What this account may do with THIS service comes from the server's capability projection, not from a role. If it
@@ -136,7 +136,7 @@ export function renderServiceDetail(root: HTMLElement, context: ServicesContext,
     asyncSection(
       deploymentsHost,
       "Loading deployments…",
-      () => listObservations({ service_id: service.id }, null, controller.signal, recentDeployments),
+      loadRecent,
       (page) =>
         page.items.length === 0
           ? emptyBlock("No deployments have been reported for this service", "Nothing has been reported by a CI/CD system for it yet.")

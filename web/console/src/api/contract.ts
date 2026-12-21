@@ -866,6 +866,7 @@ export interface DashboardSummary {
 }
 
 export interface EnvironmentSummary {
+  baseline?: ReturnType<typeof parseBaseline> | undefined;
   id: string;
   name: string;
   slug: string;
@@ -1004,6 +1005,7 @@ function parseEnvironmentSummary(value: unknown, path: string): EnvironmentSumma
     id: str(e.id, `${path}.id`),
     name: str(e.name, `${path}.name`),
     slug: str(e.slug, `${path}.slug`),
+    baseline: e.baseline == null ? undefined : parseBaseline(e.baseline),
     destination: d ? { id: str(d.id, `${path}.destination.id`), revision: num(d.revision, `${path}.destination.revision`), type: str(d.type, `${path}.destination.type`), enabled: bool(d.enabled, `${path}.destination.enabled`) } : null,
     latestReportedDeployment: e.latest_reported_deployment === undefined || e.latest_reported_deployment === null ? null : parseActivityRun(e.latest_reported_deployment, `${path}.latest_reported_deployment`),
   };
