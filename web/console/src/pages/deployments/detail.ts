@@ -194,9 +194,9 @@ function verifiedSection(run: ObservationRun): HTMLElement {
   const checks = run.argoChecks ?? [];
   if (checks.length) {
     const reasons: Record<string, string> = {
-      confirmed: "Confirmed at check time",
-      pending: "Pending synchronization",
-      mismatch: "Different revision synchronized. This check cannot establish whether the expected revision ran earlier.",
+      confirmed: "Expected revision confirmed at check time.",
+      pending: "Argo CD is comparing the expected revision, but it is out of sync.",
+      mismatch: "A different revision is synchronized. This check cannot establish whether the expected revision was ever synchronized.",
       unavailable: "Provider unavailable",
       denied: "Access denied",
       incomplete: "Incomplete or inconsistent comparison",
@@ -211,9 +211,12 @@ function verifiedSection(run: ObservationRun): HTMLElement {
           ["Checked", time(check.checkedAt)],
           ["Argo CD", check.provider],
           ["Application (namespace/project/name)", check.application],
-          ["Revision check", reasons[check.result] ?? "Unrecognized result"],
+          // Older records called every OutOfSync comparison pending.
+          ["Revision check", check.sync === "OutOfSync" && (check.result === "pending" || check.result === "mismatch") && check.observed !== check.expected
+            ? "Argo CD is out of sync and comparing a different revision."
+            : reasons[check.result] ?? "Unrecognized result"],
           ["Expected GitOps commit", identifier(check.expected)],
-          ["Observed GitOps commit", check.observed ? identifier(check.observed) : "Unavailable"],
+          ["Compared GitOps commit", check.observed ? identifier(check.observed) : "Unavailable"],
           ["Argo CD synchronization", check.sync || "Unavailable"],
           ["Argo CD Application health", check.health || "Unavailable"],
         ]),

@@ -85,12 +85,14 @@ from the response. Neither the token nor raw provider errors are returned.
 | Result | Evidence |
 | --- | --- |
 | confirmed | Single Git source, matching Application identity, repository and path, current source and destination equal to `status.sync.comparedTo`, `status.sync.status=Synced` and `status.sync.revision` exactly equal to the reported GitOps SHA |
-| pending | Argo reports OutOfSync with a full comparison revision |
-| mismatch | Synced at a different full SHA. This alone cannot say whether the expected revision was ever deployed |
+| pending | OutOfSync while comparing the exact expected SHA. This does not promise a queued sync |
+| mismatch | Different full comparison SHA. Synced means that other revision is synchronized. OutOfSync only means Argo is comparing a different revision. Neither establishes whether the expected revision ever ran |
 | ambiguous | Multiple-source or revision arrays |
 | incomplete | Missing or invalid comparison, unknown sync, comparison errors, unexpected identity, malformed or oversized body |
 | denied | HTTP 401 or 403 |
 | unavailable | Other HTTP or transport failure |
+
+Older stored `pending` checks may have a different comparison SHA. Interpret those as an OutOfSync mismatch using the recorded pair of SHAs, as the console does. Retain the original rows and timestamps.
 
 The authorized deployment detail GET adds `argo_checks` when present.
 Rows include provider, application, expected_revision, observed_revision,
