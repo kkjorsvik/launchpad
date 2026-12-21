@@ -394,7 +394,26 @@ it("keeps earlier Argo confirmation apart from current health and the original r
   expect(textOf(section("reported"))).toContain("Expected GitOps commit");
   expect(textOf(section("reported"))).toContain("GitOps change landed");
   const evidence = textOf(section("verified"));
-  expect(evidence).toMatch(/Latest check.*Different revision synchronized.*Healthy.*Earlier confirmation.*Confirmed at check time/);
+  expect(evidence).toMatch(/Latest check.*A different revision is synchronized.*Healthy.*Earlier confirmation.*Expected revision confirmed at check time/);
   expect(evidence).not.toContain("Nothing.");
   expect(textOf(section("reported"))).not.toContain("Healthy");
+});
+
+it.each([
+  ["pending", true, "comparing the expected revision, but it is out of sync"],
+  ["mismatch", false, "out of sync and comparing a different revision"],
+  ["pending", false, "out of sync and comparing a different revision"],
+] as const)("describes OutOfSync %s with matching SHA %s", async (result, match, message) => {
+  const run = runJson();
+  const expected = "a".repeat(40);
+  run.reported.run.expected_gitops_commit = expected;
+  run.argo_checks = [{ provider: "https://argo.test", application: "argo/default/app", expected_revision: expected,
+    observed_revision: match ? expected : "b".repeat(40), sync: "OutOfSync", health: "Healthy", result, checked_at: "2026-12-02T10:03:00Z" }];
+  stubFetch({ [runRoute]: () => run, [eventsRoute]: () => page([finishEventJson()]) });
+  mountDetail();
+  await settle();
+  const evidence = textOf(section("verified"));
+  expect(evidence).toContain(message);
+  expect(evidence).toContain("Application healthHealthy");
+  expect(evidence).not.toMatch(/queued|pending|deployed|is synchronized|confirmed at check time/i);
 });

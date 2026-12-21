@@ -15,6 +15,7 @@ func TestRead(t *testing.T) {
 	good := fmt.Sprintf(`{"metadata":{"name":"site","namespace":"argo"},"spec":{"project":"default",%s},"status":{"sync":{"comparedTo":{%s},"status":"Synced","revision":%q},"health":{"status":"Degraded"}}}`, comparison, comparison, sha)
 	for _, tc := range []struct{ label, from, to, want string }{
 		{"exact even when degraded", "", "", "confirmed"},
+		{"other comparison", `"Synced","revision":"` + sha, `"OutOfSync","revision":"` + strings.Repeat("b", 40), "mismatch"},
 		{"pending", "Synced", "OutOfSync", "pending"},
 		{"unknown", "Synced", "Unknown", "incomplete"},
 		{"abbreviated", sha, sha[:7], "incomplete"},

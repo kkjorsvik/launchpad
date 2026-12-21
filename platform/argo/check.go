@@ -143,16 +143,14 @@ func evaluate(body []byte, b Binding, out *domain.ArgoCheck) {
 			return
 		}
 	}
-	if out.Sync == "OutOfSync" {
-		out.Result = "pending"
+	switch {
+	case out.Sync != "Synced" && out.Sync != "OutOfSync":
 		return
-	}
-	if out.Sync != "Synced" {
-		return
-	}
-	if out.Observed != out.Expected {
+	case out.Observed != out.Expected:
 		out.Result = "mismatch"
-		return
+	case out.Sync == "OutOfSync":
+		out.Result = "pending"
+	default:
+		out.Result = "confirmed"
 	}
-	out.Result = "confirmed"
 }
