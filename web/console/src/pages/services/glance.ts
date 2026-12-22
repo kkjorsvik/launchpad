@@ -1,3 +1,4 @@
+import { policySection } from "../../ui/policy";
 import { baselineSection } from "../../ui/baseline";
 import type { ActivityRun, EnvironmentSummary, ObservationRun, ServiceOperationalSummary, SummaryRange } from "../../api/contract";
 import type { Directory } from "../../api/directory";
@@ -111,7 +112,8 @@ function environmentCard(item: ServiceOperationalSummary, env: EnvironmentSummar
       h("div", null, h("dt", null, "Expected destination ", evidenceChip("registered")), h("dd", null, destination)),
       h("div", null, h("dt", null, "Latest reported deployment ", evidenceChip("reported")), h("dd", null, run ? reportedBlock(run, env, observations.get(run.id)) : h("span", { class: "muted-text", text: "Nothing has been reported for this environment." }))),
     ),
-    env.baseline ? baselineSection(env.baseline, signal) : h("p", { class: "muted-text", text: "No verification baseline reported." }),
+    env.baseline ? baselineSection(env.baseline, signal) : null,
+    policySection(item.service.id, env.id, signal),
     links,
   );
 }

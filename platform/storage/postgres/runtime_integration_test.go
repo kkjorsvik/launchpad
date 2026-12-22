@@ -347,6 +347,42 @@ func TestRuntimeHistory(t *testing.T) {
 		if err != nil || len(history) != 5 || history[1].Enabled || history[1].Revision != 4 || history[4].Revision != 1 {
 			t.Fatal(history, err)
 		}
+		handler, err := api.NewHandler(org, s, machineHTTPHumanAuth{admin: f.admin.ID, member: f.noGrantUser.ID})
+		must(err)
+		path := "/v1/policy-decisions?service_id=" + string(h.ServiceID) + "&environment_id=" + string(h.EnvironmentID)
+		page := func(actor, suffix string, status int) domain.PolicyPage {
+			t.Helper()
+			req := httptest.NewRequest("GET", path+suffix, nil)
+			req.Header.Set("Authorization", "Bearer "+actor)
+			w := httptest.NewRecorder()
+			handler.ServeHTTP(w, req)
+			if w.Code != status {
+				t.Fatalf("%s got %d: %s", suffix, w.Code, w.Body)
+			}
+			var out domain.PolicyPage
+			must(json.Unmarshal(w.Body.Bytes(), &out))
+			return out
+		}
+		const admin = "synthetic-admin"
+		firstPage := page(admin, "&limit=2", 200)
+		if firstPage.Next == nil || len(firstPage.Items) != 2 || firstPage.Configuration.Revision != 5 || *firstPage.Baseline != manual.Baseline {
+			t.Fatal(firstPage)
+		}
+		cursor := "&after=" + *firstPage.Next
+		page("synthetic-member", cursor, 404)
+		page(admin, cursor+"&observation_id="+string(legacy), 404)
+		page(admin, "&observation_id=unknown", 404)
+		for _, bad := range []string{"&limit=101", "&limit=0", "&after=-1", "&service_id=other", "&evaluate=true"} {
+			page(admin, bad, 400)
+		}
+		rest := page(admin, cursor+"&observation_id="+string(manual.Observation), 200)
+		if len(rest.Items) != 6 || rest.Next != nil ||
+			rest.Items[0].ID != second.ID || rest.Items[0].ArgoSeconds != 60 || rest.Items[0].KubernetesSeconds != 3600 ||
+			rest.Items[1].ID != first.ID || rest.Items[2].ConfigurationRevision != nil ||
+			rest.Items[2].ArgoSeconds != 1800 || rest.Items[2].Argo.EvidenceID != manual.Argo.EvidenceID ||
+			rest.Items[3].Baseline == manual.Baseline || rest.Items[3].Argo.EvidenceID != 0 {
+			t.Fatal(rest)
+		}
 		var revisions []int64
 		err = s.pool.QueryRow(ctx, `SELECT array_agg(coalesce(configuration_revision,0) ORDER BY id) FROM policy_evaluations WHERE baseline_id=$1`, manual.Baseline).Scan(&revisions)
 		if err != nil || !reflect.DeepEqual(revisions, []int64{0, 1, 2, 3, 5}) || reads.Load() != n {

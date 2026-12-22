@@ -180,3 +180,35 @@ go build ./cmd/launchpad-configure-policy
   selected baseline and samples. Its `configuration_revision` identifies the
   settings for this pair. The separate `revision` field identifies the built-in
   policy logic. Edits do not reevaluate earlier decisions or start a schedule.
+
+## Reading policy decisions
+
+Open a service environment for current configuration and decision history, or
+open a deployment for decisions about that observation across all selections.
+The console shows five decisions per page. Expand an earlier decision to see
+its rule outcomes, reasons, check times, evidence IDs and freshness limits.
+The baseline panel describes the current selection and its review status.
+The policy panel labels a decision historical when the selection or configuration
+revision differs from the current one. A recorded pass does not establish current health.
+
+`GET /v1/policy-decisions?service_id=SERVICE&environment_id=ENVIRONMENT&limit=5`
+requires a human reader with service view access. Add `observation_id=OBSERVATION`
+to restrict the history to one deployment in that pair. Supply `next_after`
+as `after` with the same filters for the next page. Each request checks visibility
+and validates the pair, observation and cursor in a read-only snapshot. Hidden
+services, unrelated observations and out-of-scope cursors return 404. Invalid
+parameters return 400. The default limit is 25 and the maximum is 100.
+
+- `baseline_id` is null without a selection. Independently, `configuration`
+  is null before opt-in. A disabled configuration retains its revision and limits.
+- `items` lists stored evaluations by descending evaluation time, then descending
+  decision ID. An empty list means no decisions in this scope. A null
+  `next_after` ends the history.
+- Each item includes the operator evaluation fields plus `argo_seconds` and
+  `kubernetes_seconds` from its own immutable revision. Manual revision-1
+  decisions omit `configuration_revision` and use the original 1800 seconds
+  for each rule. Evidence IDs refer to the named provider's check table.
+  Deployment evidence panels lack exact row anchors, so the console shows
+  those IDs as text and links the observation separately.
+
+Reading history never evaluates a policy or requests new provider evidence.

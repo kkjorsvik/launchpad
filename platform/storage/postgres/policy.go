@@ -9,29 +9,10 @@ import (
 	"github.com/kkjorsvik/launchpad/platform/domain"
 )
 
-type PolicyRule struct {
-	EvidenceID int64      `json:"evidence_id,omitempty"`
-	CheckedAt  *time.Time `json:"checked_at,omitempty"`
-	Sample     string     `json:"sample,omitempty"`
-	Outcome    string     `json:"outcome"`
-	Reason     string     `json:"reason"`
-}
+type PolicyRule = domain.PolicyRule
+type PolicyEvaluation = domain.PolicyEvaluation
 
-type PolicyEvaluation struct {
-	ConfigurationRevision *int64               `json:"configuration_revision,omitempty"`
-	ID                    int64                `json:"id"`
-	Policy                string               `json:"policy_id"`
-	Revision              int                  `json:"revision"`
-	EvaluatedAt           time.Time            `json:"evaluated_at"`
-	Baseline              int64                `json:"baseline_id"`
-	Observation           domain.ObservationID `json:"observation_id"`
-	Destination           string               `json:"destination_status"`
-	Argo                  PolicyRule           `json:"argo_revision"`
-	Kubernetes            PolicyRule           `json:"kubernetes_digest"`
-	Verdict               string               `json:"verdict"`
-}
-
-func (r *PolicyRule) evaluate(now time.Time, freshness time.Duration, status string, consistent bool) {
+func evaluateRule(r *PolicyRule, now time.Time, freshness time.Duration, status string, consistent bool) {
 	r.Outcome = "insufficient_evidence"
 	switch {
 	case status != "eligible":
@@ -124,8 +105,8 @@ func (s *Store) EvaluatePolicy(ctx context.Context, t VerificationTarget) (Polic
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return d, err
 	}
-	a.evaluate(d.EvaluatedAt, time.Duration(config.ArgoSeconds)*time.Second, d.Destination, argoOK)
-	r.evaluate(d.EvaluatedAt, time.Duration(config.KubernetesSeconds)*time.Second, d.Destination, kubeOK)
+	evaluateRule(a, d.EvaluatedAt, time.Duration(config.ArgoSeconds)*time.Second, d.Destination, argoOK)
+	evaluateRule(r, d.EvaluatedAt, time.Duration(config.KubernetesSeconds)*time.Second, d.Destination, kubeOK)
 	d.Policy, d.Revision = "baseline-convergence", 1
 	d.Verdict = verdict(*a, *r)
 	err = tx.QueryRow(ctx, `INSERT INTO policy_evaluations

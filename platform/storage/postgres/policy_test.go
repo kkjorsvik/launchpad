@@ -25,18 +25,18 @@ func TestPolicyFreshness(t *testing.T) {
 	} {
 		at := now.Add(-tc.age)
 		r := PolicyRule{Sample: tc.sample, EvidenceID: 1, CheckedAt: &at}
-		r.evaluate(now, DefaultFreshness, "eligible", true)
+		evaluateRule(&r, now, DefaultFreshness, "eligible", true)
 		if r.Reason != tc.reason || r.Outcome != tc.outcome {
 			t.Errorf("%+v: %+v", tc, r)
 		}
 	}
 	missing := PolicyRule{EvidenceID: 1, Sample: "confirmed"}
-	missing.evaluate(now, DefaultFreshness, "eligible", true)
+	evaluateRule(&missing, now, DefaultFreshness, "eligible", true)
 	if missing.Reason != "missing_timestamp" {
 		t.Fatal(missing)
 	}
 	var unchecked PolicyRule
-	unchecked.evaluate(now, DefaultFreshness, "eligible", false)
+	evaluateRule(&unchecked, now, DefaultFreshness, "eligible", false)
 	fail := PolicyRule{Outcome: "fail"}
 	if unchecked.Reason != "unchecked" || verdict(fail, unchecked) != "fail" || verdict(unchecked, fail) != "fail" {
 		t.Fatal(unchecked)
@@ -49,12 +49,12 @@ func TestConfiguredBoundary(t *testing.T) {
 		for _, sample := range []string{"confirmed", "mismatch"} {
 			checked := now.Add(-threshold)
 			rule := PolicyRule{Sample: sample, EvidenceID: 1, CheckedAt: &checked}
-			rule.evaluate(now, threshold, "eligible", true)
+			evaluateRule(&rule, now, threshold, "eligible", true)
 			if rule.Reason != "stale" || rule.Outcome != "insufficient_evidence" {
 				t.Fatal(rule)
 			}
 			checked = checked.Add(time.Microsecond)
-			rule.evaluate(now, threshold, "eligible", true)
+			evaluateRule(&rule, now, threshold, "eligible", true)
 			if rule.Reason != sample {
 				t.Fatal(rule)
 			}
