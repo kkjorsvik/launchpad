@@ -61,14 +61,30 @@ func (s *Store) EvaluatePolicy(ctx context.Context, t VerificationTarget) (Polic
 		return d, err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
-	k := t.Kubernetes
 	d, application, err := policyScope(ctx, tx, t)
 	if err != nil {
 		return d, err
 	}
+	d, err = evaluatePolicy(ctx, tx, t, d, application, nil)
+	if err != nil {
+		return d, err
+	}
+	return d, tx.Commit(ctx)
+}
+
+func evaluatePolicy(ctx context.Context, tx pgx.Tx, t VerificationTarget, d PolicyEvaluation, application string, slot *time.Time) (PolicyEvaluation, error) {
+	k := t.Kubernetes
 	config, err := currentConfig(ctx, tx, t)
 	if err != nil {
 		return d, err
+	}
+	var schedule *string
+	if slot != nil {
+		if config.Revision == 0 {
+			return d, errNeverConfigured
+		}
+		name := PolicyScheduleID
+		schedule = &name
 	}
 	var service *domain.ServiceID
 	var environment *domain.EnvironmentID
@@ -111,12 +127,9 @@ func (s *Store) EvaluatePolicy(ctx context.Context, t VerificationTarget) (Polic
 	d.Verdict = verdict(*a, *r)
 	err = tx.QueryRow(ctx, `INSERT INTO policy_evaluations
  (organization_id,run_id,baseline_id,evaluated_at,policy_id,revision,verdict,destination_status,argo_rule,kubernetes_rule,
- service_id,environment_id,configuration_revision)
- VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) RETURNING id`,
+ service_id,environment_id,configuration_revision,schedule_id,scheduled_for)
+ VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15) RETURNING id`,
 		k.Organization, d.Observation, d.Baseline, d.EvaluatedAt, d.Policy, d.Revision, d.Verdict,
-		d.Destination, a, r, service, environment, d.ConfigurationRevision).Scan(&d.ID)
-	if err != nil {
-		return d, err
-	}
-	return d, tx.Commit(ctx)
+		d.Destination, a, r, service, environment, d.ConfigurationRevision, schedule, slot).Scan(&d.ID)
+	return d, err
 }
