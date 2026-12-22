@@ -2673,7 +2673,7 @@
         const page = await policyPage(service, environment, observation, cursor, signal);
         if (signal.aborted) return;
         const c = page.config;
-        const config = c ? `${c.enabled ? "Enabled" : "Disabled"} \xB7 Configuration revision ${c.revision} \xB7 Argo CD ${duration(c.argo)} \xB7 Kubernetes ${duration(c.kube)}` : "Never configured. Manual evaluation is available with built-in 30-minute defaults for both rules.";
+        const config = c ? `${c.enabled ? "Enabled" : "Disabled"} \xB7 Configuration revision ${c.revision} \xB7 Argo CD ${duration(c.argo)} \xB7 Kubernetes ${duration(c.kube)}` : page.baseline == null ? "Never configured. Select a baseline before evaluating manually. Both rules use built-in 30-minute defaults." : "Never configured. Manual evaluation is available with built-in 30-minute defaults for both rules.";
         const nav = h("div", { class: "form-actions" });
         if (index > 0) nav.append(button("Newer decisions", index - 1));
         if (page.nextAfter) {

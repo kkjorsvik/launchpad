@@ -58,7 +58,9 @@ export function policySection(service: string, environment: string, signal: Abor
       const c = page.config;
       const config = c
         ? `${c.enabled ? "Enabled" : "Disabled"} · Configuration revision ${c.revision} · Argo CD ${duration(c.argo)} · Kubernetes ${duration(c.kube)}`
-        : "Never configured. Manual evaluation is available with built-in 30-minute defaults for both rules.";
+        : page.baseline == null
+          ? "Never configured. Select a baseline before evaluating manually. Both rules use built-in 30-minute defaults."
+          : "Never configured. Manual evaluation is available with built-in 30-minute defaults for both rules.";
       const nav = h("div", { class: "form-actions" });
       if (index > 0) nav.append(button("Newer decisions", index - 1));
       if (page.nextAfter) {
