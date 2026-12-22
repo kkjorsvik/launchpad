@@ -1,7 +1,6 @@
 package postgres
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"time"
@@ -19,19 +18,20 @@ type PolicyRule struct {
 }
 
 type PolicyEvaluation struct {
-	ID          int64                `json:"id"`
-	Policy      string               `json:"policy_id"`
-	Revision    int                  `json:"revision"`
-	EvaluatedAt time.Time            `json:"evaluated_at"`
-	Baseline    int64                `json:"baseline_id"`
-	Observation domain.ObservationID `json:"observation_id"`
-	Destination string               `json:"destination_status"`
-	Argo        PolicyRule           `json:"argo_revision"`
-	Kubernetes  PolicyRule           `json:"kubernetes_digest"`
-	Verdict     string               `json:"verdict"`
+	ConfigurationRevision *int64               `json:"configuration_revision,omitempty"`
+	ID                    int64                `json:"id"`
+	Policy                string               `json:"policy_id"`
+	Revision              int                  `json:"revision"`
+	EvaluatedAt           time.Time            `json:"evaluated_at"`
+	Baseline              int64                `json:"baseline_id"`
+	Observation           domain.ObservationID `json:"observation_id"`
+	Destination           string               `json:"destination_status"`
+	Argo                  PolicyRule           `json:"argo_revision"`
+	Kubernetes            PolicyRule           `json:"kubernetes_digest"`
+	Verdict               string               `json:"verdict"`
 }
 
-func (r *PolicyRule) evaluate(now time.Time, status string, consistent bool) {
+func (r *PolicyRule) evaluate(now time.Time, freshness time.Duration, status string, consistent bool) {
 	r.Outcome = "insufficient_evidence"
 	switch {
 	case status != "eligible":
@@ -42,7 +42,7 @@ func (r *PolicyRule) evaluate(now time.Time, status string, consistent bool) {
 		r.Reason = "missing_timestamp"
 	case r.CheckedAt.After(now):
 		r.Reason = "future_timestamp"
-	case now.Sub(*r.CheckedAt) >= 30*time.Minute:
+	case now.Sub(*r.CheckedAt) >= freshness:
 		r.Reason = "stale"
 	case !consistent:
 		r.Reason = "inconclusive"
@@ -75,29 +75,28 @@ func verdict(a, k PolicyRule) string {
 // Only the target originally selected by this operator scope can evaluate it.
 func (s *Store) EvaluatePolicy(ctx context.Context, t VerificationTarget) (PolicyEvaluation, error) {
 	var d PolicyEvaluation
-	hash, err := t.fingerprint()
-	if err != nil {
-		return d, err
-	}
 	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead})
 	if err != nil {
 		return d, err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 	k := t.Kubernetes
-	var stored []byte
-	var application string
-	err = tx.QueryRow(ctx, `SELECT b.id,b.run_id,b.target_hash,b.application,`+destinationStatusSQL+`,statement_timestamp()
- FROM verification_baselines b
- JOIN deployment_observations o ON (o.organization_id,o.id,o.service_id,o.environment_id)
-   =(b.organization_id,b.run_id,b.service_id,b.environment_id)
- `+currentDestinationJoin+`
- WHERE b.organization_id=$1 AND b.service_id=$2 AND b.environment_id=$3 ORDER BY b.id DESC LIMIT 1`, k.Organization, k.Service, k.Environment).Scan(&d.Baseline, &d.Observation, &stored, &application, &d.Destination, &d.EvaluatedAt)
+	d, application, err := policyScope(ctx, tx, t)
 	if err != nil {
-		return d, observationError(err)
+		return d, err
 	}
-	if !bytes.Equal(hash, stored) {
-		return d, ErrTargetChanged
+	config, err := currentConfig(ctx, tx, t)
+	if err != nil {
+		return d, err
+	}
+	var service *domain.ServiceID
+	var environment *domain.EnvironmentID
+	if config.Revision > 0 {
+		service, environment = &k.Service, &k.Environment
+		d.ConfigurationRevision = &config.Revision
+		if !config.Enabled {
+			return d, ErrPolicyDisabled
+		}
 	}
 	var sha, digest string
 	if d.Destination == "eligible" {
@@ -125,13 +124,16 @@ func (s *Store) EvaluatePolicy(ctx context.Context, t VerificationTarget) (Polic
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return d, err
 	}
-	a.evaluate(d.EvaluatedAt, d.Destination, argoOK)
-	r.evaluate(d.EvaluatedAt, d.Destination, kubeOK)
+	a.evaluate(d.EvaluatedAt, time.Duration(config.ArgoSeconds)*time.Second, d.Destination, argoOK)
+	r.evaluate(d.EvaluatedAt, time.Duration(config.KubernetesSeconds)*time.Second, d.Destination, kubeOK)
 	d.Policy, d.Revision = "baseline-convergence", 1
 	d.Verdict = verdict(*a, *r)
 	err = tx.QueryRow(ctx, `INSERT INTO policy_evaluations
- (organization_id,run_id,baseline_id,evaluated_at,policy_id,revision,verdict,destination_status,argo_rule,kubernetes_rule)
- VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING id`, k.Organization, d.Observation, d.Baseline, d.EvaluatedAt, d.Policy, d.Revision, d.Verdict, d.Destination, a, r).Scan(&d.ID)
+ (organization_id,run_id,baseline_id,evaluated_at,policy_id,revision,verdict,destination_status,argo_rule,kubernetes_rule,
+ service_id,environment_id,configuration_revision)
+ VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) RETURNING id`,
+		k.Organization, d.Observation, d.Baseline, d.EvaluatedAt, d.Policy, d.Revision, d.Verdict,
+		d.Destination, a, r, service, environment, d.ConfigurationRevision).Scan(&d.ID)
 	if err != nil {
 		return d, err
 	}

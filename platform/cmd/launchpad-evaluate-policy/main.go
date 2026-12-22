@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"time"
@@ -30,6 +31,9 @@ func run() error {
 	}
 	defer db.Close()
 	decision, err := db.EvaluatePolicy(ctx, operator.Target())
+	if errors.Is(err, postgres.ErrPolicyDisabled) {
+		return json.NewEncoder(os.Stdout).Encode(map[string]any{"status": "disabled", "configuration_revision": decision.ConfigurationRevision})
+	}
 	if err != nil {
 		return err
 	}
