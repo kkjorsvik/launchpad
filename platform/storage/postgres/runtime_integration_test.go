@@ -5,6 +5,7 @@ package postgres
 import (
 	"crypto/x509"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -253,6 +254,105 @@ func TestRuntimeHistory(t *testing.T) {
 		}
 	})
 
+	t.Run("policy configuration revisions", func(t *testing.T) {
+		mode.Store(0)
+		if _, err := s.SelectBaseline(ctx, target, id); err != nil {
+			t.Fatal(err)
+		}
+		selection, err := s.ResolveBaseline(ctx, target)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = selection.CheckArgo(ctx, s, ac); err != nil {
+			t.Fatal(err)
+		}
+		if _, err = selection.CheckRuntime(ctx, s, client); err != nil {
+			t.Fatal(err)
+		}
+		// Age only the two isolated fixture rows.
+		for _, table := range []string{"argo_checks", "runtime_checks"} {
+			if _, err = s.pool.Exec(ctx, "UPDATE "+table+" SET checked_at=now()-interval '5 minutes' WHERE baseline_id=$1", selection.id); err != nil {
+				t.Fatal(err)
+			}
+		}
+		n := reads.Load()
+		evaluate := func(rev int64, argo, kube string) PolicyEvaluation {
+			t.Helper()
+			d, err := s.EvaluatePolicy(ctx, target)
+			if err != nil || d.Argo.Reason != argo || d.Kubernetes.Reason != kube {
+				t.Fatal(d, err)
+			}
+			if rev == 0 && d.ConfigurationRevision != nil || rev > 0 && (d.ConfigurationRevision == nil || *d.ConfigurationRevision != rev) {
+				t.Fatal(d)
+			}
+			return d
+		}
+		manual := evaluate(0, "confirmed", "confirmed")
+		enable := func(expected int64, a, k time.Duration) {
+			t.Helper()
+			c, err := s.ConfigurePolicy(ctx, target, expected, true, a, k)
+			if err != nil || c.Revision != expected+1 || !c.Enabled {
+				t.Fatal(c, err)
+			}
+		}
+		enable(0, time.Hour, time.Hour)
+		for _, stmt := range []string{"UPDATE policy_configurations SET enabled=false", "DELETE FROM policy_configurations"} {
+			if _, err := s.pool.Exec(ctx, stmt); err == nil || !strings.Contains(err.Error(), "append-only") {
+				t.Fatal("revision mutation", err)
+			}
+		}
+		first := evaluate(1, "confirmed", "confirmed")
+		enable(1, time.Minute, time.Hour)
+		second := evaluate(2, "stale", "confirmed")
+		if first.Verdict != "pass" || second.Verdict != "insufficient_evidence" || first.Argo.EvidenceID != second.Argo.EvidenceID || first.Kubernetes.EvidenceID != second.Kubernetes.EvidenceID {
+			t.Fatal(first, second)
+		}
+		enable(2, time.Hour, time.Minute)
+		evaluate(3, "confirmed", "stale")
+		for _, change := range []func(*VerificationTarget){
+			func(b *VerificationTarget) { b.Kubernetes.Organization = "other"; b.Argo.Organization = "other" },
+			func(b *VerificationTarget) { b.Kubernetes.Service = "svc_other"; b.Argo.Service = "svc_other" },
+			func(b *VerificationTarget) { b.Kubernetes.Environment = "env_other"; b.Argo.Environment = "env_other" },
+			func(b *VerificationTarget) { b.Kubernetes.Container = "other" },
+		} {
+			other := target
+			change(&other)
+			if h, err := s.PolicyHistory(ctx, other); err == nil || len(h) != 0 {
+				t.Fatal("scope leaked", h)
+			}
+			if _, err := s.ConfigurePolicy(ctx, other, 3, false, 0, 0); err == nil {
+				t.Fatal("wrong scope changed configuration")
+			}
+			if _, err := s.EvaluatePolicy(ctx, other); err == nil {
+				t.Fatal("wrong scope evaluated")
+			}
+		}
+		results := make(chan error, 2)
+		for i := 0; i < 2; i++ {
+			go func() { _, e := s.ConfigurePolicy(ctx, target, 3, false, 0, 0); results <- e }()
+		}
+		a, b := <-results, <-results
+		if a == nil {
+			a, b = b, a
+		}
+		if !errors.Is(a, domain.ErrConflict) || b != nil {
+			t.Fatal(a, b)
+		}
+		if _, err = s.EvaluatePolicy(ctx, target); err != ErrPolicyDisabled {
+			t.Fatal(err)
+		}
+		enable(4, time.Hour, time.Hour)
+		evaluate(5, "confirmed", "confirmed")
+		history, err := s.PolicyHistory(ctx, target)
+		if err != nil || len(history) != 5 || history[1].Enabled || history[1].Revision != 4 || history[4].Revision != 1 {
+			t.Fatal(history, err)
+		}
+		var revisions []int64
+		err = s.pool.QueryRow(ctx, `SELECT array_agg(coalesce(configuration_revision,0) ORDER BY id) FROM policy_evaluations WHERE baseline_id=$1`, manual.Baseline).Scan(&revisions)
+		if err != nil || !reflect.DeepEqual(revisions, []int64{0, 1, 2, 3, 5}) || reads.Load() != n {
+			t.Fatal(revisions, err)
+		}
+	})
 	t.Run("destination changes invalidate only the selection", func(t *testing.T) {
 		mode.Store(0)
 		handler, err := api.NewHandler(org, s, machineHTTPHumanAuth{admin: f.admin.ID, member: f.noGrantUser.ID})

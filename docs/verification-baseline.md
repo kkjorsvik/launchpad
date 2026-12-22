@@ -93,7 +93,7 @@ A stale mismatch remains a mismatch at its check time. A recent unavailable resu
 
 ## Evaluate the selected baseline
 
-After migration 26, use the same trusted operator database access and target
+After migration 27, use the same trusted operator database access and target
 settings as selection. No provider credentials are needed. The CLI cannot
 authenticate an individual human, so it records no caller identity.
 
@@ -103,10 +103,11 @@ go build -o /tmp/launchpad-evaluate-policy ./cmd/launchpad-evaluate-policy
 /tmp/launchpad-evaluate-policy
 ```
 
-Each invocation appends and prints one JSON decision for the latest explicit
+Unless explicitly disabled, each invocation appends and prints one JSON decision for the latest explicit
 selection in that organization, service and environment. It makes no provider
 requests. It never selects a baseline, refreshes checks or controls reporting.
-Exit 0 means a decision was recorded and printed, including a failing policy.
+Exit 0 prints either a recorded decision (including a failing policy) or the
+disabled response described below.
 Exit 2 indicates unexpected arguments. Exit 1 indicates an operator target,
 selection, database or output error. If output fails after commit, check history
 before retrying. A retry creates a separate evaluation.
@@ -114,7 +115,8 @@ before retrying. A retry creates a separate evaluation.
 Built-in policy `baseline-convergence` revision 1 reads a repeatable-read
 snapshot. Each rule uses the newest sample by check time, breaking ties by
 descending evidence ID, for this selection only. A sample must be at least
-zero and strictly less than 30 minutes old at the database evaluation time.
+zero and strictly younger than its provider's threshold at the database
+evaluation time. The default is 30 minutes for each provider.
 A future, missing or stale timestamp cannot prove a match or a mismatch.
 
 - `pass` requires both `argo_revision` and `kubernetes_digest` to confirm the
@@ -137,3 +139,44 @@ JOIN verification_baselines b ON b.id = p.baseline_id
 WHERE b.organization_id = $1 AND b.service_id = $2 AND b.environment_id = $3
 ORDER BY p.id DESC LIMIT 20;
 ```
+
+## Configure baseline-convergence
+
+Use the same operator database access and exact selected target for history,
+edits and evaluation. The CLI checks the organization, service, environment
+and selected target fingerprint. A service with no selected baseline cannot
+be configured through this command. Only trusted operators should have these
+database credentials. The target settings select scope, and possession of
+database owner access is privileged across scopes.
+
+```sh
+# From platform/, with the settings above
+go build ./cmd/launchpad-configure-policy
+./launchpad-configure-policy history
+# For empty history, start at expected revision 0.
+./launchpad-configure-policy enable --expected-revision 0 --argo 1h --kubernetes 15m
+/tmp/launchpad-evaluate-policy
+./launchpad-configure-policy enable --expected-revision 1 --argo 5m --kubernetes 15m
+./launchpad-configure-policy disable --expected-revision 2
+/tmp/launchpad-evaluate-policy
+# Explicitly re-enable with both default thresholds.
+./launchpad-configure-policy enable --expected-revision 3
+```
+
+- History returns a newest-first JSON array for this pair. Empty history
+  means manual evaluation with the original 30-minute defaults. Old and
+  manual decisions have no configuration revision.
+- Each successful edit appends a revision. Supply the latest revision you
+  reviewed. A competing or stale edit exits 1. Reread history and review
+  the winning settings before retrying. Invalid arguments exit 2.
+- Each enable supplies a complete configuration. Omitted durations default
+  independently to 30 minutes, including on re-enable. Use Go durations
+  such as `90s`, `15m` or `1h30m`, with a whole-second total from `1s` through
+  `24h`. History stores seconds. At exactly the threshold a sample is stale.
+- Disable retains the thresholds in history. While disabled the evaluator
+  prints e.g. `{"status":"disabled","configuration_revision":3}` and exits 0
+  without reading provider samples or writing a decision.
+- Evaluation reads one configuration revision in the same snapshot as the
+  selected baseline and samples. Its `configuration_revision` identifies the
+  settings for this pair. The separate `revision` field identifies the built-in
+  policy logic. Edits do not reevaluate earlier decisions or start a schedule.
