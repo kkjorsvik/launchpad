@@ -8,6 +8,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"html"
 	"io/fs"
 	"net/http"
 	"net/mail"
@@ -17,6 +18,7 @@ import (
 
 	"github.com/kkjorsvik/launchpad/platform/domain"
 	"github.com/kkjorsvik/launchpad/platform/operational"
+	"github.com/kkjorsvik/launchpad/platform/version"
 	workos "github.com/workos/workos-go/v10"
 )
 
@@ -213,7 +215,25 @@ func serveConsoleAssets(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Content-Security-Policy", "default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; connect-src 'self'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'")
+	if r.URL.Path == "/console/" {
+		index, err := fs.ReadFile(assets, "index.html")
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "console_unavailable")
+			return
+		}
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		http.ServeContent(w, r, "index.html", time.Time{}, strings.NewReader(consoleIndex(string(index), version.Current().Version)))
+		return
+	}
 	http.StripPrefix("/console/", http.FileServer(http.FS(assets))).ServeHTTP(w, r)
+}
+
+func consoleIndex(index, buildVersion string) string {
+	label := ""
+	if buildVersion != "" {
+		label = " " + html.EscapeString(buildVersion)
+	}
+	return strings.Replace(index, "<!-- launchpad-build-version -->", label, 1)
 }
 
 func (auth *WorkOSAuthenticator) login(w http.ResponseWriter, r *http.Request) {
