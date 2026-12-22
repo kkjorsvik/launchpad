@@ -61,17 +61,17 @@ func (s *Store) VisiblePolicyDecisions(ctx context.Context, actor domain.UserID,
 	}
 	// Manual baseline-convergence revision 1 always used 1800 seconds.
 	// Keep that historical value independent of future operator defaults.
+	if q.Observation == "" {
+		p.Schedule, err = readSchedule(ctx, tx, org, q)
+		if err != nil {
+			return domain.PolicyPage{}, err
+		}
+	}
+
 	rows, err := tx.Query(ctx, `WITH page AS (SELECT e.*`+scoped+`
  AND ($5::bigint=0 OR (e.evaluated_at,e.id)<(SELECT evaluated_at,id FROM policy_evaluations WHERE id=$5))
  ORDER BY e.evaluated_at DESC,e.id DESC LIMIT $6)
- SELECT e.id,e.policy_id,e.revision,e.evaluated_at,e.baseline_id,e.run_id,e.destination_status,
- e.argo_rule,e.kubernetes_rule,e.verdict,e.configuration_revision,
- CASE WHEN e.configuration_revision IS NULL AND e.revision=1 THEN 1800 ELSE c.argo_seconds END,
- CASE WHEN e.configuration_revision IS NULL AND e.revision=1 THEN 1800 ELSE c.kubernetes_seconds END
- FROM page e LEFT JOIN policy_configurations c ON
- (c.organization_id,c.service_id,c.environment_id,c.revision)=(e.organization_id,e.service_id,e.environment_id,e.configuration_revision)
- AND (e.service_id,e.environment_id)=($2,$3)
- ORDER BY e.evaluated_at DESC,e.id DESC`, append(args, q.Limit+1)...)
+`+decisionProjection+` ORDER BY e.evaluated_at DESC,e.id DESC`, append(args, q.Limit+1)...)
 	if err != nil {
 		return p, err
 	}
@@ -84,10 +84,28 @@ func (s *Store) VisiblePolicyDecisions(ctx context.Context, actor domain.UserID,
 			break
 		}
 		var d domain.RecordedDecision
-		if err = rows.Scan(&d.ID, &d.Policy, &d.Revision, &d.EvaluatedAt, &d.Baseline, &d.Observation, &d.Destination, &d.Argo, &d.Kubernetes, &d.Verdict, &d.ConfigurationRevision, &d.ArgoSeconds, &d.KubernetesSeconds); err != nil {
+		if err = scanDecision(rows, &d); err != nil {
 			return domain.PolicyPage{}, err
 		}
 		p.Items = append(p.Items, d)
 	}
 	return p, rows.Err()
+}
+
+const decisionProjection = ` SELECT e.scheduled_for,e.id,e.policy_id,e.revision,e.evaluated_at,e.baseline_id,e.run_id,e.destination_status,
+ e.argo_rule,e.kubernetes_rule,e.verdict,e.configuration_revision,
+ CASE WHEN e.configuration_revision IS NULL AND e.revision=1 THEN 1800 ELSE c.argo_seconds END,
+ CASE WHEN e.configuration_revision IS NULL AND e.revision=1 THEN 1800 ELSE c.kubernetes_seconds END
+ FROM page e LEFT JOIN policy_configurations c ON
+ (c.organization_id,c.service_id,c.environment_id,c.revision)=(e.organization_id,e.service_id,e.environment_id,e.configuration_revision)
+ AND (e.service_id,e.environment_id)=($2,$3)
+`
+
+func scanDecision(row pgx.Row, d *domain.RecordedDecision) error {
+	err := row.Scan(&d.ScheduledFor, &d.ID, &d.Policy, &d.Revision, &d.EvaluatedAt, &d.Baseline, &d.Observation, &d.Destination, &d.Argo, &d.Kubernetes, &d.Verdict, &d.ConfigurationRevision, &d.ArgoSeconds, &d.KubernetesSeconds)
+	if d.ScheduledFor != nil {
+		slot := d.ScheduledFor.UTC()
+		d.ScheduledFor = &slot
+	}
+	return err
 }

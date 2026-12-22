@@ -157,6 +157,7 @@ func TestRuntimeHistory(t *testing.T) {
 			t.Fatal(result, err)
 		}
 	}
+	testScheduleWindow(t, ctx, s, target)
 	skipTick("missing_baseline")
 	t.Run("explicit selection", func(t *testing.T) {
 		mode.Store(0)
@@ -405,6 +406,41 @@ func TestRuntimeHistory(t *testing.T) {
 	t.Run("scheduled policy", func(t *testing.T) {
 		n := reads.Load()
 		testPolicyTicks(t, ctx, s, target, slot)
+		manual, err := s.EvaluatePolicy(ctx, target)
+		must(err)
+		q := domain.PolicyQuery{Service: h.ServiceID, Environment: h.EnvironmentID, Limit: 1}
+		p, err := s.VisiblePolicyDecisions(ctx, f.admin.ID, org, q)
+		must(err)
+		if p.Schedule == nil || p.Schedule.State != "disabled" || p.Schedule.Last == nil || p.Schedule.Last.ScheduledFor == nil ||
+			p.Items[0].ID != manual.ID || p.Schedule.Last.ID == manual.ID || len(p.Schedule.Activity) > 20 {
+			t.Fatal(p)
+		}
+		found := map[string]bool{}
+		for _, a := range p.Schedule.Activity {
+			if a.Slot.Equal(slot) {
+				found[a.Status] = true
+			}
+		}
+		for _, status := range []string{"failed", "recorded", "duplicate"} {
+			if !found[status] {
+				t.Fatal(status, p.Schedule.Activity)
+			}
+		}
+		q.After = manual.ID
+		next, err := s.VisiblePolicyDecisions(ctx, f.admin.ID, org, q)
+		must(err)
+		if !reflect.DeepEqual(p.Schedule, next.Schedule) {
+			t.Fatal("schedule changed with cursor")
+		}
+		if _, err = s.VisiblePolicyDecisions(ctx, f.noGrantUser.ID, org, q); !errors.Is(err, domain.ErrNotFound) {
+			t.Fatal(err)
+		}
+		q.Observation = manual.Observation
+		next, err = s.VisiblePolicyDecisions(ctx, f.admin.ID, org, q)
+		must(err)
+		if next.Schedule != nil {
+			t.Fatal("pair status exposed on observation page")
+		}
 		if reads.Load() != n {
 			t.Fatal("policy tick contacted provider")
 		}

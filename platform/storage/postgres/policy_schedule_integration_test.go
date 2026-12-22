@@ -6,6 +6,8 @@ import (
 	"context"
 	"testing"
 	"time"
+
+	"github.com/kkjorsvik/launchpad/platform/domain"
 )
 
 // Uses the selected runtime fixture and its enabled policy revision 5.
@@ -180,4 +182,41 @@ func testPolicyTicks(t *testing.T, ctx context.Context, s *Store, target Verific
 	}
 	must(s.SetPolicySchedule(ctx, target, false))
 	count(5)
+}
+
+// Use a fixed clock and roll back the synthetic transitions.
+func testScheduleWindow(t *testing.T, ctx context.Context, s *Store, target VerificationTarget) {
+	t.Helper()
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	k := target.Kubernetes
+	q := domain.PolicyQuery{Service: k.Service, Environment: k.Environment}
+	slot := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
+	for _, e := range []struct {
+		offset int
+		kind   string
+	}{{-5, "enabled"}, {-3, "disabled"}, {0, "enabled"}} {
+		_, err = tx.Exec(ctx, `INSERT INTO policy_schedule_events(organization_id,service_id,environment_id,observed_at,kind)
+ VALUES($1,$2,$3,$4,$5)`, k.Organization, k.Service, k.Environment, slot.Add(time.Duration(e.offset)*time.Minute-time.Second), e.kind)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, c := range []struct {
+		elapsed time.Duration
+		count   int
+	}{{9 * time.Second, 2}, {10 * time.Second, 3}, {time.Hour, 14}, {time.Hour + 10*time.Second, 15}} {
+		list, err := readActivity(ctx, tx, k.Organization, q, slot.Add(c.elapsed))
+		if err != nil || len(list) != c.count {
+			t.Fatal(c, list, err)
+		}
+		for _, a := range list {
+			if a.Status != "no_recorded_outcome" || a.Observed != nil || a.Slot.Before(slot.Add(-5*time.Minute)) || a.Slot.Before(slot) && a.Slot.After(slot.Add(-4*time.Minute)) {
+				t.Fatal(a)
+			}
+		}
+	}
 }

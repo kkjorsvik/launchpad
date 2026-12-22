@@ -117,6 +117,10 @@ describe.skipIf(!base || !token)("live control plane contract", () => {
       expect(run.verified).toEqual([]);
       const query = new URLSearchParams({ service_id: run.derived.serviceId, environment_id: run.derived.environmentId, observation_id: run.id });
       const decisions = parsePolicyPage(await get(`/v1/policy-decisions?${query}`));
+      expect(decisions.schedule).toBeNull();
+      query.delete("observation_id");
+      const pair = parsePolicyPage(await get(`/v1/policy-decisions?${query}`));
+      expect(pair.schedule).toEqual({ state: "never_enabled", last: null, activity: [] });
       expect(decisions.items.every(d => d.observation === run.id)).toBe(true);
       const detail = parseObservationRun(await get(`/v1/deployment-observations/${run.id}`));
       expect(detail.id).toBe(run.id);

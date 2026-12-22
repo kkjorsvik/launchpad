@@ -48,3 +48,44 @@ it("shows stored rule details and keeps observation scope when paging", async ()
     expect(call.url.searchParams.get("service_id")).toBe("svc");
   }
 });
+
+it("keeps the exact scheduled explanation and distinguishes a gap from a known failure", async () => {
+  const slot = "2026-01-01T03:58:00-06:00";
+  const schedule = {
+    state: "disabled", last_decision: { ...decision, scheduled_for: slot },
+    activity: [
+      { status: "no_recorded_outcome", scheduled_for: "2026-01-01T10:01:00Z" },
+      { status: "duplicate", scheduled_for: slot },
+      { status: "recorded", scheduled_for: slot, decision_id: 10, reason: "insufficient_evidence" },
+      { status: "failed", scheduled_for: slot, reason: "evaluation_error" },
+      { status: "skipped", scheduled_for: slot, reason: "overlap" },
+    ],
+  };
+  const calls = stubFetch({ [path]: () => ({ ...empty, schedule, items: [{ ...decision, id: 11, configuration_revision: null }] }) });
+  const section = policySection("svc", "env", new AbortController().signal);
+  await settle();
+  const panel = section.querySelector(".policy-schedule")!;
+  expect(panel.textContent).toContain("Schedule · Disabled");
+  expect(panel.textContent).toContain("Slot 2026-01-01 09:58 UTC");
+  expect(panel.querySelector("time")?.dateTime).toBe(decision.evaluated_at);
+  const explain = panel.querySelector("details")!;
+  explain.querySelector("summary")!.click();
+  expect(explain.open).toBe(true);
+  for (const text of ["Explain decision #10", "Configuration revision 2", "Evidence #7"]) expect(explain.textContent).toContain(text);
+  expect(panel.textContent).not.toContain("#11");
+  const rows = panel.querySelectorAll("li");
+  expect(rows[0]?.textContent).toContain("No recorded outcome");
+  expect(rows[0]?.textContent).not.toMatch(/fail|stopped|disconnect/i);
+  expect(rows[1]?.textContent).toContain("Duplicate retry");
+  expect(rows[3]?.textContent).toContain("Operational failure");
+  expect(rows[4]?.textContent).toContain("Skipped · Overlap");
+  expect(calls.map(c => c.method)).toEqual(["GET"]);
+});
+
+it.each(["never_enabled", "enabled"])("shows %s without inventing a scheduled decision", async state => {
+  stubFetch({ [path]: () => ({ ...empty, schedule: { state, last_decision: null, activity: [] } }) });
+  const section = policySection("svc", "env", new AbortController().signal);
+  await settle();
+  expect(section.textContent).toContain(state === "enabled" ? "Schedule · Enabled" : "Schedule · Never enabled");
+  expect(section.textContent).toContain("No scheduled decisions yet");
+});

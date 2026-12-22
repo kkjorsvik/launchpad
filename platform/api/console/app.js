@@ -2343,6 +2343,7 @@
   function decision(value) {
     const d = rec(value, "decision");
     return {
+      slot: optStr(d.scheduled_for, "scheduled_for"),
       id: num(d.id, "id"),
       evaluated: str(d.evaluated_at, "evaluated_at"),
       verdict: str(d.verdict, "verdict"),
@@ -2353,6 +2354,23 @@
       thresholds: thresholds(d),
       argo: rule(d.argo_revision),
       kube: rule(d.kubernetes_digest)
+    };
+  }
+  function schedule(value) {
+    const s = rec(value, "schedule");
+    return {
+      state: str(s.state, "schedule.state"),
+      last: s.last_decision == null ? null : decision(s.last_decision),
+      activity: arr(s.activity, "schedule.activity").map((item) => {
+        const a = rec(item, "schedule activity");
+        return {
+          status: str(a.status, "status"),
+          slot: str(a.scheduled_for, "scheduled_for"),
+          observed: optStr(a.observed_at, "observed_at"),
+          reason: optStr(a.reason, "reason"),
+          decisionId: a.decision_id == null ? null : num(a.decision_id, "decision_id")
+        };
+      })
     };
   }
   async function policyPage(service, environment, observation, after, signal) {
@@ -2368,6 +2386,7 @@
     const p = rec(value, "policy history");
     const c = p.configuration == null ? null : rec(p.configuration, "configuration");
     return {
+      schedule: p.schedule == null ? null : schedule(p.schedule),
       ...parsePage(p, "policy history", decision),
       baseline: p.baseline_id == null ? null : num(p.baseline_id, "baseline_id"),
       config: c && { revision: num(c.revision, "revision"), enabled: bool(c.enabled, "enabled"), ...thresholds(c) }
@@ -2641,13 +2660,14 @@
       )
     );
   }
-  function record(d, page, latest, detail) {
+  function record(d, page, latest, detail, scheduled = false) {
     const historical = d.baseline !== page.baseline || d.config !== (page.config?.revision ?? null);
-    const title = [latest ? "Latest decision" : "Decision #" + d.id, historical ? "Historical" : "", humanize(d.verdict)].filter(Boolean).join(" \xB7 ");
+    const title = [scheduled ? "Explain decision #" + d.id : latest ? "Latest decision" : "Decision #" + d.id, historical ? "Historical" : "", humanize(d.verdict)].filter(Boolean).join(" \xB7 ");
     return h(
       "details",
       latest ? { attrs: { open: "" } } : null,
       h("summary", null, h("strong", { text: title }), " \xB7 ", time(d.evaluated)),
+      d.slot && !scheduled ? h("p", { text: "Scheduled for " + formatUtcMinute(d.slot) }) : null,
       h(
         "p",
         null,
@@ -2660,6 +2680,49 @@
         { class: "baseline-providers" },
         rule2("Argo CD revision", d.argo, d.thresholds.argo),
         rule2("Kubernetes digest", d.kube, d.thresholds.kube)
+      )
+    );
+  }
+  function scheduleSection(page, schedule2) {
+    const last = schedule2.last;
+    const list2 = h("ol", { class: "schedule-activity" });
+    for (const a of schedule2.activity) {
+      const label = a.status === "failed" ? "Operational failure" : a.status === "recorded" ? "Decision #" + a.decisionId : a.status === "duplicate" ? "Duplicate retry" : humanize(a.status);
+      list2.append(h(
+        "li",
+        null,
+        h("strong", { text: label }),
+        a.reason && a.status !== "failed" ? " \xB7 " + humanize(a.reason) : null,
+        h(
+          "div",
+          { class: "muted-text" },
+          "Slot " + formatUtcMinute(a.slot),
+          a.observed ? [a.status === "recorded" ? " \xB7 Evaluated " : " \xB7 Observed ", time(a.observed)] : null
+        )
+      ));
+    }
+    return h(
+      "section",
+      { class: "policy-schedule" },
+      h("h4", { text: "Schedule \xB7 " + humanize(schedule2.state) }),
+      last ? h(
+        "p",
+        null,
+        h("strong", { text: "Last scheduled decision \xB7 " + humanize(last.verdict) }),
+        h("br"),
+        "Slot " + formatUtcMinute(last.slot),
+        " \xB7 Evaluated ",
+        time(last.evaluated),
+        h("br"),
+        "Selection #" + last.baseline + " \xB7 Configuration revision " + last.config
+      ) : h("p", { text: "No scheduled decisions yet" }),
+      last ? record(last, page, false, false, true) : null,
+      h(
+        "details",
+        null,
+        h("summary", { text: "Recent schedule activity (" + schedule2.activity.length + ")" }),
+        h("p", { class: "evidence-help", text: "Up to 20 entries. Gaps cover the last 15 minutes of known schedule state. No recorded outcome means the cause is unknown. Check worker logs for details." }),
+        list2.childElementCount ? list2 : "No recorded activity"
       )
     );
   }
@@ -2683,6 +2746,7 @@
         body.replaceChildren(
           h("p", { text: config }),
           h("p", { class: "muted-text", text: page.baseline == null ? "No baseline selected" : "Current selection #" + page.baseline }),
+          ...!observation && page.schedule ? [scheduleSection(page, page.schedule)] : [],
           ...page.items.map((d, i) => record(d, page, index === 0 && i === 0, !!observation)),
           page.items.length ? nav : h("p", { text: "No decisions yet" })
         );
@@ -8698,18 +8762,18 @@
         }
       }
     };
-    const schedule = () => {
+    const schedule2 = () => {
       if (queued) return;
       queued = true;
       view.requestAnimationFrame(sync);
     };
-    const observer = new MutationObserver(schedule);
+    const observer = new MutationObserver(schedule2);
     observer.observe(doc.body, { childList: true, subtree: true });
-    view.addEventListener("resize", schedule);
-    schedule();
+    view.addEventListener("resize", schedule2);
+    schedule2();
     return () => {
       observer.disconnect();
-      view.removeEventListener("resize", schedule);
+      view.removeEventListener("resize", schedule2);
     };
   }
 

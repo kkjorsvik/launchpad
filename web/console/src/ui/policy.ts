@@ -1,6 +1,6 @@
 import { policyPage } from "../api/policy";
 import { h } from "../lib/dom";
-import { humanize } from "../lib/format";
+import { formatUtcMinute, humanize } from "../lib/format";
 import { buildHash } from "../lib/router";
 import { time } from "./components";
 
@@ -33,17 +33,42 @@ function rule(name: string, r: Decision["argo"], seconds: number) {
       r.checked ? [" · ", time(r.checked)] : null));
 }
 
-function record(d: Decision, page: Page, latest: boolean, detail: boolean) {
+function record(d: Decision, page: Page, latest: boolean, detail: boolean, scheduled = false) {
   const historical = d.baseline !== page.baseline || d.config !== (page.config?.revision ?? null);
-  const title = [latest ? "Latest decision" : "Decision #" + d.id, historical ? "Historical" : "", humanize(d.verdict)].filter(Boolean).join(" · ");
+  const title = [scheduled ? "Explain decision #" + d.id : latest ? "Latest decision" : "Decision #" + d.id, historical ? "Historical" : "", humanize(d.verdict)].filter(Boolean).join(" · ");
   return h("details", latest ? { attrs: { open: "" } } : null,
     h("summary", null, h("strong", { text: title }), " · ", time(d.evaluated)),
+    d.slot && !scheduled ? h("p", { text: "Scheduled for " + formatUtcMinute(d.slot) }) : null,
     h("p", null, "Selection #" + d.baseline + " · Policy revision " + d.revision + " · ",
       d.config == null ? "Built-in manual evaluation" : "Configuration revision " + d.config,
       detail ? null : [h("br"), h("a", { text: d.observation, attrs: { href: buildHash(["deployments", d.observation]) } })]),
     h("div", { class: "baseline-providers" },
       rule("Argo CD revision", d.argo, d.thresholds.argo),
       rule("Kubernetes digest", d.kube, d.thresholds.kube)));
+}
+
+function scheduleSection(page: Page, schedule: NonNullable<Page["schedule"]>) {
+  const last = schedule.last;
+  const list = h("ol", { class: "schedule-activity" });
+  for (const a of schedule.activity) {
+    const label = a.status === "failed" ? "Operational failure"
+      : a.status === "recorded" ? "Decision #" + a.decisionId
+      : a.status === "duplicate" ? "Duplicate retry" : humanize(a.status);
+    list.append(h("li", null,
+      h("strong", { text: label }), a.reason && a.status !== "failed" ? " · " + humanize(a.reason) : null,
+      h("div", { class: "muted-text" }, "Slot " + formatUtcMinute(a.slot),
+        a.observed ? [a.status === "recorded" ? " · Evaluated " : " · Observed ", time(a.observed)] : null)));
+  }
+  return h("section", { class: "policy-schedule" },
+    h("h4", { text: "Schedule · " + humanize(schedule.state) }),
+    last ? h("p", null, h("strong", { text: "Last scheduled decision · " + humanize(last.verdict) }),
+      h("br"), "Slot " + formatUtcMinute(last.slot), " · Evaluated ", time(last.evaluated),
+      h("br"), "Selection #" + last.baseline + " · Configuration revision " + last.config)
+      : h("p", { text: "No scheduled decisions yet" }),
+    last ? record(last, page, false, false, true) : null,
+    h("details", null, h("summary", { text: "Recent schedule activity (" + schedule.activity.length + ")" }),
+      h("p", { class: "evidence-help", text: "Up to 20 entries. Gaps cover the last 15 minutes of known schedule state. No recorded outcome means the cause is unknown. Check worker logs for details." }),
+      list.childElementCount ? list : "No recorded activity"));
 }
 
 export function policySection(service: string, environment: string, signal: AbortSignal, observation?: string) {
@@ -69,6 +94,7 @@ export function policySection(service: string, environment: string, signal: Abor
       }
       body.replaceChildren(h("p", { text: config }),
         h("p", { class: "muted-text", text: page.baseline == null ? "No baseline selected" : "Current selection #" + page.baseline }),
+        ...(!observation && page.schedule ? [scheduleSection(page, page.schedule)] : []),
         ...page.items.map((d, i) => record(d, page, index === 0 && i === 0, !!observation)),
         page.items.length ? nav : h("p", { text: "No decisions yet" }));
     } catch {
