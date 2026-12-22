@@ -27,6 +27,9 @@ func TestMachineScope(t *testing.T) {
 	}{
 		{MachineScope{Capability: MachineCapabilityRegisterRelease, ServiceID: "svc"}, true},
 		{MachineScope{Capability: MachineCapabilityReportDeployment, ServiceID: "svc", EnvironmentID: &env}, true},
+		{MachineScope{Capability: MachineCapabilityReadPolicyDecision, ServiceID: "svc", EnvironmentID: &env}, true},
+		{MachineScope{Capability: MachineCapabilityReadPolicyDecision, ServiceID: "svc"}, false},
+		{MachineScope{Capability: MachineCapabilityReadPolicyDecision, EnvironmentID: &env}, false},
 		{MachineScope{Capability: MachineCapabilityRegisterRelease, ServiceID: "svc", EnvironmentID: &env}, false},
 		{MachineScope{Capability: MachineCapabilityReportDeployment, ServiceID: "svc"}, false},
 		{MachineScope{Capability: MachineCapabilityReportDeployment, ServiceID: "svc", EnvironmentID: &empty}, false},

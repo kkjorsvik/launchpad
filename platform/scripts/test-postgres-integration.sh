@@ -28,7 +28,7 @@ trap cleanup EXIT
 container_id="$(docker run --detach --rm \
   --name "$container_name" \
   --publish '127.0.0.1::5432' \
-  --tmpfs '/var/lib/postgresql/data:rw,size=256m' \
+  --tmpfs '/var/lib/postgresql/data:rw,size=512m' \
   --env "POSTGRES_DB=$database_name" \
   --env "POSTGRES_USER=$database_user" \
   --env "POSTGRES_PASSWORD=$database_password" \

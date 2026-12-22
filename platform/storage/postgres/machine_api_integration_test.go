@@ -200,3 +200,66 @@ func TestMachineHTTPPersistenceLifecycle(t *testing.T) {
 		t.Fatalf("credential audit count=%d err=%v", count, err)
 	}
 }
+
+// Compare both kinds of decision with the human history projection.
+func testDecisionLookup(t *testing.T, f *lifecycleFixture, q domain.PolicyQuery, manual, scheduled domain.RecordedDecision) {
+	t.Helper()
+	s, ctx, org, admin := f.store, f.ctx, f.organization, f.admin.ID
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	handler, err := api.NewHandler(org, s, machineHTTPHumanAuth{admin: admin})
+	must(err)
+	m, err := s.CreateMachineIdentity(ctx, admin, org, "policy CI")
+	must(err)
+	_, err = s.RegisterMachineSource(ctx, admin, org, m.ID, domain.MachineSource{System: "woodpecker", Instance: "ci.example"})
+	must(err)
+	issue := func(capability domain.MachineCapability) (domain.MachineGrantID, string) {
+		g, err := s.CreateMachineGrant(ctx, admin, org, m.ID, domain.MachineScope{Capability: capability, ServiceID: q.Service, EnvironmentID: &q.Environment})
+		must(err)
+		_, token, err := s.IssueMachineCredential(ctx, admin, org, m.ID, []domain.MachineGrantID{g.ID}, time.Now().Add(time.Hour))
+		must(err)
+		return g.ID, token
+	}
+	_, report := issue(domain.MachineCapabilityReportDeployment)
+	grant, read := issue(domain.MachineCapabilityReadPolicyDecision)
+	get := func(token, path string, want int) string {
+		t.Helper()
+		r := httptest.NewRequest("GET", path, nil)
+		if token != "" {
+			r.Header.Set("Authorization", "Bearer "+token)
+		}
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, r)
+		if w.Code != want || w.Header().Get("Cache-Control") != "no-store" {
+			t.Fatalf("%s got %d want %d", path, w.Code, want)
+		}
+		return w.Body.String()
+	}
+	const route = "/v1/machine/policy-decisions?"
+	pair := fmt.Sprintf("service_id=%s&environment_id=%s", q.Service, q.Environment)
+	base := route + pair + "&decision_id="
+	path := fmt.Sprint(base, manual.ID)
+	get("", path, 401)
+	get("bad", path, 401)
+	for _, bad := range []string{route + pair, route + "decision_id=1", base + "0", base + "01", base + "latest", base + "9223372036854775808", path + "&decision_id=2", path + "&limit=1"} {
+		get(read, bad, 400)
+	}
+	missing := get(read, base+"9223372036854775807", 404)
+	if get(report, path, 404) != missing || get(read, strings.Replace(path, string(q.Service), "svc_other", 1), 404) != missing || get(read, strings.Replace(path, string(q.Environment), "env_other", 1), 404) != missing {
+		t.Fatal("scope disclosure")
+	}
+	for _, d := range []domain.RecordedDecision{manual, scheduled} {
+		b, err := json.Marshal(d)
+		must(err)
+		if strings.TrimSpace(get(read, fmt.Sprint(base, d.ID), 200)) != string(b) {
+			t.Fatal("lookup differs from history")
+		}
+	}
+	_, err = s.RevokeMachineGrant(ctx, admin, org, m.ID, grant)
+	must(err)
+	get(read, path, 401)
+}
