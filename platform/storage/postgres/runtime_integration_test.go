@@ -315,8 +315,10 @@ func TestRuntimeHistory(t *testing.T) {
 			}
 		}
 		first := evaluate(1, "confirmed", "confirmed")
+		recheck := testPromotion(t, f, domain.PolicyQuery{Service: h.ServiceID, Environment: h.EnvironmentID}, first)
 		enable(1, time.Minute, time.Hour)
 		second := evaluate(2, "stale", "confirmed")
+		recheck("configuration_changed")
 		if first.Verdict != "pass" || second.Verdict != "insufficient_evidence" || first.Argo.EvidenceID != second.Argo.EvidenceID || first.Kubernetes.EvidenceID != second.Kubernetes.EvidenceID {
 			t.Fatal(first, second)
 		}
@@ -445,6 +447,46 @@ func TestRuntimeHistory(t *testing.T) {
 		if reads.Load() != n {
 			t.Fatal("policy tick contacted provider")
 		}
+	})
+	t.Run("advisory follows only current evidence and selection", func(t *testing.T) {
+		mode.Store(0)
+		_, err := s.SelectBaseline(ctx, target, id)
+		must(err)
+		selection, err := s.ResolveBaseline(ctx, target)
+		must(err)
+		get, reader, _, _ := policyClient(t, f, domain.PolicyQuery{Service: h.ServiceID, Environment: h.EnvironmentID}, "advisory history")
+		evaluate := func() PolicyEvaluation {
+			d, err := s.EvaluatePolicy(ctx, target)
+			must(err)
+			return d
+		}
+		check := func(d PolicyEvaluation, result, reason string) {
+			t.Helper()
+			before := reads.Load()
+			path := fmt.Sprintf("/v1/machine/promotion-advisory?service_id=%s&source_environment_id=%s&decision_id=%d&configuration_revision=%d&digest=sha256:%s", h.ServiceID, h.EnvironmentID, d.ID, *d.ConfigurationRevision, strings.Repeat("c", 64))
+			var a domain.PromotionAdvisory
+			must(json.Unmarshal([]byte(get(reader, path, 200)), &a))
+			if a.Result != result || a.Reason != reason || a.Decision.Verdict != d.Verdict || reads.Load() != before {
+				t.Fatal(a)
+			}
+		}
+		check(evaluate(), "insufficient_evidence", "argo_missing_evidence")
+		_, err = selection.CheckArgo(ctx, s, ac)
+		must(err)
+		_, err = selection.CheckRuntime(ctx, s, client)
+		must(err)
+		pass := evaluate()
+		check(pass, "pass", "recorded_pass")
+		mode.Store(1)
+		_, err = selection.CheckRuntime(ctx, s, client)
+		must(err)
+		mode.Store(0)
+		check(pass, "insufficient_evidence", "evidence_changed")
+		failed := evaluate()
+		check(failed, "fail", "recorded_fail")
+		_, err = s.SelectBaseline(ctx, target, id)
+		must(err)
+		check(failed, "insufficient_evidence", "baseline_changed")
 	})
 	t.Run("destination changes invalidate only the selection", func(t *testing.T) {
 		mode.Store(0)

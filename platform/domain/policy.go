@@ -69,3 +69,20 @@ type ScheduleActivity struct {
 	DecisionID *int64     `json:"decision_id,omitempty"`
 	Reason     string     `json:"reason,omitempty"`
 }
+
+// PromotionQuery names a single historical decision and the candidate to compare.
+type PromotionQuery struct {
+	Service               ServiceID
+	Source                EnvironmentID
+	DecisionID            int64
+	ConfigurationRevision int64
+	Digest                string
+}
+
+type PromotionAdvisory struct {
+	Result          string           `json:"result"`
+	Reason          string           `json:"reason"`
+	CheckedAt       time.Time        `json:"checked_at"`
+	CandidateDigest string           `json:"candidate_digest"`
+	Decision        RecordedDecision `json:"decision"`
+}

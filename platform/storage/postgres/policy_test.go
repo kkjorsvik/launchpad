@@ -61,3 +61,21 @@ func TestConfiguredBoundary(t *testing.T) {
 		}
 	}
 }
+
+func TestAdvisoryAge(t *testing.T) {
+	now := time.Now()
+	if advisoryAge(PolicyRule{}, 60, now) != "missing_evidence" {
+		t.Fatal("missing")
+	}
+	for _, tc := range []struct {
+		age  time.Duration
+		want string
+	}{
+		{-time.Second, "future_evidence"}, {time.Minute - time.Microsecond, ""}, {time.Minute, "stale"}, {time.Hour, "stale"},
+	} {
+		at := now.Add(-tc.age)
+		if got := advisoryAge(PolicyRule{EvidenceID: 1, CheckedAt: &at}, 60, now); got != tc.want {
+			t.Fatal(tc, got)
+		}
+	}
+}
