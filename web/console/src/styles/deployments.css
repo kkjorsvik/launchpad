@@ -144,3 +144,8 @@
 .sample-stale { color: var(--warn-fg-strong); }
 .env-card [data-evidence="baseline"] { min-width: 0; padding: 12px; overflow-wrap: anywhere; }
 .env-card [data-evidence="baseline"] .facts { grid-template-columns: minmax(0, 1fr); }
+
+.policy-history { overflow-wrap: anywhere; }
+.policy-history details { border-top: 1px solid var(--line); padding: 12px 0; }
+.policy-history summary { cursor: pointer; }
+.policy-history .baseline-providers p { margin: 4px 0; }

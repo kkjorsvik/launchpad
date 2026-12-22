@@ -1,3 +1,4 @@
+import { policySection } from "../../ui/policy";
 import { baselineSection } from "../../ui/baseline";
 import type { EventData, ObservationEvent, ObservationRun, ReleaseClaim } from "../../api/contract";
 import { getObservation, listObservationEvents } from "../../api/data";
@@ -32,7 +33,7 @@ export function renderDeploymentDetail(root: HTMLElement, context: DetailContext
       if (disposed) return;
       const eventList = [...events.items];
       const timeline = h("div", { class: "timeline-host" });
-      mount(root, back, header(run, context.directory), banner(run), h("div", { class: "evidence-stack" }, run.baseline ? baselineSection(run.baseline, controller.signal, run.id) : null, identitySection(run, context.role), reportedSection(run), derivedSection(run, context.directory, context.role, controller.signal), woodpeckerSection(run), verifiedSection(run), runtimeSection(run)), h("section", { class: "panel timeline-panel", attrs: { "aria-labelledby": "timeline-title" } }, h("h3", { text: "Event timeline", attrs: { id: "timeline-title" } }), h("p", { class: "evidence-help", text: "Each event shows two clocks: when the reporter says it happened (reported) and when Launchpad received it (derived). Only the receipt time is Launchpad's own." }), timeline));
+      mount(root, back, header(run, context.directory), banner(run), h("div", { class: "evidence-stack" }, run.baseline ? baselineSection(run.baseline, controller.signal, run.id) : null, policySection(run.derived.serviceId, run.derived.environmentId, controller.signal, run.id), identitySection(run, context.role), reportedSection(run), derivedSection(run, context.directory, context.role, controller.signal), woodpeckerSection(run), verifiedSection(run), runtimeSection(run)), h("section", { class: "panel timeline-panel", attrs: { "aria-labelledby": "timeline-title" } }, h("h3", { text: "Event timeline", attrs: { id: "timeline-title" } }), h("p", { class: "evidence-help", text: "Each event shows two clocks: when the reporter says it happened (reported) and when Launchpad received it (derived). Only the receipt time is Launchpad's own." }), timeline));
       renderTimeline(timeline, eventList, events.nextAfter, async (cursor) => {
         const next = await listObservationEvents(id, cursor, controller.signal);
         eventList.push(...next.items);

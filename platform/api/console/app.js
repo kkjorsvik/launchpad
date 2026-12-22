@@ -1448,12 +1448,12 @@
       row2.append(renderDeploymentAttemptHistory(request2));
       const actions2 = document.createElement("td");
       if (request2.can_approve) {
-        for (const decision of ["approved", "rejected"]) {
+        for (const decision2 of ["approved", "rejected"]) {
           const button = document.createElement("button");
-          button.className = decision === "approved" ? "button button-small button-save" : "button button-small";
+          button.className = decision2 === "approved" ? "button button-small button-save" : "button button-small";
           button.type = "button";
-          button.textContent = decision === "approved" ? "Approve" : "Reject";
-          button.addEventListener("click", () => recordApproval(request2, decision, button));
+          button.textContent = decision2 === "approved" ? "Approve" : "Reject";
+          button.addEventListener("click", () => recordApproval(request2, decision2, button));
           actions2.append(button);
         }
       }
@@ -1709,17 +1709,17 @@
       submit.disabled = byId("request-release").disabled || byId("request-environment").disabled;
     }
   }
-  async function recordApproval(request2, decision, button) {
-    const description = decision === "approved" ? "approve" : "reject";
+  async function recordApproval(request2, decision2, button) {
+    const description = decision2 === "approved" ? "approve" : "reject";
     if (!window.confirm(`Are you sure you want to ${description} this deployment request? The decision will be recorded and will not start a deployment.`)) return;
     button.disabled = true;
     try {
       await api(`/v1/deployment-requests/${encodeURIComponent(request2.id)}/approval`, {
         method: "POST",
-        body: JSON.stringify({ decision })
+        body: JSON.stringify({ decision: decision2 })
       });
       if (await openExperimentalRequests(experimentalService, true)) {
-        showNotice(decision === "approved" ? "Request approved and queued. No worker has run it; no deployment was started." : "Deployment request rejected. No deployment was started.", "success");
+        showNotice(decision2 === "approved" ? "Request approved and queued. No worker has run it; no deployment was started." : "Deployment request rejected. No deployment was started.", "success");
       }
     } catch (error) {
       showNotice(`Could not ${description} deployment request: ${error.message}`, "error");
@@ -2327,6 +2327,53 @@
     window.history.pushState(null, "", `${window.location.pathname}${window.location.search}${hash}`);
   }
 
+  // src/api/policy.ts
+  function thresholds(row2) {
+    return { argo: num(row2.argo_seconds, "argo_seconds"), kube: num(row2.kubernetes_seconds, "kubernetes_seconds") };
+  }
+  function rule(value) {
+    const r = rec(value, "policy rule");
+    return {
+      outcome: str(r.outcome, "outcome"),
+      reason: str(r.reason, "reason"),
+      evidence: r.evidence_id == null ? null : num(r.evidence_id, "evidence_id"),
+      checked: optStr(r.checked_at, "checked_at")
+    };
+  }
+  function decision(value) {
+    const d = rec(value, "decision");
+    return {
+      id: num(d.id, "id"),
+      evaluated: str(d.evaluated_at, "evaluated_at"),
+      verdict: str(d.verdict, "verdict"),
+      baseline: num(d.baseline_id, "baseline_id"),
+      observation: str(d.observation_id, "observation_id"),
+      revision: num(d.revision, "revision"),
+      config: d.configuration_revision == null ? null : num(d.configuration_revision, "configuration_revision"),
+      thresholds: thresholds(d),
+      argo: rule(d.argo_revision),
+      kube: rule(d.kubernetes_digest)
+    };
+  }
+  async function policyPage(service, environment, observation, after, signal) {
+    return parsePolicyPage(await get("/v1/policy-decisions", {
+      service_id: service,
+      environment_id: environment,
+      observation_id: observation,
+      limit: 5,
+      after
+    }, signal));
+  }
+  function parsePolicyPage(value) {
+    const p = rec(value, "policy history");
+    const c = p.configuration == null ? null : rec(p.configuration, "configuration");
+    return {
+      ...parsePage(p, "policy history", decision),
+      baseline: p.baseline_id == null ? null : num(p.baseline_id, "baseline_id"),
+      config: c && { revision: num(c.revision, "revision"), enabled: bool(c.enabled, "enabled"), ...thresholds(c) }
+    };
+  }
+
   // src/lib/dom.ts
   var forbiddenAttribute = /^(on|style$|srcdoc$|formaction$)/i;
   var safeHref = /^(#\/?[\w\-./?=&%:~,+@]*|\/(?!\/)[\w\-./?=&%:~,+@#]*)$/;
@@ -2560,6 +2607,100 @@
     );
     if (rest.length) wrap.append(h("span", { class: "muted-text", text: `+${rest.length} more artifact${rest.length === 1 ? "" : "s"}` }));
     return wrap;
+  }
+
+  // src/ui/policy.ts
+  function duration(seconds) {
+    return seconds % 60 === 0 ? seconds / 60 + " min" : seconds + " s";
+  }
+  var explanations = /* @__PURE__ */ new Map([
+    ["confirmed", "The check confirmed the expected value."],
+    ["mismatch", "The observed value differed from the baseline."],
+    ["unchecked", "No check was recorded for this selection."],
+    ["stale", "The check reached its freshness limit."],
+    ["unavailable", "The latest check could not read the provider."],
+    ["pending", "The latest check was still pending."],
+    ["inconclusive", "The check could not establish a match."],
+    ["missing_timestamp", "The check time was missing."],
+    ["future_timestamp", "The check time was after this decision."]
+  ]);
+  function rule2(name, r, seconds) {
+    return h(
+      "div",
+      null,
+      h("strong", { text: name }),
+      h("p", { text: humanize(r.outcome) + " \xB7 " + humanize(r.reason) }),
+      explanations.has(r.reason) ? h("p", { text: explanations.get(r.reason) }) : null,
+      h(
+        "p",
+        { class: "muted-text" },
+        "Freshness limit " + duration(seconds),
+        h("br"),
+        r.evidence == null ? "No evidence recorded" : "Evidence #" + r.evidence,
+        r.checked ? [" \xB7 ", time(r.checked)] : null
+      )
+    );
+  }
+  function record(d, page, latest, detail) {
+    const historical = d.baseline !== page.baseline || d.config !== (page.config?.revision ?? null);
+    const title = [latest ? "Latest decision" : "Decision #" + d.id, historical ? "Historical" : "", humanize(d.verdict)].filter(Boolean).join(" \xB7 ");
+    return h(
+      "details",
+      latest ? { attrs: { open: "" } } : null,
+      h("summary", null, h("strong", { text: title }), " \xB7 ", time(d.evaluated)),
+      h(
+        "p",
+        null,
+        "Selection #" + d.baseline + " \xB7 Policy revision " + d.revision + " \xB7 ",
+        d.config == null ? "Built-in manual evaluation" : "Configuration revision " + d.config,
+        detail ? null : [h("br"), h("a", { text: d.observation, attrs: { href: buildHash(["deployments", d.observation]) } })]
+      ),
+      h(
+        "div",
+        { class: "baseline-providers" },
+        rule2("Argo CD revision", d.argo, d.thresholds.argo),
+        rule2("Kubernetes digest", d.kube, d.thresholds.kube)
+      )
+    );
+  }
+  function policySection(service, environment, signal, observation) {
+    const body = h("div", { attrs: { "aria-live": "polite" }, text: "Loading decisions\u2026" });
+    const cursors = [null];
+    async function load(index) {
+      const cursor = cursors[index] ?? null;
+      body.querySelectorAll("button").forEach((button2) => button2.disabled = true);
+      try {
+        const page = await policyPage(service, environment, observation, cursor, signal);
+        if (signal.aborted) return;
+        const c = page.config;
+        const config = c ? `${c.enabled ? "Enabled" : "Disabled"} \xB7 Configuration revision ${c.revision} \xB7 Argo CD ${duration(c.argo)} \xB7 Kubernetes ${duration(c.kube)}` : "Never configured. Manual evaluation is available with built-in 30-minute defaults for both rules.";
+        const nav = h("div", { class: "form-actions" });
+        if (index > 0) nav.append(button("Newer decisions", index - 1));
+        if (page.nextAfter) {
+          cursors[index + 1] = page.nextAfter;
+          nav.append(button("Older decisions", index + 1));
+        }
+        body.replaceChildren(
+          h("p", { text: config }),
+          h("p", { class: "muted-text", text: page.baseline == null ? "No baseline selected" : "Current selection #" + page.baseline }),
+          ...page.items.map((d, i) => record(d, page, index === 0 && i === 0, !!observation)),
+          page.items.length ? nav : h("p", { text: "No decisions yet" })
+        );
+      } catch {
+        if (!signal.aborted) body.replaceChildren("Policy history unavailable. ", button("Retry", index));
+      }
+    }
+    function button(text, index) {
+      return h("button", { class: "button button-secondary", text, attrs: { type: "button" }, on: { click: () => void load(index) } });
+    }
+    void load(0);
+    return h(
+      "section",
+      { class: "panel policy-history" },
+      h("h3", { text: "Baseline convergence" }),
+      h("p", { class: "evidence-help", text: "Report only. Decisions reflect evidence at evaluation time." }),
+      body
+    );
   }
 
   // src/ui/evidence.ts
@@ -3166,7 +3307,7 @@
         if (disposed) return;
         const eventList = [...events.items];
         const timeline = h("div", { class: "timeline-host" });
-        mount(root, back, header(run, context.directory), banner(run), h("div", { class: "evidence-stack" }, run.baseline ? baselineSection(run.baseline, controller.signal, run.id) : null, identitySection(run, context.role), reportedSection(run), derivedSection(run, context.directory, context.role, controller.signal), woodpeckerSection(run), verifiedSection(run), runtimeSection(run)), h("section", { class: "panel timeline-panel", attrs: { "aria-labelledby": "timeline-title" } }, h("h3", { text: "Event timeline", attrs: { id: "timeline-title" } }), h("p", { class: "evidence-help", text: "Each event shows two clocks: when the reporter says it happened (reported) and when Launchpad received it (derived). Only the receipt time is Launchpad's own." }), timeline));
+        mount(root, back, header(run, context.directory), banner(run), h("div", { class: "evidence-stack" }, run.baseline ? baselineSection(run.baseline, controller.signal, run.id) : null, policySection(run.derived.serviceId, run.derived.environmentId, controller.signal, run.id), identitySection(run, context.role), reportedSection(run), derivedSection(run, context.directory, context.role, controller.signal), woodpeckerSection(run), verifiedSection(run), runtimeSection(run)), h("section", { class: "panel timeline-panel", attrs: { "aria-labelledby": "timeline-title" } }, h("h3", { text: "Event timeline", attrs: { id: "timeline-title" } }), h("p", { class: "evidence-help", text: "Each event shows two clocks: when the reporter says it happened (reported) and when Launchpad received it (derived). Only the receipt time is Launchpad's own." }), timeline));
         renderTimeline(timeline, eventList, events.nextAfter, async (cursor) => {
           const next = await listObservationEvents(id, cursor, controller.signal);
           eventList.push(...next.items);
@@ -7683,7 +7824,8 @@
         h("div", null, h("dt", null, "Expected destination ", evidenceChip("registered")), h("dd", null, destination)),
         h("div", null, h("dt", null, "Latest reported deployment ", evidenceChip("reported")), h("dd", null, run ? reportedBlock(run, env, observations.get(run.id)) : h("span", { class: "muted-text", text: "Nothing has been reported for this environment." })))
       ),
-      env.baseline ? baselineSection(env.baseline, signal) : h("p", { class: "muted-text", text: "No verification baseline reported." }),
+      env.baseline ? baselineSection(env.baseline, signal) : null,
+      policySection(item.service.id, env.id, signal),
       links
     );
   }

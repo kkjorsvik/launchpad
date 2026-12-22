@@ -1,3 +1,4 @@
+import { parsePolicyPage } from "../src/api/policy";
 // Opt-in contract test against a REAL Launchpad control plane. It is skipped
 // unless LAUNCHPAD_CONTRACT_URL and LAUNCHPAD_CONTRACT_TOKEN are set, so the
 // normal test run needs no server. It runs this console's own parsers over the
@@ -114,6 +115,9 @@ describe.skipIf(!base || !token)("live control plane contract", () => {
       expect(run.provenance).toBe("externally_observed");
       expect(run.authorizationAssessment).toBe("not_evaluated");
       expect(run.verified).toEqual([]);
+      const query = new URLSearchParams({ service_id: run.derived.serviceId, environment_id: run.derived.environmentId, observation_id: run.id });
+      const decisions = parsePolicyPage(await get(`/v1/policy-decisions?${query}`));
+      expect(decisions.items.every(d => d.observation === run.id)).toBe(true);
       const detail = parseObservationRun(await get(`/v1/deployment-observations/${run.id}`));
       expect(detail.id).toBe(run.id);
       expect(detail.derived.eventCount).toBe(run.derived.eventCount);

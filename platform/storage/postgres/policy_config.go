@@ -18,13 +18,7 @@ func ValidFreshness(d time.Duration) bool {
 	return d >= time.Second && d <= 24*time.Hour && d%time.Second == 0
 }
 
-type PolicyConfiguration struct {
-	Revision          int64     `json:"revision"`
-	Enabled           bool      `json:"enabled"`
-	ArgoSeconds       int       `json:"argo_seconds"`
-	KubernetesSeconds int       `json:"kubernetes_seconds"`
-	CreatedAt         time.Time `json:"created_at"`
-}
+type PolicyConfiguration = domain.PolicyConfiguration
 
 // Check the same trusted operator target for edits, history and evaluation.
 // A changed destination must still be evaluable as needing review.
