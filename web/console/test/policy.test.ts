@@ -16,7 +16,16 @@ it("separates absent selection, manual defaults and empty history", async () => 
   stubFetch({ [path]: () => empty });
   const section = policySection("svc", "env", new AbortController().signal);
   await settle();
-  for (const text of ["Never configured", "30-minute", "No baseline selected", "No decisions yet"]) expect(section.textContent).toContain(text);
+  for (const text of ["Never configured", "Select a baseline before evaluating manually", "30-minute", "No baseline selected", "No decisions yet"]) expect(section.textContent).toContain(text);
+  expect(section.textContent).not.toContain("Manual evaluation is available");
+});
+
+it("offers manual defaults when a baseline is selected without configuration", async () => {
+  stubFetch({ [path]: () => ({ ...empty, baseline_id: 1 }) });
+  const section = policySection("svc", "env", new AbortController().signal);
+  await settle();
+  expect(section.textContent).toContain("Manual evaluation is available with built-in 30-minute defaults");
+  expect(section.textContent).not.toContain("No baseline selected");
 });
 
 it("shows stored rule details and keeps observation scope when paging", async () => {
