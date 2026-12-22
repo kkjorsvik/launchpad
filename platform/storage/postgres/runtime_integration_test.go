@@ -415,6 +415,7 @@ func TestRuntimeHistory(t *testing.T) {
 			p.Items[0].ID != manual.ID || p.Schedule.Last.ID == manual.ID || len(p.Schedule.Activity) > 20 {
 			t.Fatal(p)
 		}
+		testDecisionLookup(t, f, q, p.Items[0], *p.Schedule.Last)
 		found := map[string]bool{}
 		for _, a := range p.Schedule.Activity {
 			if a.Slot.Equal(slot) {

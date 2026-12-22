@@ -116,6 +116,7 @@ func newHandler(organizationID domain.OrganizationID, repository Repository, aut
 	h.registerDestinationBindingRoutes(mux, authenticator)
 	h.registerMachineIdentityRoutes(mux, authenticator)
 	h.registerMachineReleaseRoutes(mux)
+	h.registerMachinePolicyRead(mux)
 	h.registerObservationRoutes(mux, authenticator)
 	mux.Handle("GET /v1/policy-decisions", RequireAuthentication(authenticator, http.HandlerFunc(h.policyDecisions)))
 	mux.Handle("PUT /v1/services/{serviceID}/repositories/{linkID}/provider-connection", RequireAuthentication(authenticator, http.HandlerFunc(h.setRepositoryConnection)))

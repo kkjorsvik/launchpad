@@ -45,9 +45,7 @@ func (s *Store) VisiblePolicyDecisions(ctx context.Context, actor domain.UserID,
 	}
 
 	// The cursor must itself belong to this scope, even on observation pages.
-	const scoped = ` FROM policy_evaluations e JOIN verification_baselines b
- ON (b.organization_id,b.run_id,b.id)=(e.organization_id,e.run_id,e.baseline_id)
- WHERE b.organization_id=$1 AND b.service_id=$2 AND b.environment_id=$3
+	const scoped = decisionScope + `
  AND ($4::text='' OR e.run_id=$4)`
 	args := []any{org, q.Service, q.Environment, q.Observation, q.After}
 	if q.After != 0 {
@@ -108,4 +106,28 @@ func scanDecision(row pgx.Row, d *domain.RecordedDecision) error {
 		d.ScheduledFor = &slot
 	}
 	return err
+}
+
+const decisionScope = ` FROM policy_evaluations e JOIN verification_baselines b
+ ON (b.organization_id,b.run_id,b.id)=(e.organization_id,e.run_id,e.baseline_id)
+ WHERE b.organization_id=$1 AND b.service_id=$2 AND b.environment_id=$3`
+
+// MachinePolicyDecision checks the credential's fixed grants and reads the
+// original selection and settings in the same read-only snapshot.
+func (s *Store) MachinePolicyDecision(ctx context.Context, p domain.MachinePrincipal, service domain.ServiceID, env domain.EnvironmentID, id int64) (domain.RecordedDecision, error) {
+	var d domain.RecordedDecision
+	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
+	if err != nil {
+		return d, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	scope := domain.MachineScope{Capability: domain.MachineCapabilityReadPolicyDecision, ServiceID: service, EnvironmentID: &env}
+	if err = checkMachinePrincipalAuthorization(ctx, tx, p, scope); err != nil {
+		return d, domain.ErrNotFound
+	}
+	err = scanDecision(tx.QueryRow(ctx, `WITH page AS (SELECT e.*`+decisionScope+` AND e.id=$4)`+decisionProjection, p.OrganizationID, service, env, id), &d)
+	if err != nil {
+		return d, observationError(err)
+	}
+	return d, nil
 }

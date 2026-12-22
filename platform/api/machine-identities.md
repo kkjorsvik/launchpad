@@ -98,9 +98,9 @@ Grant creation example:
 {"capability":"deployment.observation.report","service_id":"svc_example","environment_id":"env_home"}
 ```
 
-Only release.register (exact service, null/omitted environment_id) and
-deployment.observation.report (exact associated service/environment pair) are
-supported. No human admin, deployment request/approval or worker permissions.
+release.register takes an exact service and null or omitted environment_id.
+deployment.observation.report and [policy.decision.read](../../examples/policy-decision/README.md) each require an exact associated service/environment pair.
+No human admin, deployment request/approval or worker permissions.
 Grant responses contain id, organization_id, machine_identity_id, capability,
 service_id, environment_id, granted_by, granted_at, revoked_by, revoked_at.
 Lists include revoked grant history. Revoke is idempotent; regrant creates a

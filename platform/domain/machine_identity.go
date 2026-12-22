@@ -14,10 +14,11 @@ type MachineIdentityStatus string
 type MachineCapability string
 
 const (
-	MachineIdentityActive             MachineIdentityStatus = "active"
-	MachineIdentityDisabled           MachineIdentityStatus = "disabled"
-	MachineCapabilityRegisterRelease  MachineCapability     = "release.register"
-	MachineCapabilityReportDeployment MachineCapability     = "deployment.observation.report"
+	MachineIdentityActive               MachineIdentityStatus = "active"
+	MachineIdentityDisabled             MachineIdentityStatus = "disabled"
+	MachineCapabilityRegisterRelease    MachineCapability     = "release.register"
+	MachineCapabilityReportDeployment   MachineCapability     = "deployment.observation.report"
+	MachineCapabilityReadPolicyDecision MachineCapability     = "policy.decision.read"
 )
 
 var ErrInvalidMachineIdentity = errors.New("invalid machine identity")
@@ -52,7 +53,7 @@ func ValidateMachineIdentityName(name string) error {
 }
 
 // MachineScope is exact, never wildcarded. Release registration is service
-// scoped; deployment reporting requires a particular service/environment pair.
+// scoped. Reporting and policy lookup require a particular service/environment pair.
 type MachineScope struct {
 	Capability    MachineCapability
 	ServiceID     ServiceID
@@ -68,7 +69,7 @@ func (s MachineScope) Validate() error {
 		if s.EnvironmentID == nil {
 			return nil
 		}
-	case MachineCapabilityReportDeployment:
+	case MachineCapabilityReportDeployment, MachineCapabilityReadPolicyDecision:
 		if s.EnvironmentID != nil && *s.EnvironmentID != "" {
 			return nil
 		}
