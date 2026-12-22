@@ -1,0 +1,44 @@
+package postgres
+
+import (
+	"testing"
+	"time"
+)
+
+func TestPolicyFreshness(t *testing.T) {
+	now := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		sample          string
+		age             time.Duration
+		reason, outcome string
+	}{
+		{"confirmed", 0, "confirmed", "pass"},
+		{"confirmed", 30*time.Minute - time.Microsecond, "confirmed", "pass"},
+		{"confirmed", 30 * time.Minute, "stale", "insufficient_evidence"},
+		{"mismatch", 30 * time.Minute, "stale", "insufficient_evidence"},
+		{"mismatch", -time.Microsecond, "future_timestamp", "insufficient_evidence"},
+		{"mismatch", 0, "mismatch", "fail"},
+		{"denied", 0, "unavailable", "insufficient_evidence"},
+		{"rollout", 0, "pending", "insufficient_evidence"},
+		{"pending", 0, "pending", "insufficient_evidence"},
+		{"ambiguous", 0, "inconclusive", "insufficient_evidence"},
+	} {
+		at := now.Add(-tc.age)
+		r := PolicyRule{Sample: tc.sample, EvidenceID: 1, CheckedAt: &at}
+		r.evaluate(now, "eligible", true)
+		if r.Reason != tc.reason || r.Outcome != tc.outcome {
+			t.Errorf("%+v: %+v", tc, r)
+		}
+	}
+	missing := PolicyRule{EvidenceID: 1, Sample: "confirmed"}
+	missing.evaluate(now, "eligible", true)
+	if missing.Reason != "missing_timestamp" {
+		t.Fatal(missing)
+	}
+	var unchecked PolicyRule
+	unchecked.evaluate(now, "eligible", false)
+	fail := PolicyRule{Outcome: "fail"}
+	if unchecked.Reason != "unchecked" || verdict(fail, unchecked) != "fail" || verdict(unchecked, fail) != "fail" {
+		t.Fatal(unchecked)
+	}
+}
