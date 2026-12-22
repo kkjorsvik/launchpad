@@ -188,7 +188,7 @@ export interface ObservationRun {
   authorizationAssessment: string;
   identity: { reporterId: string; source: { system: string; instance: string } };
   reported: {
-    run: { expectedGitOpsCommit?: string | undefined; id: string; attempt: number | undefined; job: string | undefined; reference: PipelineReference | undefined };
+    run: { pipelineTriggerCommit?: string | undefined; expectedGitOpsCommit?: string | undefined; id: string; attempt: number | undefined; job: string | undefined; reference: PipelineReference | undefined };
     kind: string;
     release: ReleaseClaim;
     previousRelease: ReleaseClaim | undefined;
@@ -244,7 +244,7 @@ export function parseObservationRun(value: unknown, path = "observation"): Obser
     authorizationAssessment: str(o.authorization_assessment, `${path}.authorization_assessment`),
     identity: { reporterId: str(identity.reporter_id, `${path}.identity.reporter_id`), source: { system: str(source.system, `${path}.identity.source.system`), instance: str(source.instance, `${path}.identity.source.instance`) } },
     reported: {
-      run: { expectedGitOpsCommit: optStr(run.expected_gitops_commit, "expected_gitops_commit"), id: str(run.id, `${path}.reported.run.id`), attempt: run.attempt === undefined || run.attempt === null ? undefined : num(run.attempt, `${path}.reported.run.attempt`), job: optStr(run.job, `${path}.reported.run.job`), reference: parsePipelineReference(run.reference) },
+      run: { pipelineTriggerCommit: optStr(run.pipeline_trigger_commit, "pipeline_trigger_commit"), expectedGitOpsCommit: optStr(run.expected_gitops_commit, "expected_gitops_commit"), id: str(run.id, `${path}.reported.run.id`), attempt: run.attempt === undefined || run.attempt === null ? undefined : num(run.attempt, `${path}.reported.run.attempt`), job: optStr(run.job, `${path}.reported.run.job`), reference: parsePipelineReference(run.reference) },
       kind: str(reported.kind, `${path}.reported.kind`),
       release: parseRelease(reported.release, `${path}.reported.release`),
       previousRelease: reported.previous_release === undefined || reported.previous_release === null ? undefined : parseRelease(reported.previous_release, `${path}.reported.previous_release`),

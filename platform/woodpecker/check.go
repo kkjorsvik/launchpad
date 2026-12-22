@@ -1,4 +1,4 @@
-// Package woodpecker reads a single reviewed direct-source push lane.
+// Package woodpecker reads a single reviewed push lane.
 package woodpecker
 
 import (
@@ -26,7 +26,7 @@ type Binding struct {
 	Environment                       domain.EnvironmentID
 	Instance, Origin, Repository, Job string
 	RepositoryID                      int64
-	DirectPush                        bool
+	DirectPush, GitOpsPush            bool
 }
 
 type Client struct {
@@ -44,7 +44,7 @@ func New(b Binding, token string, roots *x509.CertPool) (*Client, error) {
 	u, err := url.Parse(b.Origin)
 	source := domain.MachineSource{System: "woodpecker", Instance: b.Instance}
 	if err != nil || len(b.Origin) > 512 || u.Scheme != "https" || u.Hostname() == "" || b.Origin != "https://"+u.Host+u.Path || !originPath.MatchString(u.Path) ||
-		b.Organization == "" || b.Service == "" || b.Environment == "" || source.Validate() != nil || b.Job == "" || len(b.Job) > 128 || !b.DirectPush || b.RepositoryID <= 0 || !repoName.MatchString(b.Repository) || token == "" {
+		b.Organization == "" || b.Service == "" || b.Environment == "" || source.Validate() != nil || b.Job == "" || len(b.Job) > 128 || b.DirectPush == b.GitOpsPush || b.RepositoryID <= 0 || !repoName.MatchString(b.Repository) || token == "" {
 		return nil, errors.New("invalid Woodpecker configuration")
 	}
 	return &Client{binding: b, token: token, http: &http.Client{Timeout: 4 * time.Second,
@@ -80,7 +80,7 @@ func (c *Client) Check(ctx context.Context, h domain.ObservationHeader, expected
 		out.Reason = reason
 		return out
 	}
-	if h.Source.System != "woodpecker" || h.Source.Instance != b.Instance || h.Job != b.Job || h.ServiceID != b.Service || h.EnvironmentID != b.Environment {
+	if h.Source.System != "woodpecker" || h.Source.Instance != b.Instance || (h.Job != b.Job && !(b.GitOpsPush && h.Job == "")) || h.ServiceID != b.Service || h.EnvironmentID != b.Environment {
 		return finish("mismatched", "lane")
 	}
 	ref := h.Pipeline
@@ -95,14 +95,23 @@ func (c *Client) Check(ctx context.Context, h domain.ObservationHeader, expected
 		return finish("mismatched", "number")
 	}
 	out.Number = ref.Number
-	key := sha256.Sum256([]byte(ref.Repository + ":" + ref.Number + ":" + h.Job))
+	// prepare hashes the configured job even when the optional job field is absent.
+	key := sha256.Sum256([]byte(ref.Repository + ":" + ref.Number + ":" + b.Job))
 	if h.ExternalRunID != fmt.Sprintf("%x", key) {
 		return finish("mismatched", "run_id")
 	}
 	if h.Attempt != 1 {
 		return finish("ambiguous", "attempt")
 	}
-	if h.ExpectedGitOpsCommit != "" || !observations.ValidGitOpsCommit(expected) {
+	if b.GitOpsPush {
+		if !observations.ValidGitOpsCommit(h.ExpectedGitOpsCommit) {
+			return finish("ambiguous", "source")
+		}
+		expected = h.PipelineTriggerCommit
+	} else if h.ExpectedGitOpsCommit != "" || h.PipelineTriggerCommit != "" {
+		return finish("ambiguous", "source")
+	}
+	if !observations.ValidGitOpsCommit(expected) {
 		return finish("ambiguous", "source")
 	}
 	out.Expected = expected

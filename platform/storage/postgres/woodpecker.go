@@ -18,7 +18,7 @@ func (s *Store) CheckWoodpecker(ctx context.Context, id domain.ObservationID, c 
  ON (r.organization_id,r.service_id,r.id)=(o.organization_id,o.service_id,o.reported_header->'Release'->>'ID')
  AND (SELECT count(*) FROM release_sources WHERE organization_id=r.organization_id AND service_id=r.service_id AND release_id=r.id)<=1
  WHERE o.organization_id=$1 AND o.service_id=$2 AND o.environment_id=$3 AND o.id=$4
- AND o.source_system='woodpecker' AND o.source_instance=$5 AND o.external_job=$6`, b.Organization, b.Service, b.Environment, id, b.Instance, b.Job).Scan(&h, &commit)
+ AND o.source_system='woodpecker' AND o.source_instance=$5 AND (o.external_job=$6 OR ($7 AND o.external_job=''))`, b.Organization, b.Service, b.Environment, id, b.Instance, b.Job, b.GitOpsPush).Scan(&h, &commit)
 	if err != nil {
 		return domain.WoodpeckerCheck{}, observationError(err)
 	}

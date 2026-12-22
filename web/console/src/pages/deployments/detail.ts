@@ -105,6 +105,7 @@ function reportedSection(run: ObservationRun): HTMLElement {
       ["GitOps result", r.run.job === "gitops-landed" && r.run.expectedGitOpsCommit && terminal?.result === "succeeded" &&
         r.release.artifacts.some((a) => a.type === "oci-image")
         ? "The pipeline reported that the GitOps change landed with the image digest shown below." : null],
+      ["Pipeline trigger commit", r.run.pipelineTriggerCommit ? identifier(r.run.pipelineTriggerCommit) : null],
       ["Expected GitOps commit", r.run.expectedGitOpsCommit ? identifier(r.run.expectedGitOpsCommit) : "Not reported"],
       ["Run ID (opaque)", h("span", null, identifier(r.run.id), h("span", { class: "muted-text", text: " The identity of this run in Launchpad. A report that repeats it with a different attempt is a different run." }))],
       ["Kind", humanize(r.kind)],
@@ -242,7 +243,7 @@ function woodpeckerSection(run: ObservationRun): HTMLElement | null {
         ["Run identity", c.result === "confirmed" ? "Run matched" : humanize(c.result) + " " + (reasons[c.reason] ?? "")],
         ["Pipeline outcome", c.status === "failure" ? "Pipeline failed" : c.status === "success" ? "Pipeline succeeded" : c.status || "Unverified"],
         ["Reported attempt / provider reruns", (run.reported.run.attempt ?? "Unknown") + " / " + (c.reruns ?? "Unknown")],
-        ["Expected source", c.expected ? identifier(c.expected) : "Unavailable"],
+        [run.reported.run.expectedGitOpsCommit ? "Expected trigger" : "Expected source", c.expected ? identifier(c.expected) : "Unavailable"],
         ["Pipeline commit", c.commit ? identifier(c.commit) : "Unverified"],
       ]),
     )),

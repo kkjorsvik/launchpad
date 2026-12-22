@@ -152,6 +152,12 @@ may include `argo_checks`. See the [evidence contract](../../docs/argo-evidence.
 The same detail GET can include `woodpecker_checks` with the latest sample and
 an earlier confirmation. See [Woodpecker evidence](../../docs/woodpecker-evidence.md).
 
+Schema 1 Woodpecker reports with an expected GitOps commit may also carry
+`run.pipeline_trigger_commit`, a nonzero lowercase 40-hex SHA of the push.
+It is immutable header evidence outside run identity. Omission preserves
+legacy encoding. Replay the same payload without adding or changing the
+trigger on retry. A changed header on the same identity returns 409.
+
 ## Limits and errors
 
 No response is cacheable. Reporting accepts a closed 64 KiB JSON body,

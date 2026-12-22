@@ -387,11 +387,13 @@ it("keeps earlier Argo confirmation apart from current health and the original r
   run.identity.source.system = "woodpecker";
   run.reported.run.job = "gitops-landed";
   run.reported.run.expected_gitops_commit = expected;
+  run.reported.run.pipeline_trigger_commit = "b".repeat(40);
   run.argo_checks = [{ ...check, observed_revision: "d".repeat(40), result: "mismatch", checked_at: "2026-12-02T10:03:00Z" }, check];
   stubFetch({ [runRoute]: () => run, [eventsRoute]: () => page([finishEventJson()]) });
   mountDetail();
   await settle();
   expect(textOf(section("reported"))).toContain("Expected GitOps commit");
+  expect(textOf(section("reported"))).toContain("Pipeline trigger commit");
   expect(textOf(section("reported"))).toContain("GitOps change landed");
   const evidence = textOf(section("verified"));
   expect(evidence).toMatch(/Latest check.*A different revision is synchronized.*Healthy.*Earlier confirmation.*Expected revision confirmed at check time/);

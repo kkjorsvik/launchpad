@@ -25,6 +25,14 @@ import (
 // The opt-in live path changes only the read provider. The PostgreSQL
 // database, machine, service and pipeline input are disposable in both modes.
 func TestWoodpeckerObservation(t *testing.T) {
+	checkObservation(t, false)
+}
+
+func TestGitOpsTriggerMismatch(t *testing.T) {
+	checkObservation(t, true)
+}
+
+func checkObservation(t *testing.T, gitops bool) {
 	f := newLifecycleFixture(t)
 	s, ctx, org := f.store, f.ctx, f.organization
 	must := func(err error) {
@@ -56,7 +64,7 @@ func TestWoodpeckerObservation(t *testing.T) {
 		return w.Body.Bytes()
 	}
 	number, commit := "2", strings.Repeat("b", 40)
-	live := os.Getenv("LP_WOOD_BINARY") != ""
+	live := !gitops && os.Getenv("LP_WOOD_BINARY") != ""
 	if live {
 		number = os.Getenv("LP_WOOD_NUMBER")
 		commit = os.Getenv("LP_WOOD_SHA")
@@ -64,6 +72,12 @@ func TestWoodpeckerObservation(t *testing.T) {
 	b := woodpecker.Binding{Organization: org, Service: f.service.ID, Environment: f.required.ID, Instance: "wp05.devlab", Job: "deploy", Repository: "lp05test/lp05", RepositoryID: 1, DirectPush: true}
 	rid := fmt.Sprintf("%x", sha256.Sum256([]byte(b.Repository+":"+number+":deploy")))
 	body := fmt.Sprintf(`{"schema":1,"source":{"system":"woodpecker","instance":"wp05.devlab"},"run":{"id":%q,"job":"deploy","attempt":1,"reference":{"repository":%q,"number":%q}},"kind":"deploy","target":{"service":{"slug":"catalog"},"environment":{"slug":"required"}},"release":{"artifacts":[{"name":"image","type":"oci-image","digest":%q}],"sources":[{"repository_url":%q,"commit":%q}]},"destination":{"type":"kubernetes","locator":{"cluster_id":"k3d-devlab","namespace":"lp-proof","workload_kind":"deployment","workload_name":"lp-proof"}},"events":[{"event_id":"done","sequence":1,"kind":"finished","occurred_at":%q,"data":{"result":"succeeded","destination_effect":"changed"}}]}`, rid, b.Repository, number, "sha256:"+strings.Repeat("a", 64), f.link.Repository.CanonicalURL, commit, time.Now().UTC().Format(time.RFC3339Nano))
+	trigger := strings.Repeat("d", 40)
+	if gitops {
+		b.DirectPush, b.GitOpsPush = false, true
+		// The adapter includes job in the hash but omits the optional job field.
+		body = strings.Replace(body, `"job":"deploy"`, fmt.Sprintf(`"pipeline_trigger_commit":%q,"expected_gitops_commit":%q`, trigger, commit), 1)
+	}
 	var res struct {
 		Observation struct{ ID domain.ObservationID }
 	}
@@ -129,7 +143,11 @@ func TestWoodpeckerObservation(t *testing.T) {
 		must(err)
 		check, err = s.CheckWoodpecker(ctx, id, client)
 		must(err)
-		if check.Result != "confirmed" || check.Status != "success" {
+		if gitops {
+			if check.Result != "mismatched" || check.Status != "" || check.Expected != trigger || check.Commit != commit {
+				t.Fatal(check)
+			}
+		} else if check.Result != "confirmed" || check.Status != "success" {
 			t.Fatal(check)
 		}
 	}
@@ -155,6 +173,22 @@ func TestWoodpeckerObservation(t *testing.T) {
 	}
 	verify(check.Result, 1)
 	request("POST", "", token, body, 200)
+	if gitops {
+		request("POST", "", token, strings.Replace(body, trigger, commit, 1), 409)
+		verify("mismatched", 1)
+
+		// Replay a pre-trigger GitOps header. Adding the new field on retry
+		// must conflict with the same run, never create a second identity.
+		next := fmt.Sprintf("%x", sha256.Sum256([]byte(b.Repository+":3:deploy")))
+		updated := strings.NewReplacer(rid, next, `"number":"2"`, `"number":"3"`).Replace(body)
+		legacy := strings.Replace(updated, fmt.Sprintf(`"pipeline_trigger_commit":%q,`, trigger), "", 1)
+		request("POST", "", token, legacy, 201)
+		if !strings.Contains(string(request("POST", "", token, legacy, 200)), `"outcome":"replayed"`) {
+			t.Fatal("legacy replay")
+		}
+		request("POST", "", token, updated, 409)
+		return
+	}
 	if !live {
 		mode.Store(1)
 		_, err = s.CheckWoodpecker(ctx, id, client)

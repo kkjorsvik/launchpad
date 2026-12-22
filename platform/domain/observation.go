@@ -88,19 +88,20 @@ type ExternalPipelineReference struct {
 }
 
 type ObservationHeader struct {
-	Source               MachineSource
-	ExternalRunID        string
-	Attempt              int32
-	Job                  string
-	ServiceID            ServiceID
-	EnvironmentID        EnvironmentID
-	Kind                 ObservationKind
-	Release              ObservedRelease
-	PreviousRelease      *ObservedRelease
-	Destination          ObservedDestination
-	Binding              *ObservationBindingReference
-	ExpectedGitOpsCommit string                     `json:",omitempty"`
-	Pipeline             *ExternalPipelineReference `json:",omitempty"`
+	Source                MachineSource
+	ExternalRunID         string
+	Attempt               int32
+	Job                   string
+	ServiceID             ServiceID
+	EnvironmentID         EnvironmentID
+	Kind                  ObservationKind
+	Release               ObservedRelease
+	PreviousRelease       *ObservedRelease
+	Destination           ObservedDestination
+	Binding               *ObservationBindingReference
+	PipelineTriggerCommit string                     `json:",omitempty"`
+	ExpectedGitOpsCommit  string                     `json:",omitempty"`
+	Pipeline              *ExternalPipelineReference `json:",omitempty"`
 }
 
 type ObservationVerificationClaim struct {
