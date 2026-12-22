@@ -149,6 +149,8 @@ No credential secret or verifier is returned. A selected terminal is source
 evidence even when derived state is disputed. No approval assessment is asserted. Optional `run.expected_gitops_commit`
 carries a full lowercase 40-hex GitOps commit. Only the authorized detail GET
 may include `argo_checks`. See the [evidence contract](../../docs/argo-evidence.md).
+The same detail GET can include `woodpecker_checks` with the latest sample and
+an earlier confirmation. See [Woodpecker evidence](../../docs/woodpecker-evidence.md).
 
 ## Limits and errors
 

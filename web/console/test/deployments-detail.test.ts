@@ -511,3 +511,18 @@ describe("verification baseline", () => {
     expect([...panel.querySelectorAll("time")].map(t => t.dateTime)).toEqual([baseline.selected_at, a, a, k, k]);
   });
 });
+
+it("keeps a matched failed pipeline separate from the report after an ambiguous read", async () => {
+  const check = { provider: "https://ci.test", repository: "org/repo", repository_id: 7, number: "8",
+    expected_commit: "a".repeat(40), commit: "a".repeat(40), rerun_count: 0,
+    status: "failure", result: "confirmed", reason: "matched", checked_at: "2026-12-02T10:02:00Z" };
+  const run = runJson({ woodpecker_checks: [
+    { ...check, status: "", result: "ambiguous", reason: "restart", rerun_count: 1, checked_at: "2026-12-02T10:03:00Z" }, check,
+  ] });
+  run.identity.source.system = "woodpecker";
+  stubFetch({ [runRoute]: () => run, [eventsRoute]: () => page([finishEventJson()]) });
+  mountDetail();
+  await settle();
+  expect(textOf(section("woodpecker"))).toMatch(/Latest check.*Ambiguous.*Unverified.*Earlier confirmation.*Run matched.*Pipeline failed/);
+  expect(textOf(section("reported"))).not.toContain("Pipeline failed");
+});

@@ -56,6 +56,10 @@ func (store *Store) GetVisibleDeploymentObservation(ctx context.Context, actor d
 	if err != nil {
 		return domain.ObservationRun{}, observationError(err)
 	}
+	run.WoodpeckerChecks, err = readWoodpeckerChecks(ctx, tx, org, id)
+	if err != nil {
+		return domain.ObservationRun{}, observationError(err)
+	}
 	run.ArgoChecks, err = readArgoChecks(ctx, tx, org, id)
 	if err != nil {
 		return domain.ObservationRun{}, observationError(err)
