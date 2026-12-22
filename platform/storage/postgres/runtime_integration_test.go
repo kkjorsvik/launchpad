@@ -149,6 +149,15 @@ func TestRuntimeHistory(t *testing.T) {
 		}
 	}
 	assertSkip(target, "missing_baseline")
+	slot := time.Now().UTC().Truncate(time.Minute).Add(-10 * time.Minute)
+	skipTick := func(reason string) {
+		t.Helper()
+		result, err := s.RunPolicyTick(ctx, target, slot)
+		if err != nil || result.Status != "skipped" || result.Reason != reason || result.Decision != nil {
+			t.Fatal(result, err)
+		}
+	}
+	skipTick("missing_baseline")
 	t.Run("explicit selection", func(t *testing.T) {
 		mode.Store(0)
 		if _, err = s.ResolveBaseline(ctx, target); err != domain.ErrNotFound {
@@ -287,6 +296,9 @@ func TestRuntimeHistory(t *testing.T) {
 			}
 			return d
 		}
+		skipTick("schedule_disabled")
+		must(s.SetPolicySchedule(ctx, target, true))
+		skipTick("never_configured")
 		manual := evaluate(0, "confirmed", "confirmed")
 		enable := func(expected int64, a, k time.Duration) {
 			t.Helper()
@@ -341,6 +353,7 @@ func TestRuntimeHistory(t *testing.T) {
 		if _, err = s.EvaluatePolicy(ctx, target); err != ErrPolicyDisabled {
 			t.Fatal(err)
 		}
+		skipTick("policy_disabled")
 		enable(4, time.Hour, time.Hour)
 		evaluate(5, "confirmed", "confirmed")
 		history, err := s.PolicyHistory(ctx, target)
@@ -387,6 +400,13 @@ func TestRuntimeHistory(t *testing.T) {
 		err = s.pool.QueryRow(ctx, `SELECT array_agg(coalesce(configuration_revision,0) ORDER BY id) FROM policy_evaluations WHERE baseline_id=$1`, manual.Baseline).Scan(&revisions)
 		if err != nil || !reflect.DeepEqual(revisions, []int64{0, 1, 2, 3, 5}) || reads.Load() != n {
 			t.Fatal(revisions, err)
+		}
+	})
+	t.Run("scheduled policy", func(t *testing.T) {
+		n := reads.Load()
+		testPolicyTicks(t, ctx, s, target, slot)
+		if reads.Load() != n {
+			t.Fatal("policy tick contacted provider")
 		}
 	})
 	t.Run("destination changes invalidate only the selection", func(t *testing.T) {

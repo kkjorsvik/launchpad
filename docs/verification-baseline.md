@@ -212,3 +212,75 @@ parameters return 400. The default limit is 25 and the maximum is 100.
   those IDs as text and links the observation separately.
 
 Reading history never evaluates a policy or requests new provider evidence.
+
+## One report-only policy schedule in devlab
+
+Migration 28 adds an off-by-default switch per organization, service and
+environment. There is one fixed schedule, `baseline-convergence-minute`.
+Use an isolated, migrated devlab database and the same trusted operator
+target as the manual evaluator. Select the baseline and enable the policy
+first. Enabling the schedule does neither.
+
+From `platform/`, with the database URL and non-secret target variables
+already exported in both operator shells, run the following in one shell.
+
+```sh
+go build -o /tmp/launchpad-policy-schedule ./cmd/launchpad-policy-schedule
+/tmp/launchpad-policy-schedule enable
+/tmp/launchpad-policy-schedule run
+```
+
+In the other shell, disable the switch and verify the successful JSON
+response before stopping the foreground worker with Ctrl-C.
+
+```sh
+/tmp/launchpad-policy-schedule disable
+```
+
+The existing verification CronJob checks providers. Leave it unchanged.
+This separate timer needs only database access, no provider tokens or
+cluster client. It computes the next UTC minute **before** waiting, then
+passes that intended slot to the same transaction used by the one-shot
+command. It skips missed minutes and never queues catch-up or retries.
+Keep worker clocks synchronized. A running worker still checks the switch
+while disabled. Restarting the process never enables the switch.
+
+For a known failed or uncertain occurrence, use its original UTC timestamp,
+including the literal zero seconds and Z suffix. One example follows.
+
+```sh
+/tmp/launchpad-policy-schedule tick 2026-12-22T12:36:00Z
+```
+
+Only use this for deliberate retries. The command accepts any elapsed minute
+boundary. Without a committed decision it uses the selection, configuration
+and evidence visible on retry. Freshness is measured at evaluation time.
+Configuration edits, evidence arrival, reselection and re-enabling do not
+change the identity of an already recorded occurrence.
+
+| JSON status | Meaning |
+| --- | --- |
+| `recorded` | Includes the decision ID and stored evaluation. All verdicts are report-only. |
+| `duplicate` | Includes the existing decision ID, even after disablement. |
+| `skipped` | No insert. Reasons include `schedule_disabled`, `missing_baseline`, `never_configured`, `policy_disabled` and `overlap`. |
+| `failed` | The outcome may be uncertain. Check the operator target, database and output, then retry the same slot. |
+
+One-shot commands return 0 on success, skips and duplicates, 1 on operational
+failure (JSON on stderr), and 2 on invalid syntax. The timer reports failures
+and continues at the next boundary. An attempt has a ten-second deadline.
+A failed disable command is not confirmation that the switch is off.
+
+Admission locks the pair's schedule row with `FOR UPDATE NOWAIT`. A competing
+worker, including one for the next minute, skips immediately while the lock
+is held. A disable waits for admitted work to commit or roll back. After
+disable commits, no new scheduled decision can start until re-enabled.
+A worker crash releases the lock when PostgreSQL ends its transaction.
+The unique key on organization, service, environment, schedule and UTC slot
+is on the decision itself. There is no separate completion write to lose.
+A crash before commit leaves the slot retryable. After commit even loss of
+the entire response cannot produce a second decision.
+
+The evaluator reads one repeatable-read snapshot. Missing, stale or
+unavailable checks on an existing selection still produce rule outcomes.
+Manual evaluations ignore the switch and have null schedule fields, so
+their original built-in fallback and repeatability are unchanged.
