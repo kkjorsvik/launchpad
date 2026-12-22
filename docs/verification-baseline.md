@@ -90,3 +90,50 @@ Service detail uses the existing service-filtered `GET /v1/service-summaries?ser
 Each provider's latest sample is **Recent** for less than 30 minutes from its own `checked_at` and **Stale** at 30 minutes or later. This allows two nominal 15-minute devlab intervals. It is a display threshold, independent of any configured schedule. The browser clock ages the displayed sample without polling. A future check time indicates a clock discrepancy. Unchecked selections have no sample.
 
 A stale mismatch remains a mismatch at its check time. A recent unavailable result may have an older last confirmation. Disabled or changed destinations mark the selected evidence as historical. Reports, skipped Jobs and page reloads cannot advance either provider timestamp. Reload to fetch new evidence. Neither age nor outcome establishes current workload health or whether scheduling is active.
+
+## Evaluate the selected baseline
+
+After migration 26, use the same trusted operator database access and target
+settings as selection. No provider credentials are needed. The CLI cannot
+authenticate an individual human, so it records no caller identity.
+
+```sh
+# From platform/, with LAUNCHPAD_DATABASE_URL and the target above set
+go build -o /tmp/launchpad-evaluate-policy ./cmd/launchpad-evaluate-policy
+/tmp/launchpad-evaluate-policy
+```
+
+Each invocation appends and prints one JSON decision for the latest explicit
+selection in that organization, service and environment. It makes no provider
+requests. It never selects a baseline, refreshes checks or controls reporting.
+Exit 0 means a decision was recorded and printed, including a failing policy.
+Exit 2 indicates unexpected arguments. Exit 1 indicates an operator target,
+selection, database or output error. If output fails after commit, check history
+before retrying. A retry creates a separate evaluation.
+
+Built-in policy `baseline-convergence` revision 1 reads a repeatable-read
+snapshot. Each rule uses the newest sample by check time, breaking ties by
+descending evidence ID, for this selection only. A sample must be at least
+zero and strictly less than 30 minutes old at the database evaluation time.
+A future, missing or stale timestamp cannot prove a match or a mismatch.
+
+- `pass` requires both `argo_revision` and `kubernetes_digest` to confirm the
+  expected GitOps SHA and registered digest for the bound workload and container.
+- `fail` requires a recent definite mismatch on either rule. Both rules appear
+  in the result even when only one has evidence.
+- `insufficient_evidence` covers all other cases, including unchecked, stale,
+  pending, unavailable and inconclusive samples. A disabled, revised or missing
+  destination overrides both rules with `baseline_needs_review_disabled`,
+  `baseline_needs_review_revision_changed` or `baseline_needs_review_unavailable`.
+
+Application health, CI outcomes and earlier confirmations cannot substitute
+for the latest evidence. Reselecting even the same observation starts unchecked.
+Use the decision ID and authorized scope to inspect history. Evidence IDs in
+the two rule objects refer to `argo_checks` and `runtime_checks`, respectively.
+
+```sql
+SELECT p.* FROM policy_evaluations p
+JOIN verification_baselines b ON b.id = p.baseline_id
+WHERE b.organization_id = $1 AND b.service_id = $2 AND b.environment_id = $3
+ORDER BY p.id DESC LIMIT 20;
+```

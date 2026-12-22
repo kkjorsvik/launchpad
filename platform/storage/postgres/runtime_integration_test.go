@@ -187,17 +187,42 @@ func TestRuntimeHistory(t *testing.T) {
 		must(err)
 		kr, err := first.CheckRuntime(ctx, s, client)
 		must(err)
+		passed, err := s.EvaluatePolicy(ctx, target)
+		must(err)
+		if passed.Verdict != "pass" || passed.Observation != id || !passed.Argo.CheckedAt.Equal(ar.CheckedAt) || !passed.Kubernetes.CheckedAt.Equal(kr.CheckedAt) {
+			t.Fatal(passed)
+		}
+		foreign := target
+		foreign.Kubernetes.Organization = "other"
+		foreign.Argo.Organization = "other"
+		if _, err = s.EvaluatePolicy(ctx, foreign); err != domain.ErrNotFound {
+			t.Fatal("foreign scope", err)
+		}
+		foreign = target
+		foreign.Kubernetes.Environment = "env_other"
+		foreign.Argo.Environment = "env_other"
+		if _, err = s.EvaluatePolicy(ctx, foreign); err != domain.ErrNotFound {
+			t.Fatal("wrong environment", err)
+		}
 		mode.Store(2)
 		_, err = first.CheckArgo(ctx, s, ac)
 		must(err)
 		_, err = first.CheckRuntime(ctx, s, client)
 		must(err)
+		later, err := s.EvaluatePolicy(ctx, target)
+		must(err)
+		if later.Verdict != "insufficient_evidence" || later.Argo.Reason != "unavailable" || later.Kubernetes.Reason != "unavailable" || later.Argo.EvidenceID == passed.Argo.EvidenceID {
+			t.Fatal(later)
+		}
 		got := read(id)
 		if got.Argo.Result != "denied" || got.Kubernetes.Result != "unavailable" || got.Argo.ConfirmedAt == nil || got.Kubernetes.ConfirmedAt == nil || !got.Argo.ConfirmedAt.Equal(ar.CheckedAt) || !got.Kubernetes.ConfirmedAt.Equal(kr.CheckedAt) {
 			t.Fatal(got)
 		}
 		bad = target
 		bad.Kubernetes.Container = "other"
+		if _, err = s.EvaluatePolicy(ctx, bad); err != ErrTargetChanged {
+			t.Fatal(err)
+		}
 		if _, err = s.ResolveBaseline(ctx, bad); err != ErrTargetChanged {
 			t.Fatal(err)
 		}
@@ -210,6 +235,16 @@ func TestRuntimeHistory(t *testing.T) {
 		}
 		_, err = s.SelectBaseline(ctx, target, id)
 		must(err)
+		again, err := s.EvaluatePolicy(ctx, target)
+		must(err)
+		if again.Baseline == passed.Baseline || again.Argo.Reason != "unchecked" || again.Kubernetes.Reason != "unchecked" {
+			t.Fatal(again)
+		}
+		var prior PolicyRule
+		must(s.pool.QueryRow(ctx, "SELECT argo_rule FROM policy_evaluations WHERE id=$1 AND verdict='pass'", passed.ID).Scan(&prior))
+		if prior.EvidenceID != passed.Argo.EvidenceID || !prior.CheckedAt.Equal(ar.CheckedAt) {
+			t.Fatal(prior)
+		}
 		if got = read(id); got.Kubernetes.Result != "unchecked" || got.Argo.ConfirmedAt != nil {
 			t.Fatal(got)
 		}
@@ -313,6 +348,10 @@ func TestRuntimeHistory(t *testing.T) {
 		}
 		invalid := func(status string) {
 			assertSkip(target, "destination_"+status)
+			decision, err := s.EvaluatePolicy(ctx, target)
+			if err != nil || decision.Verdict != "insufficient_evidence" || decision.Argo.Reason != "baseline_needs_review_"+status || decision.Kubernetes.Reason != decision.Argo.Reason {
+				t.Fatal(decision, err)
+			}
 			t.Helper()
 			if _, err := s.ResolveBaseline(ctx, target); err != domain.ErrNotFound {
 				t.Fatalf("resolved %s: %v", status, err)
