@@ -62,7 +62,7 @@ func main() {
 func nextSlot(now time.Time) time.Time { return now.UTC().Truncate(time.Minute).Add(time.Minute) }
 
 func execute(parent context.Context, action string, slot time.Time) bool {
-	ctx, cancel := context.WithTimeout(parent, 10*time.Second)
+	ctx, cancel := context.WithTimeout(parent, postgres.PolicyAttemptTimeout)
 	defer cancel()
 	if err := invoke(ctx, action, slot); err != nil {
 		failure := map[string]any{"status": "failed", "action": action, "schedule_id": postgres.PolicyScheduleID}

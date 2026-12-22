@@ -149,3 +149,7 @@
 .policy-history details { border-top: 1px solid var(--line); padding: 12px 0; }
 .policy-history summary { cursor: pointer; }
 .policy-history .baseline-providers p { margin: 4px 0; }
+.policy-schedule { margin-block: 16px; padding: 12px 16px; border: 1px solid var(--line); border-radius: 8px; }
+.policy-schedule h4, .policy-schedule details:last-child { margin: 0; padding-bottom: 0; }
+.schedule-activity { list-style: none; padding: 0; }
+.schedule-activity li { padding-block: 8px; border-top: 1px solid var(--line); }

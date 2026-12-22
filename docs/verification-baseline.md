@@ -284,3 +284,45 @@ The evaluator reads one repeatable-read snapshot. Missing, stale or
 unavailable checks on an existing selection still produce rule outcomes.
 Manual evaluations ignore the switch and have null schedule fields, so
 their original built-in fallback and repeatability are unchanged.
+
+### Reading schedule activity
+
+In the service environment's **Baseline convergence** panel, **Schedule**
+shows the pair's switch independently of the policy configuration. Enabled
+means the switch is on. It does not establish that a worker is running.
+**Explain decision** opens the stored rule explanation for the last scheduled
+decision, even on a history page that does not contain that decision.
+The slot is the intended UTC minute. Evaluated is the stored evaluation
+timestamp. A retry for an older slot can be the most recent evaluation.
+
+Pair reads of `GET /v1/policy-decisions` include `schedule.state`
+(`never_enabled` when there is no switch, `enabled` or `disabled`),
+`schedule.last_decision` (nullable) and `schedule.activity`. Each history
+page checks service access and scope again. Observation-filtered pages
+omit pair status. Manual decisions remain in history and never contribute
+to schedule activity.
+
+The list shows up to 20 entries, newest first by evaluation time, event
+time or inferred slot time. A single slot can have several entries.
+
+- **Recorded** comes from the unique committed decision. A fail verdict
+  is still a completed evaluation.
+- **Skipped** includes the worker's reason, such as overlap or a disabled
+  policy. **Duplicate retry** means a decision already existed.
+- **Operational failure** is a known failed attempt. The worker records
+  these and other non-success outcomes separately, after its evaluation
+  transaction ends. A successful retry leaves the failure visible.
+- **No recorded outcome** is inferred on read only. The current UTC
+  minute and previous 14 minutes are considered, excluding slots less
+  than ten seconds old. The latest known switch at the slot must be
+  enabled, with neither a decision nor an observed attempt for that slot.
+  A later outcome replaces the gap. Disabling preserves earlier activity.
+
+Migration 29 snapshots existing switches and records subsequent transitions.
+Earlier enablement is unknown. Migration 28 decisions remain visible without
+inferring earlier gaps. Superseded workers cannot report their old skips.
+The event write is best effort with a separate one-second timeout. An
+unreachable database, stopped process, unverified operator target or
+uncertain commit response may leave no event. Check worker stdout/stderr
+and database connectivity for gaps or failed attempts. Use the original
+slot to investigate retries. Opening the console does not trigger one.

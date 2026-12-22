@@ -41,14 +41,31 @@ type PolicyQuery struct {
 }
 
 type RecordedDecision struct {
+	ScheduledFor *time.Time `json:"scheduled_for,omitempty"`
 	PolicyEvaluation
 	ArgoSeconds       int `json:"argo_seconds"`
 	KubernetesSeconds int `json:"kubernetes_seconds"`
 }
 
 type PolicyPage struct {
+	Schedule      *PolicySchedule      `json:"schedule,omitempty"`
 	Baseline      *int64               `json:"baseline_id"`
 	Configuration *PolicyConfiguration `json:"configuration"`
 	Items         []RecordedDecision   `json:"items"`
 	Next          *string              `json:"next_after"`
+}
+
+// PolicySchedule is scoped to a service/environment, never an observation.
+type PolicySchedule struct {
+	State    string             `json:"state"`
+	Last     *RecordedDecision  `json:"last_decision"`
+	Activity []ScheduleActivity `json:"activity"`
+}
+
+type ScheduleActivity struct {
+	Status     string     `json:"status"`
+	Slot       time.Time  `json:"scheduled_for"`
+	Observed   *time.Time `json:"observed_at,omitempty"`
+	DecisionID *int64     `json:"decision_id,omitempty"`
+	Reason     string     `json:"reason,omitempty"`
 }

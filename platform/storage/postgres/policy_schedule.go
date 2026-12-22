@@ -10,6 +10,8 @@ import (
 	"github.com/kkjorsvik/launchpad/platform/domain"
 )
 
+const PolicyAttemptTimeout = 10 * time.Second
+
 const PolicyScheduleID = "baseline-convergence-minute"
 
 var errNeverConfigured = errors.New("policy never configured")
@@ -56,10 +58,26 @@ func (s *Store) RunPolicyTick(ctx context.Context, t VerificationTarget, slot ti
 	result, err := s.policyTick(ctx, t, slot.UTC())
 	var pg *pgconn.PgError
 	if errors.As(err, &pg) && (pg.Code == "40001" || pg.Code == "23505" && pg.ConstraintName == "policy_occurrence") {
-		return s.policyTick(ctx, t, slot.UTC())
+		result, err = s.policyTick(ctx, t, slot.UTC())
+	}
+	// Both transactions (including any internal retry) have ended. A
+	// best-effort observation must never change the result of the tick.
+	if result.Status != "recorded" && !errors.Is(err, ErrTargetChanged) && !errors.Is(err, errCommitUnknown) {
+		kind, reason := result.Status, result.Reason
+		if err != nil {
+			kind, reason = "failed", "evaluation_error"
+		}
+		logCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Second)
+		defer cancel()
+		k := t.Kubernetes
+		_, _ = s.pool.Exec(logCtx, `INSERT INTO policy_schedule_events
+        (organization_id,service_id,environment_id,scheduled_for,kind,reason)
+        VALUES($1,$2,$3,$4,$5,$6)`, k.Organization, k.Service, k.Environment, slot.UTC(), kind, reason)
 	}
 	return result, err
 }
+
+var errCommitUnknown = errors.New("policy commit outcome unknown")
 
 func (s *Store) policyTick(ctx context.Context, t VerificationTarget, slot time.Time) (PolicyTick, error) {
 	out := PolicyTick{Schedule: PolicyScheduleID, Slot: slot, Status: "skipped"}
@@ -112,6 +130,11 @@ func (s *Store) policyTick(ctx context.Context, t VerificationTarget, slot time.
 		return PolicyTick{}, err
 	default:
 		if err = tx.Commit(ctx); err != nil {
+			// A lost COMMIT response is not evidence of failure. PostgreSQL
+			// rejections and explicit rollbacks are known failures.
+			if !errors.As(err, &pg) && !errors.Is(err, pgx.ErrTxCommitRollback) {
+				return PolicyTick{}, errCommitUnknown
+			}
 			return PolicyTick{}, err
 		}
 		out.Status = "recorded"
