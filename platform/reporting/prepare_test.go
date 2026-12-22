@@ -43,7 +43,7 @@ func TestWoodpeckerPrepare(t *testing.T) {
 	code, out, diag = invokePrep(prepTarget, other, "--expected-gitops-commit", gitops, "--source-commit", strings.Repeat("d", 40))
 	wantResult(t, code, out, diag, ExitOK, token)
 	raw, err := os.ReadFile(filepath.Join(other, "header.json"))
-	if err != nil || !strings.Contains(string(raw), `"expected_gitops_commit":"`+gitops+`"`) {
+	if err != nil || !strings.Contains(string(raw), `"pipeline_trigger_commit":"`+env["CI_COMMIT_SHA"]+`"`) || !strings.Contains(string(raw), `"expected_gitops_commit":"`+gitops+`"`) {
 		t.Fatal("missing gitops metadata", err)
 	}
 	registration, err := os.ReadFile(filepath.Join(other, "release.json"))

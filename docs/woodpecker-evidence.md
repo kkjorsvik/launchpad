@@ -18,7 +18,7 @@ The following names have prefix `LAUNCHPAD_WOODPECKER_`.
 | CA, TOKEN | Optional PEM trust bundle path and required bearer secret from a dedicated reader without write or admin access |
 | REPO_ID, REPO | Positive server-local repository ID and exact owner/name |
 | JOB | Exact job used by the reporter when forming the run ID |
-| LANE | Set to `direct-push-no-overrides` only after the review below |
+| LANE | Choose `direct-push-no-overrides` or `gitops-push` after reviewing the corresponding lane |
 
 Verify the mapping again after a server rebuild. Review the workflow and
 report preparation for direct pushes to this repository. Require CI_COMMIT_SHA,
@@ -38,7 +38,7 @@ path matters. Pipeline id and repository-local number are distinct fields.
 
 Only attempt 1 with explicit rerun_count 0, parent 0, event push and an exact
 full SHA is eligible. Compare a single reported source or the single-source
-release explicitly named in the report. Never infer the triggering SHA from
+release explicitly named in the direct-source report. Never infer the triggering SHA from
 an image match or the expected GitOps revision.
 
 | Result | Interpretation |
@@ -129,3 +129,63 @@ LP_WOOD_SHA from the push, and LP_WOOD_RESULT and LP_WOOD_STATUS to the
 expected result and outcome. Run from platform with
 `go test -count=1 -tags=integration ./storage/postgres -run '^TestWoodpeckerObservation$'`.
 Use a new fixture and reviewed mapping if IDs differ.
+
+## Reviewed GitOps pushes
+
+Use `LAUNCHPAD_WOODPECKER_LANE=gitops-push` only for a reviewed push
+workflow with the same scope, reader, attempt and repository requirements
+above. Configure REPO and REPO_ID for the repository **running the workflow**.
+Configure Argo separately for the repository holding the landed manifest.
+Require the original CI_COMMIT_SHA and standard attempt mapping without
+overrides. Review how the job obtains the release source and verifies the
+landed file. Launchpad cannot establish these workflow properties from a
+report alone.
+
+```sh
+launchpad-report prepare woodpecker --target target.json --output prepared \
+  --job gitops-landed --digest "$IMAGE_DIGEST" \
+  --source-commit "$ARTIFACT_SOURCE" --expected-gitops-commit "$LANDED_SHA"
+```
+
+The adapter snapshots CI_COMMIT_SHA before applying the source override.
+Save the resulting header and event payloads for retries, including across
+reporting CLI upgrades. The adapter hashes the job into run.id and omits
+the optional run.job. For this lane the operator's JOB must reproduce the
+hash even when run.job is absent. A supplied job must agree. The existing
+direct lane retains its explicit job requirement.
+
+Only the immutable run.pipeline_trigger_commit can match Woodpecker on
+this lane. Missing trigger or GitOps metadata is ambiguous. A mismatch
+with the trigger stands even if the provider commit equals the release
+source or landed revision. Argo compares run.expected_gitops_commit and
+Kubernetes compares the correlated OCI digest independently.
+
+### Devlab evidence, 2026-12-22 UTC
+
+Before the change, push 2 on a disposable Woodpecker 3.21.0 installation
+in k3d-devlab recorded `e4a817fe2e0f8cb84ec03a026d75d7a9eb60d5c5`.
+The schema-1 report carried the Alpine source below and landed commit
+`662d5151e18c008697f6dfdddcf3e50dec17409d`. Argo synced that revision
+and two running containers reported the registered digest. Neither commit
+in the header identified the push. The existing checker excluded GitOps.
+
+After the change, push 4 in lp05test/lp05 wrote the three-replica manifest
+to lp05test/landed, read it back by commit and submitted start and finish.
+It reused the release registered by push 3. The operator pinned the fixture
+Application to the new revision and Argo auto-synced it. All checks below
+refer to `obs_6f8a006c-4949-413b-ade7-3b76118209bc`.
+
+| Evidence | Value | Checked UTC |
+| --- | --- | --- |
+| Woodpecker repo 1, pipeline 4, push, parent 0, reruns 0, matched success | `ffda9909ca9caa0e633b0de3ac1a179be0e09e83` | 06:19:54.154718 |
+| Release source from the Alpine 3.22.8 amd64 OCI revision annotation | `4e376baa03cfee6fbebd5ca593e980899807e975` | registration |
+| Argo lp-argo/lp-g05/lp-g05, Synced and Healthy | `4d289d915b5df25099b15489bcb13bde371ad0d7` | 06:19:54.187556 |
+| Kubernetes lp-g05/sleeper, app, 3 of 3 running | `sha256:9db2934886712d877c932e07249c75a59e6ca27adfbccc05261987a17bef2d63` | 06:19:54.364194 |
+
+The authenticated detail response retained both events, matched release
+`rel_acdfa51c-87b0-4131-ab56-27d109e222d7` and matched binding
+`binding_8228d54b-cee4-40de-9789-f50001cf6c4c` revision 1.
+The workflow used the reporter against the Go API and PostgreSQL in a
+disposable pod. Human authentication and SCM verification used test
+adapters. Scoped provider reads were live. The console rendered captured
+detail and events in jsdom. The fixture was removed.

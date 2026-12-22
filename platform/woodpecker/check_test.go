@@ -13,7 +13,7 @@ import (
 	"github.com/kkjorsvik/launchpad/platform/domain"
 )
 
-func TestDirectPush(t *testing.T) {
+func TestReviewedPush(t *testing.T) {
 	var leaked atomic.Int32
 	trap := httptest.NewTLSServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { leaked.Add(1) }))
 	defer trap.Close()
@@ -24,6 +24,7 @@ func TestDirectPush(t *testing.T) {
 		calls                int32
 	}{
 		{"success", "confirmed", "success", 2}, {"failure", "confirmed", "failure", 2}, {"running", "pending", "running", 2},
+		{"trigger", "confirmed", "success", 2}, {"no trigger", "ambiguous", "", 0}, {"trigger restart", "ambiguous", "", 2},
 		{"legacy", "ambiguous", "", 0}, {"attempt", "ambiguous", "", 0}, {"gitops", "ambiguous", "", 0},
 		{"unknown source", "ambiguous", "", 0}, {"instance", "mismatched", "", 0}, {"repo", "mismatched", "", 0},
 		{"hash", "mismatched", "", 0}, {"latest", "mismatched", "", 0}, {"wrong repo", "mismatched", "", 1},
@@ -59,7 +60,7 @@ func TestDirectPush(t *testing.T) {
 						counter = ""
 					case "null":
 						counter = `,"rerun_count":null`
-					case "restart":
+					case "restart", "trigger restart":
 						counter = `,"rerun_count":1`
 					case "parent":
 						parent = 4
@@ -87,6 +88,9 @@ func TestDirectPush(t *testing.T) {
 			roots.AddCert(srv.Certificate())
 			roots.AddCert(trap.Certificate())
 			b := Binding{Origin: srv.URL, Organization: "org", Service: "svc", Environment: "dev", Instance: "ci", Job: "deploy", Repository: "org/site", RepositoryID: 3, DirectPush: true}
+			if strings.Contains(tc.name, "trigger") {
+				b.DirectPush, b.GitOpsPush = false, true
+			}
 			c, err := New(b, "fixture", roots)
 			if err != nil {
 				t.Fatal(err)
@@ -94,6 +98,12 @@ func TestDirectPush(t *testing.T) {
 			h := domain.ObservationHeader{ServiceID: b.Service, EnvironmentID: b.Environment, Source: domain.MachineSource{System: "woodpecker", Instance: b.Instance}, Job: b.Job, Attempt: 1, ExternalRunID: sum, Pipeline: &domain.ExternalPipelineReference{Repository: b.Repository, Number: "7", URL: trap.URL}}
 			expected := sha
 			switch tc.name {
+			case "trigger", "trigger restart", "no trigger":
+				h.ExpectedGitOpsCommit = strings.Repeat("e", 40)
+				if tc.name != "no trigger" {
+					h.PipelineTriggerCommit = sha
+					expected = strings.Repeat("f", 40)
+				}
 			case "legacy":
 				h.Pipeline = nil
 			case "attempt":

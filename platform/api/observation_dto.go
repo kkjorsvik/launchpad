@@ -15,11 +15,12 @@ type observationTargetDTO struct {
 	Environment observationTargetRefDTO `json:"environment"`
 }
 type observationExternalRunDTO struct {
-	ExpectedGitOpsCommit string                            `json:"expected_gitops_commit,omitempty"`
-	ID                   string                            `json:"id"`
-	Attempt              *int32                            `json:"attempt,omitempty"`
-	Job                  string                            `json:"job,omitempty"`
-	Reference            *domain.ExternalPipelineReference `json:"reference,omitempty"`
+	PipelineTriggerCommit string                            `json:"pipeline_trigger_commit,omitempty"`
+	ExpectedGitOpsCommit  string                            `json:"expected_gitops_commit,omitempty"`
+	ID                    string                            `json:"id"`
+	Attempt               *int32                            `json:"attempt,omitempty"`
+	Job                   string                            `json:"job,omitempty"`
+	Reference             *domain.ExternalPipelineReference `json:"reference,omitempty"`
 }
 type observationArtifactDTO struct {
 	Name   string              `json:"name"`
@@ -130,7 +131,7 @@ func formatObservationData(d domain.ObservationEventData) observationDataDTO {
 
 func (d observationReportDTO) toDomain() (domain.ObservationTarget, domain.ObservationHeader, []domain.ObservationEventInput, error) {
 	target := domain.ObservationTarget{Service: domain.ObservationTargetRef{ID: d.Target.Service.ID, Slug: d.Target.Service.Slug}, Environment: domain.ObservationTargetRef{ID: d.Target.Environment.ID, Slug: d.Target.Environment.Slug}}
-	h := domain.ObservationHeader{Source: domain.MachineSource{System: d.Source.System, Instance: d.Source.Instance}, ExternalRunID: d.Run.ID, Job: d.Run.Job, Pipeline: d.Run.Reference, ExpectedGitOpsCommit: d.Run.ExpectedGitOpsCommit, Kind: d.Kind, Release: d.Release.domainRelease(), Destination: domain.ObservedDestination{Type: d.Destination.Type, Locator: d.Destination.Locator}}
+	h := domain.ObservationHeader{Source: domain.MachineSource{System: d.Source.System, Instance: d.Source.Instance}, ExternalRunID: d.Run.ID, Job: d.Run.Job, Pipeline: d.Run.Reference, PipelineTriggerCommit: d.Run.PipelineTriggerCommit, ExpectedGitOpsCommit: d.Run.ExpectedGitOpsCommit, Kind: d.Kind, Release: d.Release.domainRelease(), Destination: domain.ObservedDestination{Type: d.Destination.Type, Locator: d.Destination.Locator}}
 	if d.Schema != 1 || !target.Service.Valid() || !target.Environment.Valid() {
 		return target, h, nil, domain.ErrInvalidObservation
 	}
@@ -254,7 +255,7 @@ func formatObservation(run domain.ObservationRun) observationResponse {
 	p := run.Derived
 	c := run.Correlation
 	out := observationResponse{WoodpeckerChecks: run.WoodpeckerChecks, Baseline: run.Baseline, RuntimeChecks: run.RuntimeChecks, ArgoChecks: run.ArgoChecks, ID: run.ID, Provenance: "externally_observed", AuthorizationAssessment: "not_evaluated", Identity: observationIdentityResponse{ReporterID: run.ReporterID, Source: machineSourceResponse{System: h.Source.System, Instance: h.Source.Instance}},
-		Reported: observationReportedResponse{Run: observationExternalRunDTO{ID: h.ExternalRunID, Attempt: &h.Attempt, Job: h.Job, Reference: h.Pipeline, ExpectedGitOpsCommit: h.ExpectedGitOpsCommit}, Kind: h.Kind, Release: formatObservationRelease(h.Release), Destination: observationDestinationDTO{Type: h.Destination.Type, Locator: h.Destination.Locator}, Binding: formatObservationBinding(h.Binding), StartedAt: p.StartedAt, FinishedAt: p.FinishedAt},
+		Reported: observationReportedResponse{Run: observationExternalRunDTO{ID: h.ExternalRunID, Attempt: &h.Attempt, Job: h.Job, Reference: h.Pipeline, PipelineTriggerCommit: h.PipelineTriggerCommit, ExpectedGitOpsCommit: h.ExpectedGitOpsCommit}, Kind: h.Kind, Release: formatObservationRelease(h.Release), Destination: observationDestinationDTO{Type: h.Destination.Type, Locator: h.Destination.Locator}, Binding: formatObservationBinding(h.Binding), StartedAt: p.StartedAt, FinishedAt: p.FinishedAt},
 		Derived:  observationDerivedResponse{ServiceID: h.ServiceID, EnvironmentID: h.EnvironmentID, State: p.State, Stale: p.Stale, Release: observationReleaseMatchResponse{ID: c.ReleaseID, Match: c.ReleaseMatch, ArtifactIDs: append([]domain.ReleaseArtifactID{}, c.ArtifactIDs...), SourceMismatch: c.SourceMismatch}, Binding: observationBindingMatchResponse{Reference: formatObservationBinding(c.Binding), Match: c.BindingMatch, Disabled: c.BindingDisabled}, FirstReceivedAt: run.FirstReceivedAt, LastReceivedAt: p.LastReceivedAt, EventCount: p.EventCount, Flags: append([]string{}, p.Flags...)}, Verified: []struct{}{}}
 	if h.PreviousRelease != nil {
 		v := formatObservationRelease(*h.PreviousRelease)

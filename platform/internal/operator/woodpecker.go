@@ -30,6 +30,7 @@ func Woodpecker(id domain.ObservationID) (domain.WoodpeckerCheck, error) {
 		Repository:   env("REPO"),
 		RepositoryID: repo,
 		Job:          env("JOB"),
+		GitOpsPush:   env("LANE") == "gitops-push",
 		DirectPush:   env("LANE") == "direct-push-no-overrides",
 	}, env("TOKEN"), ca)
 	if err != nil {

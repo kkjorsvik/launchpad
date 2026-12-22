@@ -32,6 +32,9 @@ func CanonicalHeader(h domain.ObservationHeader) (domain.ObservationHeader, erro
 	if h.Source.Validate() != nil || !identifier.MatchString(h.ExternalRunID) || h.Attempt < 1 || (h.Job != "" && !identifier.MatchString(h.Job)) || h.ServiceID == "" || h.EnvironmentID == "" || (h.Kind != domain.ObservationDeploy && h.Kind != domain.ObservationRollback) {
 		return h, domain.ErrInvalidObservation
 	}
+	if h.PipelineTriggerCommit != "" && (h.Source.System != "woodpecker" || h.ExpectedGitOpsCommit == "" || !ValidGitOpsCommit(h.PipelineTriggerCommit)) {
+		return h, domain.ErrInvalidObservation
+	}
 	if h.ExpectedGitOpsCommit != "" && !ValidGitOpsCommit(h.ExpectedGitOpsCommit) {
 		return h, domain.ErrInvalidObservation
 	}

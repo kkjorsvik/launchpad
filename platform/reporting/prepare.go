@@ -50,7 +50,8 @@ func prepareIntegration(args []string, stdin io.Reader, lookup func(string) (str
 		return nil, "", fail("invalid_arguments", ExitUsage)
 	}
 	env := func(key string) string { v, _ := lookup(key); return v }
-	commit := env("CI_COMMIT_SHA")
+	trigger := env("CI_COMMIT_SHA")
+	commit := trigger
 	repo, number := env("CI_REPO"), env("CI_PIPELINE_NUMBER")
 	attempt := *attemptFlag
 	ref := domain.ExternalPipelineReference{Repository: repo, Number: number, Workflow: env("CI_WORKFLOW_NAME"), Label: "Pipeline #" + number}
@@ -171,6 +172,12 @@ func prepareIntegration(args []string, stdin io.Reader, lookup func(string) (str
 			return invalid()
 		}
 		run["expected_gitops_commit"] = *expected
+		if system == "woodpecker" && trigger != "" {
+			if !observations.ValidGitOpsCommit(trigger) {
+				return invalid()
+			}
+			run["pipeline_trigger_commit"] = trigger
+		}
 	}
 	config.Header["run"], _ = json.Marshal(run)
 	a := config.Artifact

@@ -248,7 +248,7 @@
       authorizationAssessment: str(o.authorization_assessment, `${path}.authorization_assessment`),
       identity: { reporterId: str(identity.reporter_id, `${path}.identity.reporter_id`), source: { system: str(source.system, `${path}.identity.source.system`), instance: str(source.instance, `${path}.identity.source.instance`) } },
       reported: {
-        run: { expectedGitOpsCommit: optStr(run.expected_gitops_commit, "expected_gitops_commit"), id: str(run.id, `${path}.reported.run.id`), attempt: run.attempt === void 0 || run.attempt === null ? void 0 : num(run.attempt, `${path}.reported.run.attempt`), job: optStr(run.job, `${path}.reported.run.job`), reference: parsePipelineReference(run.reference) },
+        run: { pipelineTriggerCommit: optStr(run.pipeline_trigger_commit, "pipeline_trigger_commit"), expectedGitOpsCommit: optStr(run.expected_gitops_commit, "expected_gitops_commit"), id: str(run.id, `${path}.reported.run.id`), attempt: run.attempt === void 0 || run.attempt === null ? void 0 : num(run.attempt, `${path}.reported.run.attempt`), job: optStr(run.job, `${path}.reported.run.job`), reference: parsePipelineReference(run.reference) },
         kind: str(reported.kind, `${path}.reported.kind`),
         release: parseRelease(reported.release, `${path}.reported.release`),
         previousRelease: reported.previous_release === void 0 || reported.previous_release === null ? void 0 : parseRelease(reported.previous_release, `${path}.reported.previous_release`),
@@ -3230,6 +3230,7 @@
       facts([
         ...pipelineFacts(run),
         ["GitOps result", r.run.job === "gitops-landed" && r.run.expectedGitOpsCommit && terminal?.result === "succeeded" && r.release.artifacts.some((a) => a.type === "oci-image") ? "The pipeline reported that the GitOps change landed with the image digest shown below." : null],
+        ["Pipeline trigger commit", r.run.pipelineTriggerCommit ? identifier(r.run.pipelineTriggerCommit) : null],
         ["Expected GitOps commit", r.run.expectedGitOpsCommit ? identifier(r.run.expectedGitOpsCommit) : "Not reported"],
         ["Run ID (opaque)", h("span", null, identifier(r.run.id), h("span", { class: "muted-text", text: " The identity of this run in Launchpad. A report that repeats it with a different attempt is a different run." }))],
         ["Kind", humanize(r.kind)],
@@ -3370,7 +3371,7 @@
           ["Run identity", c.result === "confirmed" ? "Run matched" : humanize(c.result) + " " + (reasons2[c.reason] ?? "")],
           ["Pipeline outcome", c.status === "failure" ? "Pipeline failed" : c.status === "success" ? "Pipeline succeeded" : c.status || "Unverified"],
           ["Reported attempt / provider reruns", (run.reported.run.attempt ?? "Unknown") + " / " + (c.reruns ?? "Unknown")],
-          ["Expected source", c.expected ? identifier(c.expected) : "Unavailable"],
+          [run.reported.run.expectedGitOpsCommit ? "Expected trigger" : "Expected source", c.expected ? identifier(c.expected) : "Unavailable"],
           ["Pipeline commit", c.commit ? identifier(c.commit) : "Unverified"]
         ])
       ))
