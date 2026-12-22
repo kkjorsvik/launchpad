@@ -32,7 +32,7 @@ export function renderDeploymentDetail(root: HTMLElement, context: DetailContext
       if (disposed) return;
       const eventList = [...events.items];
       const timeline = h("div", { class: "timeline-host" });
-      mount(root, back, header(run, context.directory), banner(run), h("div", { class: "evidence-stack" }, run.baseline ? baselineSection(run.baseline, controller.signal, run.id) : null, identitySection(run, context.role), reportedSection(run), derivedSection(run, context.directory, context.role, controller.signal), verifiedSection(run), runtimeSection(run)), h("section", { class: "panel timeline-panel", attrs: { "aria-labelledby": "timeline-title" } }, h("h3", { text: "Event timeline", attrs: { id: "timeline-title" } }), h("p", { class: "evidence-help", text: "Each event shows two clocks: when the reporter says it happened (reported) and when Launchpad received it (derived). Only the receipt time is Launchpad's own." }), timeline));
+      mount(root, back, header(run, context.directory), banner(run), h("div", { class: "evidence-stack" }, run.baseline ? baselineSection(run.baseline, controller.signal, run.id) : null, identitySection(run, context.role), reportedSection(run), derivedSection(run, context.directory, context.role, controller.signal), woodpeckerSection(run), verifiedSection(run), runtimeSection(run)), h("section", { class: "panel timeline-panel", attrs: { "aria-labelledby": "timeline-title" } }, h("h3", { text: "Event timeline", attrs: { id: "timeline-title" } }), h("p", { class: "evidence-help", text: "Each event shows two clocks: when the reporter says it happened (reported) and when Launchpad received it (derived). Only the receipt time is Launchpad's own." }), timeline));
       renderTimeline(timeline, eventList, events.nextAfter, async (cursor) => {
         const next = await listObservationEvents(id, cursor, controller.signal);
         eventList.push(...next.items);
@@ -219,6 +219,36 @@ function runtimeSection(run: ObservationRun): HTMLElement | null {
   );
 }
 
+function woodpeckerSection(run: ObservationRun): HTMLElement | null {
+  const checks = run.woodpeckerChecks ?? [];
+  if (!checks.length && (run.identity.source.system !== "woodpecker" || !run.reported.run.reference)) return null;
+  const reasons: Record<string, string> = {
+    restart: "Restart history is missing or this is a rerun.", attempt: "Only attempt 1 is supported.",
+    missing_reference: "No pipeline reference.", source: "The triggering commit cannot be compared.",
+    repository: "Repository conflict.", run_id: "Run ID conflict.", number: "Pipeline number conflict.",
+    commit: "Commit conflict.", repository_read: "Repository read failed.", pipeline_read: "Pipeline read failed.",
+    unknown_status: "Unsupported pipeline status.", lane: "Reporting lane conflict.",
+  };
+  return h("section", { class: "evidence evidence-verified", attrs: { "data-evidence": "woodpecker" } },
+    h("h3", { text: "Independent Woodpecker checks" }),
+    h("p", { class: "evidence-help", text: checks.length ? "The pipeline outcome is independent of the reported deployment result." : "Not checked." }),
+    ...checks.map((c, i) => h("div", null,
+      h("h4", { text: i === 0 ? "Latest check" : "Earlier confirmation" }),
+      facts([
+        ["Checked", time(c.checkedAt)],
+        ["Woodpecker", c.provider],
+        ["Repository", c.repository + " (ID " + c.repositoryID + ")"],
+        ["Pipeline number", c.number || "Unavailable"],
+        ["Run identity", c.result === "confirmed" ? "Run matched" : humanize(c.result) + " " + (reasons[c.reason] ?? "")],
+        ["Pipeline outcome", c.status === "failure" ? "Pipeline failed" : c.status === "success" ? "Pipeline succeeded" : c.status || "Unverified"],
+        ["Reported attempt / provider reruns", (run.reported.run.attempt ?? "Unknown") + " / " + (c.reruns ?? "Unknown")],
+        ["Expected source", c.expected ? identifier(c.expected) : "Unavailable"],
+        ["Pipeline commit", c.commit ? identifier(c.commit) : "Unverified"],
+      ]),
+    )),
+  );
+}
+
 function verifiedSection(run: ObservationRun): HTMLElement {
   const checks = run.argoChecks ?? [];
   if (checks.length) {
@@ -256,7 +286,7 @@ function verifiedSection(run: ObservationRun): HTMLElement {
     "verified",
     "What Launchpad verified",
     h("p", { text: run.reported.run.expectedGitOpsCommit ? "No Argo CD check recorded." : "Exact revision verification unavailable. The pipeline did not report an expected GitOps commit." }),
-    run.runtimeChecks?.length ? null : verifiedNone(),
+    run.runtimeChecks?.length || run.woodpeckerChecks?.length ? null : verifiedNone(),
   );
 }
 

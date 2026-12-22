@@ -177,6 +177,7 @@ type ObservationRun struct {
 	Baseline                *VerificationBaseline
 	RuntimeChecks           []RuntimeCheck
 	ArgoChecks              []ArgoCheck
+	WoodpeckerChecks        []WoodpeckerCheck
 	Verified                ObservationVerifiedEvidence
 }
 type ObservationVerifiedEvidence struct{ Performed bool }

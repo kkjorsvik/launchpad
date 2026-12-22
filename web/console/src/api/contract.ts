@@ -217,6 +217,11 @@ export interface ObservationRun {
     desired: number; active: number; running: number; terminating: number;
     replicas: { pod: string; imageID: string }[];
   }[];
+  woodpeckerChecks?: {
+    provider: string; repository: string; repositoryID: number; number: string;
+    expected: string; commit: string; reruns: number | undefined;
+    result: string; status: string; reason: string; checkedAt: string;
+  }[];
   argoChecks?: {
     provider: string; application: string; expected: string; observed: string;
     sync: string; health: string; result: string; checkedAt: string;
@@ -281,6 +286,17 @@ export function parseObservationRun(value: unknown, path = "observation"): Obser
           const replica = rec(row, "replica");
           return { pod: str(replica.pod, "pod"), imageID: str(replica.image_id, "image_id") };
         }),
+      };
+    }),
+    woodpeckerChecks: optArr(o.woodpecker_checks, "woodpecker_checks").map((item) => {
+      const c = rec(item, "woodpecker_check");
+      return {
+        provider: str(c.provider, "provider"), repository: str(c.repository, "repository"),
+        repositoryID: num(c.repository_id, "repository_id"), number: str(c.number, "number"),
+        expected: str(c.expected_commit, "expected_commit"), commit: str(c.commit, "commit"),
+        reruns: c.rerun_count === undefined ? undefined : num(c.rerun_count, "rerun_count"),
+        result: str(c.result, "result"), status: str(c.status, "status"),
+        reason: str(c.reason, "reason"), checkedAt: str(c.checked_at, "checked_at"),
       };
     }),
     argoChecks: optArr(o.argo_checks, "argo_checks").map((item) => {
