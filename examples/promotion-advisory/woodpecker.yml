@@ -12,12 +12,14 @@ steps:
       STAGING_ID: env_staging
       DECISION_ID: "2"
       CONFIGURATION_REVISION: "1"
-      IMAGE_DIGEST: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
       LAUNCHPAD_MACHINE_TOKEN:
         from_secret: staging_reader
     commands:
-      - sh advisory.sh
+      - sh advisory.sh > shadow.json
   - name: harmless-stand-in
     image: sh
     commands:
       - echo stand-in-ran
+      - |
+        jq -ce '.stand_in_ran = true' shadow.json > shadow.tmp && mv shadow.tmp shadow.json
+        cat shadow.json
