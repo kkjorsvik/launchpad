@@ -201,8 +201,7 @@ func TestMachineHTTPPersistenceLifecycle(t *testing.T) {
 	}
 }
 
-// Compare both kinds of decision with the human history projection.
-func testDecisionLookup(t *testing.T, f *lifecycleFixture, q domain.PolicyQuery, manual, scheduled domain.RecordedDecision) {
+func policyClient(t *testing.T, f *lifecycleFixture, q domain.PolicyQuery, name string) (get func(string, string, int) string, read, report string, revoke func()) {
 	t.Helper()
 	s, ctx, org, admin := f.store, f.ctx, f.organization, f.admin.ID
 	must := func(err error) {
@@ -213,7 +212,7 @@ func testDecisionLookup(t *testing.T, f *lifecycleFixture, q domain.PolicyQuery,
 	}
 	handler, err := api.NewHandler(org, s, machineHTTPHumanAuth{admin: admin})
 	must(err)
-	m, err := s.CreateMachineIdentity(ctx, admin, org, "policy CI")
+	m, err := s.CreateMachineIdentity(ctx, admin, org, name)
 	must(err)
 	_, err = s.RegisterMachineSource(ctx, admin, org, m.ID, domain.MachineSource{System: "woodpecker", Instance: "ci.example"})
 	must(err)
@@ -224,9 +223,9 @@ func testDecisionLookup(t *testing.T, f *lifecycleFixture, q domain.PolicyQuery,
 		must(err)
 		return g.ID, token
 	}
-	_, report := issue(domain.MachineCapabilityReportDeployment)
+	_, report = issue(domain.MachineCapabilityReportDeployment)
 	grant, read := issue(domain.MachineCapabilityReadPolicyDecision)
-	get := func(token, path string, want int) string {
+	get = func(token, path string, want int) string {
 		t.Helper()
 		r := httptest.NewRequest("GET", path, nil)
 		if token != "" {
@@ -239,6 +238,17 @@ func testDecisionLookup(t *testing.T, f *lifecycleFixture, q domain.PolicyQuery,
 		}
 		return w.Body.String()
 	}
+
+	return get, read, report, func() {
+		_, err := s.RevokeMachineGrant(ctx, admin, org, m.ID, grant)
+		must(err)
+	}
+}
+
+// Compare both kinds of decision with the human history projection.
+func testDecisionLookup(t *testing.T, f *lifecycleFixture, q domain.PolicyQuery, manual, scheduled domain.RecordedDecision) {
+	t.Helper()
+	get, read, report, revoke := policyClient(t, f, q, "policy CI")
 	const route = "/v1/machine/policy-decisions?"
 	pair := fmt.Sprintf("service_id=%s&environment_id=%s", q.Service, q.Environment)
 	base := route + pair + "&decision_id="
@@ -254,12 +264,55 @@ func testDecisionLookup(t *testing.T, f *lifecycleFixture, q domain.PolicyQuery,
 	}
 	for _, d := range []domain.RecordedDecision{manual, scheduled} {
 		b, err := json.Marshal(d)
-		must(err)
+		if err != nil {
+			t.Fatal(err)
+		}
 		if strings.TrimSpace(get(read, fmt.Sprint(base, d.ID), 200)) != string(b) {
 			t.Fatal("lookup differs from history")
 		}
 	}
-	_, err = s.RevokeMachineGrant(ctx, admin, org, m.ID, grant)
-	must(err)
+	revoke()
 	get(read, path, 401)
+}
+
+func testPromotion(t *testing.T, f *lifecycleFixture, q domain.PolicyQuery, d PolicyEvaluation) func(string) {
+	t.Helper()
+	get, read, report, _ := policyClient(t, f, q, "staging advisory")
+	digest := "sha256:" + strings.Repeat("c", 64)
+	base := fmt.Sprintf("/v1/machine/promotion-advisory?service_id=%s&source_environment_id=%s&decision_id=%d&configuration_revision=1&digest=", q.Service, q.Environment, d.ID)
+	path := base + digest
+	get("", path, 401)
+	missing := get(report, path, 404)
+	for _, bad := range []string{strings.Replace(path, string(q.Service), "svc_other", 1), strings.Replace(path, string(q.Environment), "env_other", 1), strings.Replace(path, fmt.Sprintf("decision_id=%d", d.ID), "decision_id=999999", 1)} {
+		if get(read, bad, 404) != missing {
+			t.Fatal("scope disclosure")
+		}
+	}
+	for _, bad := range []string{base, base + "latest", base + strings.ToUpper(digest), path + "&digest=" + digest, strings.Replace(path, "configuration_revision=1&", "", 1), strings.Replace(path, "revision=1", "revision=0", 1)} {
+		get(read, bad, 400)
+	}
+	check := func(url, result, reason string) {
+		t.Helper()
+		var a domain.PromotionAdvisory
+		if err := json.Unmarshal([]byte(get(read, url, 200)), &a); err != nil {
+			t.Fatal(err)
+		}
+		if a.Result != result || a.Reason != reason || a.Decision.ID != d.ID || a.Decision.Verdict != "pass" || a.Decision.Baseline != d.Baseline || a.Decision.Kubernetes.EvidenceID != d.Kubernetes.EvidenceID {
+			t.Fatal(a)
+		}
+	}
+	check(path, "pass", "recorded_pass")
+	check(base+"sha256:"+strings.Repeat("d", 64), "insufficient_evidence", "artifact_mismatch")
+	check(strings.Replace(path, "revision=1", "revision=2", 1), "insufficient_evidence", "configuration_changed")
+	// Change only the isolated evidence payload, keeping its row ID and timestamp.
+	setDigest := func(value string) {
+		_, err := f.store.pool.Exec(f.ctx, `UPDATE runtime_checks SET evidence=jsonb_set(evidence,'{expected_digest}',to_jsonb($2::text)) WHERE id=$1`, d.Kubernetes.EvidenceID, value)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	setDigest("sha256:" + strings.Repeat("e", 64))
+	check(path, "insufficient_evidence", "runtime_digest_mismatch")
+	setDigest(digest)
+	return func(reason string) { check(path, "insufficient_evidence", reason) }
 }

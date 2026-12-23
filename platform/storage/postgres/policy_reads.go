@@ -121,6 +121,12 @@ func (s *Store) MachinePolicyDecision(ctx context.Context, p domain.MachinePrinc
 		return d, err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
+	return machineDecision(ctx, tx, p, service, env, id)
+}
+
+func machineDecision(ctx context.Context, tx pgx.Tx, p domain.MachinePrincipal, service domain.ServiceID, env domain.EnvironmentID, id int64) (domain.RecordedDecision, error) {
+	var d domain.RecordedDecision
+	var err error
 	scope := domain.MachineScope{Capability: domain.MachineCapabilityReadPolicyDecision, ServiceID: service, EnvironmentID: &env}
 	if err = checkMachinePrincipalAuthorization(ctx, tx, p, scope); err != nil {
 		return d, domain.ErrNotFound

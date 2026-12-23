@@ -1,0 +1,23 @@
+# Disposable devlab workspace, Woodpecker local backend with sh, curl and jq.
+skip_clone: true
+when:
+  - event: manual
+steps:
+  - name: staging-advisory
+    image: sh
+    failure: ignore
+    environment:
+      LAUNCHPAD_ORIGIN: https://launchpad.devlab.example
+      SERVICE_ID: svc_example
+      STAGING_ID: env_staging
+      DECISION_ID: "2"
+      CONFIGURATION_REVISION: "1"
+      IMAGE_DIGEST: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+      LAUNCHPAD_MACHINE_TOKEN:
+        from_secret: staging_reader
+    commands:
+      - sh advisory.sh
+  - name: harmless-stand-in
+    image: sh
+    commands:
+      - echo stand-in-ran

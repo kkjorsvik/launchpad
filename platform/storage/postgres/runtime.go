@@ -91,6 +91,11 @@ const destinationStatusSQL = `CASE
  WHEN r.destination_type <> 'kubernetes' OR o.binding_match <> 'matched' OR o.binding_disabled THEN 'unavailable'
  ELSE 'eligible' END`
 
+const runtimeArtifactJoin = ` LEFT JOIN release_artifacts a ON (a.organization_id,a.service_id,a.release_id)
+    =(o.organization_id,o.service_id,o.release_id)
+    AND o.artifact_ids ? a.id AND a.artifact_type='oci-image'
+    AND o.release_match IN ('matched','artifacts_only') AND NOT o.source_mismatch`
+
 func runtimeInputs(ctx context.Context, q runtimeQuerier, id domain.ObservationID, b kubecheck.Binding) ([]string, []string, domain.ObservationHeader, error) {
 	var digests, media []string
 	var header domain.ObservationHeader
@@ -99,10 +104,7 @@ func runtimeInputs(ctx context.Context, q runtimeQuerier, id domain.ObservationI
         COALESCE(array_agg(a.media_type) FILTER (WHERE a.id IS NOT NULL),'{}')
  FROM deployment_observations o
 `+currentDestinationJoin+`
- LEFT JOIN release_artifacts a ON (a.organization_id,a.service_id,a.release_id)
-    =(o.organization_id,o.service_id,o.release_id)
-    AND o.artifact_ids ? a.id AND a.artifact_type='oci-image'
-    AND o.release_match IN ('matched','artifacts_only') AND NOT o.source_mismatch
+`+runtimeArtifactJoin+`
  WHERE o.organization_id=$1 AND o.id=$2 AND o.service_id=$3 AND o.environment_id=$4
    AND o.binding_id=$5 AND (`+destinationStatusSQL+`)='eligible' AND r.locator=$6::jsonb
  GROUP BY o.id`, b.Organization, id, b.Service, b.Environment, b.Destination, map[string]string{
