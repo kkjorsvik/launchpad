@@ -52,20 +52,65 @@ Authentication still records credential last use.
 Malformed requests return 400, invalid authentication 401, missing or inaccessible
 decisions 404 and rate limiting 429. These are lookup errors, never verdicts.
 
-## Run the devlab example
+## Run the devlab shadow workflow
 
-In a trusted, disposable Woodpecker CLI 3.20.0 local workspace with sh, curl and
-jq, place [woodpecker.yml](woodpecker.yml) beside [advisory.sh](advisory.sh).
-Replace the example HTTPS origin and five values. Keep the origin operator
-controlled. Mount a protected YAML secrets map containing `staging_reader`
-outside the checkout. Keep tracing and verbose HTTP logging disabled.
+Use a fresh, trusted workspace for each run of Woodpecker CLI 3.20.0 with
+the local backend, sh, curl and jq. Copy [woodpecker.yml](woodpecker.yml)
+and [advisory.sh](advisory.sh) into it. Run only on a dedicated devlab
+executor with a protected YAML secrets file outside the checkout. Supply
+the exact-pair credential under `staging_reader`. Keep tracing disabled.
+
+1. Pass the [release object](../../platform/api/releases.md#release-object)
+   from the staging build's registration response as `staging-release.json`.
+   The script reads only the service ID and the single OCI artifact. It
+   rejects an ambiguous image set, a different service or a noncanonical digest.
+   The reader credential needs no release access. Keep this handoff trusted.
+2. Set the private HTTPS origin, service and staging IDs, exact decision ID
+   and expected revision in the workflow. The origin and revision are reviewed
+   settings. Never populate them from the release file or a reporter URL.
+3. Run the command below. Retain **only** `shadow.json` as the run's artifact
+   before discarding the workspace. The stand-in step also prints the final
+   JSON to the job log. The local CLI does not upload files automatically.
 
 ```sh
 woodpecker-cli exec --pipeline-event manual --backend-engine local --local \
   --secrets-file /run/secrets/reader.yml woodpecker.yml
 ```
 
-The step prints a result and reason or a distinct `lookup_error` such as
-`http_404` or `transport`. It uses a bounded request without redirects and
-does not print error bodies. All paths return success and Woodpecker also
-ignores step failures. The next step only prints `stand-in-ran`.
+### Interpret the artifact
+
+The requested decision ID and expected revision are strings from CI.
+`baseline_id` and `configuration_revision` come from the recorded decision.
+The report uses the **top-level** advisory at server time `checked_at`.
+For example, this redacted report shows a previously passing decision
+whose evidence was superseded.
+
+```json
+{
+  "service_id": "svc_example",
+  "source_environment_id": "env_staging",
+  "candidate_digest": "sha256:644c1ad8fc45cc581ab1b5ea7ec1bebc9b037fd4801ad697ca124deb3f9c9332",
+  "decision_id": "2",
+  "expected_configuration_revision": "1",
+  "attempted_at": "2026-12-23T07:15:15Z",
+  "stand_in_ran": true,
+  "result": "insufficient_evidence",
+  "reason": "evidence_changed",
+  "checked_at": "2026-12-23T07:15:15.858911Z",
+  "baseline_id": 1,
+  "configuration_revision": 1
+}
+```
+
+For a lookup error, the report keeps the available request context and
+client UTC `attempted_at`. It includes `lookup_error` (for example `http_429`
+or `transport`) and omits the result, reason and unavailable server fields.
+No response body or bearer credential belongs in the report.
+
+Only the harmless step sets `stand_in_ran` to true after printing its marker.
+A null flag means execution was unconfirmed. Check the job log if the
+artifact is missing or incomplete. A successful step says nothing about
+promotion eligibility or a deployment. This workflow has no promotion action.
+
+Run `sh test.sh` for offline checks of the projection, ambiguous release
+handling and error redaction with a stub HTTP client.
