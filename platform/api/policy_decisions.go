@@ -64,8 +64,8 @@ func positiveID(raw string) (int64, bool) {
 func (h *Handler) registerMachinePolicyRead(mux *http.ServeMux) {
 	verifier, _ := h.repository.(MachineCredentialAuthenticator)
 	repo, _ := h.repository.(machineDecisionReader)
-	limiter := newObservationRateLimiter(60, 4096, time.Minute, time.Now)
 	register := func(pattern string, read func(http.ResponseWriter, *http.Request, domain.MachinePrincipal)) {
+		limiter := newObservationRateLimiter(60, 4096, time.Minute, time.Now)
 		mux.Handle(pattern, RequireMachineAuthentication(h.organizationID, verifier, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			p, ok := MachinePrincipalFromContext(r.Context())
 			if !ok {
